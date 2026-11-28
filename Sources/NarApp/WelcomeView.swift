@@ -12,7 +12,6 @@ struct WelcomeView:View {
     @State private var folderError:String?
     @State private var launchAtLogin=false
     @State private var launchNeedsApproval=false
-    @State private var launchUnavailable=false
     @State private var launchError:String?
     private let names=["Welcome","Convert","Tools","File actions","Folders","Done"]
     @AppStorage("appLanguage") private var language="en"
@@ -67,9 +66,8 @@ struct WelcomeView:View {
             if let folderError { Text(folderError).font(.caption).foregroundStyle(.orange).lineLimit(2) }
         default:
             Text(toolsReady ? "Your tools are ready.":"Download the media and Office tools to convert more file types. You can also do this later in Settings.").font(.system(size:13)).foregroundStyle(.secondary)
-            Toggle("Launch at login",isOn:Binding(get:{launchAtLogin},set:updateLaunch)).toggleStyle(.switch).font(.system(size:12)).disabled(launchUnavailable)
+            Toggle("Launch at login",isOn:Binding(get:{launchAtLogin},set:updateLaunch)).toggleStyle(.switch).font(.system(size:12))
             if launchNeedsApproval { Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }.buttonStyle(NarButtonStyle(.secondary,compact:true)) }
-            if launchUnavailable { Text("Launch at login is unavailable for this copy.").font(.caption).foregroundStyle(.secondary) }
             if let launchError { Text(launchError).font(.caption).foregroundStyle(.orange).lineLimit(2) }
         }
     }
@@ -120,7 +118,6 @@ struct WelcomeView:View {
         let status = SMAppService.mainApp.status
         launchAtLogin = status == .enabled || status == .requiresApproval
         launchNeedsApproval = status == .requiresApproval
-        launchUnavailable = status == .notFound
     }
 
     private func updateLaunch(_ value: Bool) {
@@ -129,7 +126,7 @@ struct WelcomeView:View {
             else { try SMAppService.mainApp.unregister() }
             launchError = nil
         } catch {
-            launchError = error.localizedDescription
+            launchError = L10n.text("macOS did not change Login Items: ") + error.localizedDescription
         }
         readLaunchStatus()
     }

@@ -23,7 +23,6 @@ struct SettingsView:View {
     @State private var shortcutsRevision=0
     @State private var launch=false
     @State private var launchNeedsApproval=false
-    @State private var launchUnavailable=false
     @State private var launchError:String?
     @AppStorage("reduceAnimations") private var reduceAnimations=false
     @AppStorage("appAppearance") private var appAppearance="system"
@@ -93,9 +92,8 @@ struct SettingsView:View {
             }
             GroupBox("Behavior") {
                 VStack(alignment:.leading,spacing:14) {
-                    switchRow("Launch at login",Binding(get:{launch},set:updateLaunch)).disabled(launchUnavailable)
+                    switchRow("Launch at login",Binding(get:{launch},set:updateLaunch))
                     if launchNeedsApproval { HStack { Text("Allow Nar in macOS Login Items.").font(.caption).foregroundStyle(.secondary);Spacer();Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() } } }
-                    if launchUnavailable { Text("Launch at login is unavailable for this copy.").font(.caption).foregroundStyle(.secondary) }
                     if let launchError { Text(launchError).font(.caption).foregroundStyle(.secondary) }
                     switchRow("Reveal finished files in Finder",$reveal)
                     HStack(spacing:12) {
@@ -185,12 +183,14 @@ struct SettingsView:View {
     private func shortcut(_ wheel:WheelShortcut)->Binding<UInt> {
         Binding(get:{ModifierPreferences.chord(for:wheel).rawValue},set:{if ModifierPreferences.set(.init(rawValue:$0),for:wheel) { shortcutsRevision += 1 }})
     }
+    /// An unregistered ad-hoc build reports .notFound although register() works,
+    /// so the toggle always stays enabled and a real failure shows its own error.
     private func readLaunchStatus() {
         let status=SMAppService.mainApp.status
-        launch=status == .enabled || status == .requiresApproval;launchNeedsApproval=status == .requiresApproval;launchUnavailable=status == .notFound
+        launch=status == .enabled || status == .requiresApproval;launchNeedsApproval=status == .requiresApproval
     }
     private func updateLaunch(_ value:Bool) {
-        do { if value { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() };launchError=nil } catch { launchError=error.localizedDescription }
+        do { if value { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() };launchError=nil } catch { launchError=L10n.text("macOS did not change Login Items: ")+error.localizedDescription }
         readLaunchStatus()
     }
 }
