@@ -251,7 +251,7 @@ struct ToolEditor:View {
             } } } }
         case .audioToVideo:
             Picker("Style",selection:$options.visualizationStyle) { Text("Waveform").tag("waveform");Text("Spectrum").tag("spectrum");Text("Bars").tag("bars");Text("Still image").tag("image") }
-            if options.visualizationStyle == "image" { Button("Choose Still Image…") { let p=NSOpenPanel();if p.runModal() == .OK { options.visualizationImage=p.url } } }
+            if options.visualizationStyle == "image" { Button("Choose still image…") { let p=NSOpenPanel();if p.runModal() == .OK { options.visualizationImage=p.url } } }
             HStack { Text("Video size");Spacer();Button("Landscape") { width=1920;height=1080 };Button("Portrait") { width=1080;height=1920 };Button("Square") { width=1080;height=1080 } };dimensionFields
             if options.visualizationStyle == "image" { ColorPicker("Background",selection:colorBinding($options.backgroundColor)) }
         case .redactAudio:
@@ -384,7 +384,7 @@ struct ToolEditor:View {
             if ImageEngine.color(options.imageFrame?.backgroundColor ?? "#FFFFFF").alpha < 1 {
                 Text("Transparent backgrounds save as PNG to keep their transparency.").font(.caption).foregroundStyle(.secondary)
             }
-            Button("Choose Background Image…") { let p=NSOpenPanel();if p.runModal() == .OK { var f=options.imageFrame ?? .init();f.backgroundImage=p.url;f.backdrop = .image;options.imageFrame=f } }
+            Button("Choose background image…") { let p=NSOpenPanel();if p.runModal() == .OK { var f=options.imageFrame ?? .init();f.backgroundImage=p.url;f.backdrop = .image;options.imageFrame=f } }
             slider("Blur",value:frame(\.backgroundBlur),range:0...60)
             slider("Padding",value:Binding(get:{Double(options.imageFrame?.padding ?? 160)},set:{var f=options.imageFrame ?? .init();f.padding=Int($0);options.imageFrame=f}),range:0...400,unit:"px")
             slider("Corners",value:frame(\.cornerRadius),range:0...100,unit:"px")
@@ -879,7 +879,7 @@ struct ToolEditor:View {
     func collage<T>(_ key:WritableKeyPath<CollageOptions,T>)->Binding<T> { Binding(get:{(options.collage ?? .init())[keyPath:key]},set:{var value=options.collage ?? .init();value[keyPath:key]=$0;options.collage=value}) }
     func relative(_ value:Binding<Double>)->Binding<Double> { Binding(get:{value.wrappedValue-1},set:{value.wrappedValue=$0+1}) }
     func number(_ label:String,value:Binding<Int>)->some View { HStack { LText(label);TextField("",value:value,format:.number).textFieldStyle(.roundedBorder).frame(minWidth:60) } }
-    func slider(_ title:String,value:Binding<Double>,range:ClosedRange<Double>,unit:String="",reset:Double?=nil)->some View { HStack { LText(title).font(.callout).frame(width:105,alignment:.leading);Slider(value:value,in:range).tint(.nar);Text("\(value.wrappedValue,specifier:"%.2f") \(unit)").font(.caption.monospacedDigit()).frame(width:70,alignment:.trailing);Button { value.wrappedValue=reset ?? ["Playback speed":1,"Target loudness":-16,"Loudness range":11,"True peak limit":-1.5,"Left volume":1,"Right volume":1,"Padding":160,"Corners":24,"Shadow":24,"Stroke width":3,"Text size":24,"Silence threshold":-50][title] ?? 0 } label:{Image(systemName:"arrow.counterclockwise").font(.caption)}.buttonStyle(.plain) } }
+    func slider(_ title:String,value:Binding<Double>,range:ClosedRange<Double>,unit:String="",reset:Double?=nil)->some View { HStack { LText(title).font(.callout).frame(width:105,alignment:.leading);Slider(value:value,in:range).tint(.nar);Text("\(value.wrappedValue.formatted(.number.precision(.fractionLength(0...2)))) \(unit)").font(.caption.monospacedDigit()).frame(width:70,alignment:.trailing);Button { value.wrappedValue=reset ?? ["Playback speed":1,"Target loudness":-16,"Loudness range":11,"True peak limit":-1.5,"Left volume":1,"Right volume":1,"Padding":160,"Corners":24,"Shadow":24,"Stroke width":3,"Text size":24,"Silence threshold":-50][title] ?? 0 } label:{Image(systemName:"arrow.counterclockwise").font(.caption)}.buttonStyle(.plain) } }
     func colorBinding(_ string:Binding<String>,preservingOpacity:Bool=false)->Binding<Color> {
         Binding(get:{Color(cgColor:ImageEngine.color(string.wrappedValue))},set:{
             string.wrappedValue=preservingOpacity ? ImageColorCodec.backgroundHex(NSColor($0)):hex($0)

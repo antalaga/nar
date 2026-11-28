@@ -25,7 +25,7 @@ public struct ToolSetupStatus: Equatable, Sendable {
 enum ToolInstallation {
     static func publish(_ stage: URL, to target: URL, complete: (URL) -> Bool) throws {
         let fm = FileManager.default
-        guard complete(stage) else { throw NarError.failed("The downloaded tools are incomplete. Please try setup again.") }
+        guard complete(stage) else { throw NarError.failed("The downloaded tools are incomplete. Run setup again.") }
         if complete(target) { return }
         let backup = target.deletingLastPathComponent().appendingPathComponent(".previous-" + UUID().uuidString)
         // Does not follow links, so a dangling one is moved aside like any stale entry.

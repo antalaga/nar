@@ -13,7 +13,7 @@ struct UpdateBanner:View {
         HStack(spacing:13) {
             Image(systemName:"arrow.down.circle.fill").font(.system(size:27)).foregroundStyle(NarPalette.forest)
             VStack(alignment:.leading,spacing:4) {
-                Text("A fresh Nar is ready.").font(.system(size:13,weight:.bold,design:.rounded))
+                Text("A new version of Nar is ready.").font(.system(size:13,weight:.bold,design:.rounded))
                 Text(updater.waitingForCurrentTask ? "Your task will finish before Nar restarts.":"Version \(version) · Install when you’re ready.").font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength:12)
@@ -33,7 +33,7 @@ struct UpdateSettingsView:View {
     var body:some View {
         ScrollView {
             VStack(alignment:.leading,spacing:22) {
-                NarPageHeading(eyebrow:"Updates",title:"Always a little fresher.",subtitle:"New features and small improvements, delivered right here.")
+                NarPageHeading(eyebrow:"Updates",title:"Keep Nar up to date",subtitle:"New versions appear here. You choose when to install them.")
                 HStack(spacing:17) {
                     NarMark(size:62,happy:updater.availableVersion != nil)
                     VStack(alignment:.leading,spacing:6) {
@@ -111,7 +111,7 @@ struct UpdateConnectionView:View {
     var body:some View {
         ScrollView {
             VStack(alignment:.leading,spacing:20) {
-                NarPageHeading(eyebrow:"Update connection",title:"Fresh versions, one click away.",subtitle:"Connect your GitHub releases once. Nar handles the next update checks.")
+                NarPageHeading(eyebrow:"Update connection",title:"Connect your releases",subtitle:"Connect your GitHub releases once. Nar then checks for updates on its own.")
                 Text("Nar \(Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "Development") · Build \(Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "—")")
                     .font(.caption).foregroundStyle(.secondary)
                 if let connected=updater.repository {

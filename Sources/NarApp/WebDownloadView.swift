@@ -184,7 +184,7 @@ struct WebDownloadView:View {
                     if state.working,!model.downloading { Text("Another task is running. Your link is ready when it finishes.").font(.caption).foregroundStyle(.secondary) }
                     VStack(alignment:.leading,spacing:7) {
                         LText(model.shortcutAvailable ? "Copy a link → ⌃⇧D, or drag it with ⌘.":"Copy a link, then choose Download Link from the Nar menu.").font(.caption)
-                        Text("Public links only. Items that need a login or are protected may not download. For Instagram photos, paste the post link and select photos. For other photos, drag the image or use Copy Image Address.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                        Text("Public links only. Nar cannot download items behind a login. For Instagram photos, paste the post link. For other photos, drag the image or copy its address.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                     }
                 }.padding(24)
             }

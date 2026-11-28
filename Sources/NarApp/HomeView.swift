@@ -57,16 +57,27 @@ struct HomeView:View {
                     Text("Library").font(.system(size:26,weight:.bold,design:.rounded))
                     TextField("Search",text:$state.libraryQuery).textFieldStyle(.roundedBorder).focused($librarySearchFocused)
                     if let error=state.error {HStack{Label { LText(error) } icon:{ Image(systemName:"exclamationmark.circle") }.font(.caption).foregroundStyle(.orange);Spacer();Button("Dismiss"){state.error=nil}.buttonStyle(NarButtonStyle(.quiet,compact:true))}}
-                    if state.filteredHistory.isEmpty {LText(state.history.isEmpty ? "Nothing here yet. Files you convert will appear here.":"No matches.").foregroundStyle(.secondary).padding(20)}
+                    if state.history.isEmpty { libraryEmpty }
+                    else if state.filteredHistory.isEmpty { LText("No files match this search.").foregroundStyle(.secondary).padding(20) }
                     ForEach(state.filteredHistory) {job in
                         RecentFileRow(job:job,canReuse:!state.working,onPreview:{state.preview(job)},onReuse:{urls in guard !state.working else{return};state.inputs=urls;state.libraryVisible=false})
                             .narCard(radius:16).overlay(RoundedRectangle(cornerRadius:16).strokeBorder(state.selectedHistoryID==job.id ? Color.nar:Color.clear,lineWidth:1.5))
                             .contentShape(Rectangle()).onTapGesture {state.selectedHistoryID=job.id;librarySearchFocused=false}.id(job.id)
                     }
-                    Text("↑ ↓ choose · Space preview · Return use again").font(.caption).foregroundStyle(.secondary)
+                    if !state.filteredHistory.isEmpty { Text("↑ ↓ choose · Space preview · Return use again").font(.caption).foregroundStyle(.secondary) }
                 }.padding(28)
             }.onChange(of:state.selectedHistoryID) { id in if let id {scroll.scrollTo(id)} }
         }
+    }
+    /// The empty Library tells what will live here and offers the one step that fills it.
+    private var libraryEmpty:some View {
+        VStack(spacing:12) {
+            NarMark(size:54)
+            LText("No files yet").font(.system(size:17,weight:.bold,design:.rounded))
+            LText("Every file you convert, edit or download appears here.").font(.system(size:12)).foregroundStyle(.secondary)
+            Button { state.libraryVisible=false;state.onChooseFiles?() } label:{Label("Choose files",systemImage:"plus").lineLimit(1).fixedSize()}
+                .buttonStyle(NarButtonStyle(.primary)).disabled(state.working).padding(.top,6)
+        }.frame(maxWidth:.infinity).padding(.vertical,56)
     }
     private var dropZone:some View {
         VStack(alignment:.leading,spacing:18) {
@@ -75,7 +86,7 @@ struct HomeView:View {
                     selectionTitle
                         .font(.system(size:23,weight:.bold,design:.rounded)).tracking(-0.5).lineLimit(2).textSelection(.enabled)
                     selectionDescription
-                        .font(.system(size:12)).foregroundStyle(.secondary).lineLimit(2)
+                        .font(.system(size:12)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     if state.inputs.isEmpty {
                         HStack(spacing:9) {
                             Button { state.onChooseFiles?() } label:{Label("Choose files",systemImage:"plus").lineLimit(1).fixedSize()}
@@ -98,17 +109,18 @@ struct HomeView:View {
             }
             if !state.inputs.isEmpty {
                 HStack(spacing:8) {
-                    ForEach(Array(state.inputs.prefix(3)),id:\.self) { url in
+                    // One file is already named in the title; chips only help when there are several.
+                    if state.inputs.count>1 { ForEach(Array(state.inputs.prefix(3)),id:\.self) { url in
                         HStack(spacing:6) {
                             AsyncFileArtwork(url:url).frame(width:17,height:17)
                             Text(url.lastPathComponent).font(.system(size:10,weight:.medium)).lineLimit(1)
                             Button { state.inputs.removeAll{$0==url} } label:{Image(systemName:"xmark").font(.system(size:8,weight:.bold))}
                                 .buttonStyle(.plain).help("Remove \(url.lastPathComponent) from selection").accessibilityLabel("Remove \(url.lastPathComponent)").disabled(state.working)
                         }.padding(.horizontal,9).padding(.vertical,7).background(NarPalette.canvas,in:RoundedRectangle(cornerRadius:9))
-                    }
+                    } }
                     if state.inputs.count>3 { Text("+\(state.inputs.count-3)").font(.caption).foregroundStyle(.secondary) }
                     Spacer(minLength:0)
-                    Button("Add or change files") { state.onChooseFiles?() }.buttonStyle(NarButtonStyle(.quiet,compact:true)).disabled(state.working)
+                    Button("Choose other files") { state.onChooseFiles?() }.buttonStyle(NarButtonStyle(.quiet,compact:true)).disabled(state.working)
                     Button("Paste") {state.pasteContent()}.buttonStyle(NarButtonStyle(.quiet,compact:true)).disabled(state.working)
                     Button("Clear") { state.inputs=[] }.buttonStyle(NarButtonStyle(.quiet,compact:true)).disabled(state.working)
                 }
@@ -190,6 +202,12 @@ private struct RecentFileRow:View {
             }
             Spacer()
             if urls.count>1 { Text("\(urls.count) files").font(.caption2).foregroundStyle(.secondary) }
+            // A moved file offers nothing to do, so its row shows no dead buttons.
+            if !available.isEmpty { actions }
+        }.padding(.horizontal,10).padding(.vertical,8).background(hovered ? NarPalette.inset.opacity(0.75):Color.clear,in:RoundedRectangle(cornerRadius:14))
+            .onHover{hovered=$0}.narAnimation(value:hovered)
+    }
+    @ViewBuilder private var actions:some View {
             Button(action:onPreview) {Image(systemName:"eye").font(.system(size:13))}.buttonStyle(NarButtonStyle(.quiet,compact:true)).disabled(available.isEmpty).help("Preview").accessibilityLabel("Preview \(urls.first?.lastPathComponent ?? "result")")
             Button { onReuse(available) } label:{Image(systemName:"arrow.up.left").font(.system(size:12,weight:.medium))}
                 .buttonStyle(NarButtonStyle(.quiet,compact:true)).disabled(available.isEmpty || !canReuse)
@@ -197,8 +215,6 @@ private struct RecentFileRow:View {
                 .accessibilityLabel("Use \(urls.first?.lastPathComponent ?? "result") again")
             Button { NSWorkspace.shared.activateFileViewerSelecting(available) } label:{Image(systemName:"folder").font(.system(size:13))}
                 .buttonStyle(NarButtonStyle(.quiet,compact:true)).disabled(available.isEmpty).help("Show in Finder").accessibilityLabel("Show \(urls.first?.lastPathComponent ?? "result") in Finder")
-        }.padding(.horizontal,10).padding(.vertical,8).background(hovered ? NarPalette.inset.opacity(0.75):Color.clear,in:RoundedRectangle(cornerRadius:14))
-            .onHover{hovered=$0}.narAnimation(value:hovered)
     }
 }
 private struct FileGarden:View {
@@ -241,7 +257,7 @@ struct JobProgressView:View {
             if let error=state.error {
                 HStack(alignment:.top,spacing:10) {
                     Image(systemName:"exclamationmark.circle.fill").foregroundStyle(.orange)
-                    VStack(alignment:.leading,spacing:4) { Text("Something went wrong.").font(.system(size:12,weight:.semibold,design:.rounded));LText(error).font(.system(size:11)).foregroundStyle(.secondary).lineLimit(4).textSelection(.enabled) }
+                    VStack(alignment:.leading,spacing:4) { Text("Nar could not finish this task.").font(.system(size:12,weight:.semibold,design:.rounded));LText(error).font(.system(size:11)).foregroundStyle(.secondary).lineLimit(4).textSelection(.enabled) }
                     Spacer();Button { state.error=nil } label:{Image(systemName:"xmark")}.buttonStyle(NarButtonStyle(.quiet,compact:true)).accessibilityLabel("Dismiss error")
                 }.padding(15).background(Color.orange.opacity(0.07)).background(NarPalette.canvas).clipShape(RoundedRectangle(cornerRadius:17)).transition(.opacity)
             }

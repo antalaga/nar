@@ -50,7 +50,7 @@ import NarCore
                     status = probe()
                 }
                 guard probe().missing.allSatisfy({ !groups.contains($0) }) else {
-                    throw NarError.failed("The downloaded tools are incomplete. Please try setup again.")
+                    throw NarError.failed("The downloaded tools are incomplete. Run setup again.")
                 }
                 message = probe().ready ? "Ready. You can go back to your files." : "One tool group is ready. Download the remaining tools to finish setup."
                 fraction = 1

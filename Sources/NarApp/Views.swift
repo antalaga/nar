@@ -86,7 +86,7 @@ struct SettingsView:View {
             NarPageHeading(title:"General").padding(.bottom,4)
             GroupBox("Appearance") {
                 VStack(spacing:16) {
-                    HStack { Text("Appearance");Spacer();Picker("Appearance",selection:$appAppearance) { Text("System").tag("system");Text("Light").tag("light");Text("Dark").tag("dark") }.labelsHidden().pickerStyle(.segmented).frame(width:230) }
+                    HStack { Text("Theme");Spacer();Picker("Theme",selection:$appAppearance) { Text("System").tag("system");Text("Light").tag("light");Text("Dark").tag("dark") }.labelsHidden().pickerStyle(.segmented).frame(width:230) }
                     HStack { Text("Wheel style");Spacer();Picker("Wheel style",selection:$fanTheme) { Text("Glass").tag("glass");Text("Solid").tag("metallic") }.labelsHidden().pickerStyle(.segmented).frame(width:230) }
                     HStack { Text("Wheel size");Spacer();Slider(value:$wheelScale,in:0.85...1.4).frame(width:180);Text(Int(wheelScale*100),format:.percent).monospacedDigit().frame(width:44,alignment:.trailing) }
                 }.padding(10)
@@ -216,10 +216,10 @@ private struct FormatSettingsDetail:View {
         ScrollView { VStack(alignment:.leading,spacing:20) {
             NarPageHeading(title:"\(format.title) \(format.isInputOnly ? "input":"exports")")
             LText(format.compatibilityLabel).font(.caption).foregroundStyle(.secondary)
-            if format.isInputOnly { Text("This format can be imported. Choose an output format in the sidebar to configure its defaults.").foregroundStyle(.secondary).padding(.vertical,14) }
+            if format.isInputOnly { Text("Choose an output format in the sidebar to set its defaults.").foregroundStyle(.secondary).padding(.vertical,14) }
             else if hasControls {
                 GroupBox { VStack(alignment:.leading,spacing:18) {
-                    HStack { Text("Conversion settings").font(.headline);Spacer();Button("Restore defaults") { preferences.restoreDefaults(for:format.id) }.controlSize(.small) }
+                    HStack { Text("Conversion").font(.headline);Spacer();Button("Restore defaults") { preferences.restoreDefaults(for:format.id) }.controlSize(.small) }
                     Divider()
                     if hasQuality { row("Quality") { Picker("Quality",selection:profile(\.quality)) { ForEach(OutputQuality.allCases) { LText($0.title).tag($0) } }.labelsHidden() } }
                     if hasMetadata { Toggle("Preserve metadata",isOn:profile(\.preserveMetadata)) }
@@ -243,7 +243,7 @@ private struct FormatSettingsDetail:View {
     }
     private var imageCompression:some View {
         GroupBox { VStack(alignment:.leading,spacing:17) {
-            HStack { Text("Compression settings").font(.headline);Spacer();Button("Restore defaults") { preferences.restoreCompressionDefaults(video:false) }.controlSize(.small) }
+            HStack { Text("Compression").font(.headline);Spacer();Button("Restore defaults") { preferences.restoreCompressionDefaults(video:false) }.controlSize(.small) }
             Divider()
             row("Image compression") { Picker("Image compression",selection:Binding(get:{preferences.imageCompressionStrength},set:{preferences.setCompression($0,key:"defaultImageCompressionStrength")})) { Text("Balanced").tag("balanced");Text("Strong").tag("strong") }.labelsHidden() }
             row("Image size") { Picker("Image size",selection:Binding(get:{preferences.imageCompressionSize},set:{preferences.setCompression($0,key:"defaultImageCompressionSize")})) { Text("Keep original dimensions").tag("original");Text("Large · 2560 px").tag("large");Text("Medium · 1920 px").tag("medium");Text("Small · 1280 px").tag("small") }.labelsHidden() }
@@ -251,7 +251,7 @@ private struct FormatSettingsDetail:View {
     }
     private var videoCompression:some View {
         GroupBox { VStack(alignment:.leading,spacing:17) {
-            HStack { Text("Compression settings").font(.headline);Spacer();Button("Restore defaults") { preferences.restoreCompressionDefaults(video:true) }.controlSize(.small) }
+            HStack { Text("Compression").font(.headline);Spacer();Button("Restore defaults") { preferences.restoreCompressionDefaults(video:true) }.controlSize(.small) }
             Divider()
             row("Video compression") { Picker("Video compression",selection:Binding(get:{preferences.videoCompressionStrength},set:{preferences.setCompression($0,key:"defaultVideoCompressionStrength")})) { Text("Balanced").tag("balanced");Text("Strong").tag("strong") }.labelsHidden() }
         }.padding(12) }

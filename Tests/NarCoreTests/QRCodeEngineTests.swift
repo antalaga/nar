@@ -69,7 +69,7 @@ final class QRCodeEngineTests:XCTestCase {
         let url=directory.appendingPathComponent("binary.png");try ImageEngine.write(try binaryCode(),to:url)
         let report=try QRCodeEngine.scan([url])
         XCTAssertTrue(report.results.isEmpty);XCTAssertEqual(report.errors,["binary.png: A QR code was found, but the content is not text."])
-        // The reader's "No QR codes this time." state is only for a scan with nothing to say.
+        // The reader's empty state ("No QR codes found.") is only for a scan with nothing to say.
         XCTAssertFalse(report.foundNothing);XCTAssertTrue(QRCodeScanReport().foundNothing)
     }
     func testBinaryQRCodeOnAPDFPageNamesThePage() throws {
