@@ -8,13 +8,12 @@ import ApplicationServices
 
 struct SettingsView:View {
     @ObservedObject var updater:AppUpdater
-    @State private var section=SettingsSection.general
+    @Binding var section:SettingsSection
     @State private var selectedFormat="jpg"
     @State private var formatSearch=""
     @ObservedObject private var preferences=FormatPreferences.shared
     @AppStorage("enabled") private var enabled=true
     @AppStorage("reveal") private var reveal=true
-    @AppStorage(StatusMenuItem.defaultsKey) private var hiddenStatusMenuItems=""
     @AppStorage("wheelScale") private var wheelScale=1.0
     @AppStorage("conversionFanTheme") private var fanTheme="glass"
     @AppStorage("soundsAndHapticsEnabled") private var feedback=true
@@ -24,16 +23,14 @@ struct SettingsView:View {
     @State private var launch=false
     @State private var launchNeedsApproval=false
     @State private var launchError:String?
-    @AppStorage("reduceAnimations") private var reduceAnimations=false
     @AppStorage("appAppearance") private var appAppearance="system"
     @AppStorage("appLanguage") private var appLanguage="en"
     @AppStorage("windowManagementEnabled") private var windowManagementEnabled=true
     @State private var windowAccessibility=AXIsProcessTrusted()
     @State private var toolsReady=ExternalToolSetup.status.ready
-    @Environment(\.accessibilityReduceMotion) private var systemReducedMotion
-    init(updater:AppUpdater,showingUpdates:Bool=false,initialSection:SettingsSection = .general) {
+    init(updater:AppUpdater,section:Binding<SettingsSection>) {
         self.updater=updater
-        _section=State(initialValue:initialSection)
+        _section=section
     }
     private var terminalApplications:[(String,String)] {
         var apps=[("com.apple.Terminal","Terminal")]
@@ -42,19 +39,19 @@ struct SettingsView:View {
         return apps
     }
     var body:some View {
-        HStack(spacing:0) {
-            sidebar
-            Divider()
+        VStack(spacing:0) {
+            tabs
             Group {
                 switch section {
                 case .general:general
+                case .shortcuts:shortcuts
                 case .formats:formats
                 case .folders:FolderSettingsView()
-                case .about:AboutSettingsView()
+                case .about:about
                 }
             }
             .frame(maxWidth:.infinity,maxHeight:.infinity).id(section).transition(.opacity)
-        }.frame(minWidth:790,minHeight:590).background(NarPalette.canvas).tint(.nar)
+        }.background(NarPalette.canvas).tint(.nar)
         .buttonStyle(NarButtonStyle()).toggleStyle(.switch).groupBoxStyle(NarGroupBoxStyle()).narAnimation(value:section)
         .onAppear(perform:readLaunchStatus)
         .onReceive(NotificationCenter.default.publisher(for:.toolSetupChanged)) { _ in toolsReady=ExternalToolSetup.status.ready }
@@ -62,23 +59,15 @@ struct SettingsView:View {
         .onChange(of:appAppearance) { NarAppearance.apply($0) }
         .onChange(of:terminalApplication) { UserDefaults.standard.set($0=="com.googlecode.iterm2" ? "iTerm2":"Terminal",forKey:"terminalApp") }
     }
-    private var sidebar:some View {
-            VStack(alignment:.leading,spacing:24) {
-                HStack(spacing:9) { NarMark(size:32);Text("Settings").font(.system(size:14,weight:.bold,design:.rounded)) }.padding(.top,20)
-                VStack(spacing:5) {
-                    ForEach(SettingsSection.allCases) { item in
-                        Button { section=item } label:{
-                            HStack(spacing:10) { Image(systemName:item.symbol).frame(width:19);LText(item.rawValue).lineLimit(1).layoutPriority(1);Spacer() }
-                                .font(.system(size:12,weight:section==item ? .semibold:.medium,design:.rounded))
-                                .foregroundStyle(section==item ? NarPalette.forest:Color.secondary)
-                                .padding(.horizontal,13).padding(.vertical,12)
-                                .background(section==item ? NarPalette.sage:Color.clear,in:RoundedRectangle(cornerRadius:12))
-                                .contentShape(RoundedRectangle(cornerRadius:12))
-                        }.buttonStyle(.plain).accessibilityAddTraits(section==item ? .isSelected:[])
-                    }
-                }
-                Spacer()
-            }.padding(.horizontal,16).frame(width:204).background(NarPalette.inset.opacity(0.6))
+    /// Settings is one screen of the main window; its parts are tabs, not a second sidebar.
+    private var tabs:some View {
+        HStack(spacing:4) {
+            ForEach(SettingsSection.allCases) { item in
+                Button { section=item } label:{ LText(item.rawValue).lineLimit(1).fixedSize() }
+                    .buttonStyle(NarButtonStyle(section==item ? .secondary:.quiet,compact:true)).accessibilityAddTraits(section==item ? .isSelected:[])
+            }
+            Spacer()
+        }.padding(.horizontal,26).padding(.top,30).padding(.bottom,10)
     }
     private var general:some View {
         ScrollView { VStack(alignment:.leading,spacing:20) {
@@ -86,8 +75,6 @@ struct SettingsView:View {
             GroupBox("Appearance") {
                 VStack(spacing:16) {
                     HStack { Text("Theme");Spacer();Picker("Theme",selection:$appAppearance) { Text("System").tag("system");Text("Light").tag("light");Text("Dark").tag("dark") }.labelsHidden().pickerStyle(.segmented).frame(width:230) }
-                    HStack { Text("Wheel style");Spacer();Picker("Wheel style",selection:$fanTheme) { Text("Glass").tag("glass");Text("Solid").tag("metallic") }.labelsHidden().pickerStyle(.segmented).frame(width:230) }
-                    HStack { Text("Wheel size");Spacer();Slider(value:$wheelScale,in:0.85...1.4).frame(width:180);Text(Int(wheelScale*100),format:.percent).monospacedDigit().frame(width:44,alignment:.trailing) }
                 }.padding(10)
             }
             GroupBox("Behavior") {
@@ -95,31 +82,51 @@ struct SettingsView:View {
                     switchRow("Launch at login",Binding(get:{launch},set:updateLaunch))
                     if launchNeedsApproval { HStack { Text("Allow Nar in macOS Login Items.").font(.caption).foregroundStyle(.secondary);Spacer();Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() } } }
                     if let launchError { Text(launchError).font(.caption).foregroundStyle(.secondary) }
-                    switchRow("Reveal finished files in Finder",$reveal)
+                    switchRow("Show finished files in Finder",$reveal)
                     HStack(spacing:12) {
                         LText("Sound and haptic feedback")
                         Spacer()
-                        Button("Try feedback") { _ = WheelFeedback.shared.testPreview() }.disabled(!feedback)
+                        Button("Try it") { _ = WheelFeedback.shared.testPreview() }.disabled(!feedback)
                         Toggle("Sound and haptic feedback",isOn:$feedback).labelsHidden()
                     }
-                    switchRow("Subtle animations",Binding(get:{!reduceAnimations},set:{reduceAnimations = !$0}))
-                    if systemReducedMotion { Text("Off while macOS Reduce Motion is on.").font(.caption).foregroundStyle(.secondary) }
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
             }
-            GroupBox("Shortcuts") {
+        }.padding(26).frame(maxWidth:680) }.frame(maxWidth:.infinity)
+    }
+    /// Everything Nar does outside its window: the drag wheel and window arranging.
+    private var shortcuts:some View {
+        ScrollView { VStack(alignment:.leading,spacing:20) {
+            NarPageHeading(title:"Shortcuts",subtitle:"Use Nar from Finder and any app, without opening this window.").padding(.bottom,4)
+            if !enabled {
+                HStack(spacing:12) {
+                    Image(systemName:"pause.circle").font(.system(size:18)).foregroundStyle(NarPalette.forest)
+                    LText("Nar is paused. These shortcuts are off until you resume.").font(.callout)
+                    Spacer()
+                    Button("Resume") { enabled=true }
+                }.padding(14).background(NarPalette.inset,in:RoundedRectangle(cornerRadius:14))
+            }
+            GroupBox("Drag wheel") {
                 VStack(alignment:.leading,spacing:14) {
-                    switchRow("Enable Nar",$enabled)
+                    LText("Hold a key while you drag files in Finder. A wheel opens with the choices.").font(.caption).foregroundStyle(.secondary)
                     ForEach(WheelShortcut.allCases) { wheel in HStack {
                         LText(wheel.title);Spacer()
                         Picker(LocalizedStringKey(wheel.title),selection:shortcut(wheel)) { ForEach(ModifierPreferences.available(for:wheel)) { chord in Text("\(chord.symbols)  \(chord.title)").tag(chord.rawValue) } }.labelsHidden().frame(maxWidth:240)
                     } }
-                    Text("Hold the chosen keys while dragging files in Finder.").font(.caption).foregroundStyle(.secondary)
+                    Divider()
+                    HStack { Text("Wheel style");Spacer();Picker("Wheel style",selection:$fanTheme) { Text("Glass").tag("glass");Text("Solid").tag("metallic") }.labelsHidden().pickerStyle(.segmented).frame(width:230) }
+                    HStack { Text("Wheel size");Spacer();Slider(value:$wheelScale,in:0.85...1.4).frame(width:180);Text(Int(wheelScale*100),format:.percent).monospacedDigit().frame(width:44,alignment:.trailing) }
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
             }.id(shortcutsRevision)
-            GroupBox("Window management") {
+            GroupBox("File actions") {
+                VStack(alignment:.leading,spacing:16) {
+                    HStack { Text("Float behavior");Spacer();Picker("Float behavior",selection:$floatBehavior) { Text("Create a New Float").tag("createNew");Text("Add Files to an Existing Float").tag("addToExisting") }.labelsHidden().frame(maxWidth:240) }
+                    HStack { Text("Terminal app");Spacer();Picker("Terminal app",selection:$terminalApplication) { ForEach(terminalApplications,id:\.0) { app in Text(app.1).tag(app.0) } }.labelsHidden().frame(maxWidth:240) }
+                }.padding(10)
+            }
+            GroupBox("Window arranging") {
                 VStack(alignment:.leading,spacing:13) {
                     switchRow("Arrange windows while dragging",$windowManagementEnabled)
-                    Text("Hold ⇧ or ⌘ while dragging a window by its title bar. Release over a layout to place the window. Esc cancels.")
+                    Text("Hold ⇧ or ⌘ while you drag a window by its title bar. Release over a layout to place the window. Esc cancels.")
                         .font(.caption).foregroundStyle(.secondary)
                     if !windowAccessibility {
                         HStack {
@@ -131,18 +138,11 @@ struct SettingsView:View {
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
             }
             .onReceive(Timer.publish(every:2,on:.main,in:.common).autoconnect()) { _ in windowAccessibility=AXIsProcessTrusted() }
-            GroupBox("Menu bar") {
-                VStack(alignment:.leading,spacing:10) {
-                    Text("Choose what the Nar menu shows. Settings and Quit are always shown.").font(.caption).foregroundStyle(.secondary)
-                    ForEach(StatusMenuItem.allCases) { row in switchRow(row.label,statusMenuBinding(row)) }
-                }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
-            }
-            GroupBox("File actions") {
-                VStack(spacing:16) {
-                    HStack { Text("Float behavior");Spacer();Picker("Float behavior",selection:$floatBehavior) { Text("Create a New Float").tag("createNew");Text("Add Files to an Existing Float").tag("addToExisting") }.labelsHidden().frame(maxWidth:240) }
-                    HStack { Text("Terminal app");Spacer();Picker("Terminal app",selection:$terminalApplication) { ForEach(terminalApplications,id:\.0) { app in Text(app.1).tag(app.0) } }.labelsHidden().frame(maxWidth:240) }
-                }.padding(10)
-            }
+        }.padding(26).frame(maxWidth:680) }.frame(maxWidth:.infinity)
+    }
+    private var about:some View {
+        ScrollView { VStack(spacing:22) {
+            AboutSettingsView()
             if Bundle.main.object(forInfoDictionaryKey:"NarExternalTools") as? Bool == true {
                 GroupBox("Tools") {
                     HStack {
@@ -152,6 +152,7 @@ struct SettingsView:View {
                     }.padding(10)
                 }
             }
+            Button("Show the welcome tour") { NotificationCenter.default.post(name:.showWelcome,object:nil) }.buttonStyle(NarButtonStyle(.quiet,compact:true))
         }.padding(26).frame(maxWidth:680) }.frame(maxWidth:.infinity)
     }
     private var formats:some View {
@@ -173,13 +174,6 @@ struct SettingsView:View {
     private func switchRow(_ title:String,_ isOn:Binding<Bool>)->some View {
         HStack(spacing:12) { LText(title);Spacer();Toggle(LocalizedStringKey(title),isOn:isOn).labelsHidden() }
     }
-    private func statusMenuBinding(_ row:StatusMenuItem)->Binding<Bool> {
-        Binding(get:{ !hiddenStatusMenuItems.split(separator:"\n").contains(Substring(row.rawValue)) },set:{ visible in
-            var hidden=Set(hiddenStatusMenuItems.split(separator:"\n").map(String.init))
-            if visible { hidden.remove(row.rawValue) } else { hidden.insert(row.rawValue) }
-            hiddenStatusMenuItems=hidden.sorted().joined(separator:"\n")
-        })
-    }
     private func shortcut(_ wheel:WheelShortcut)->Binding<UInt> {
         Binding(get:{ModifierPreferences.chord(for:wheel).rawValue},set:{if ModifierPreferences.set(.init(rawValue:$0),for:wheel) { shortcutsRevision += 1 }})
     }
@@ -196,10 +190,9 @@ struct SettingsView:View {
 }
 
 enum SettingsSection:String,CaseIterable,Identifiable {
-    case general="General",formats="Formats",folders="Folders",about="About"
+    case general="General",shortcuts="Shortcuts",formats="Formats",folders="Folders",about="About"
     var id:String { rawValue }
-    var symbol:String { switch self { case .general:return "gearshape";case .formats:return "doc.on.doc";case .folders:return "folder";case .about:return "info.circle" } }
-}
+    }
 
 private struct FormatSettingsDetail:View {
     let format:FormatPreferenceItem
@@ -293,12 +286,10 @@ private struct AboutSettingsView:View {
     private var version:String { Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "Development" }
     var body:some View {
         VStack(spacing:14) {
-            Spacer()
             NarMark(size:96,happy:true)
             Text("Nar").font(.system(size:32,weight:.bold,design:.rounded))
             Text("Version \(version)").foregroundStyle(.secondary)
-            Text("Convert and edit files on your Mac.\nConversion and editing run on your Mac.").multilineTextAlignment(.center).foregroundStyle(.secondary)
-            Spacer()
-        }.padding(30).frame(maxWidth:.infinity)
+            Text("Convert, edit and download files.\nEverything runs on your Mac.").multilineTextAlignment(.center).foregroundStyle(.secondary)
+        }.padding(.top,30).frame(maxWidth:.infinity)
     }
 }

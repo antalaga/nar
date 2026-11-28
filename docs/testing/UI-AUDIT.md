@@ -31,11 +31,14 @@ Unknown scenes/options, empty selections, repeated scenes and invalid themes/lan
 
 | Scene ID | Production surface |
 | --- | --- |
-| home.empty | Home with no selected input |
-| home.selected | Home with one generated image |
+| home.empty | Convert screen with no selected input |
+| home.selected | Convert screen with one generated image |
+| edit.selected | Edit screen with one generated image |
+| download | Download screen with no link |
 | library | Image, text, PDF and missing-file entries |
-| settings.general | General preferences |
-| settings.formats | Format preferences |
+| settings.general | General settings tab |
+| settings.shortcuts | Shortcuts settings tab |
+| settings.formats | Formats settings tab |
 | settings.updates | Update preferences, without checking for an update |
 | wheel.pdf-multiple | Tools offered for two generated PDFs |
 | editor.crop-image | Image crop at minimum supported editor size |

@@ -28,8 +28,8 @@ import NarUpdates
         try FileManager.default.createDirectory(at:output,withIntermediateDirectories:true)
         let suite="Nar.DesktopQA."+UUID().uuidString;let defaults=UserDefaults(suiteName:suite)!;defer{defaults.removePersistentDomain(forName:suite)}
         let state=AppState(defaults:defaults);self.state=state
-        let w=NSWindow(contentRect:NSRect(x:100,y:100,width:820,height:780),styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false);w.title="Nar Desktop QA";w.isReleasedWhenClosed=false;window=w
-        w.contentView=NSHostingView(rootView:HomeView(state:state,updater:AppUpdater()).narLanguage());monitor=NSEvent.addLocalMonitorForEvents(matching:.keyDown){[weak self] event in guard let self,event.window===w,w.isKeyWindow else{return event};return state.handleHomeKey(event,window:w,pasteboard:self.board) ? nil:event}
+        let w=NSWindow(contentRect:NSRect(x:100,y:100,width:940,height:720),styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false);w.title="Nar Desktop QA";w.isReleasedWhenClosed=false;window=w
+        w.contentView=NSHostingView(rootView:MainView(state:state,updater:AppUpdater(),download:WebDownloadModel(state:state)).narLanguage());monitor=NSEvent.addLocalMonitorForEvents(matching:.keyDown){[weak self] event in guard let self,event.window===w,w.isKeyWindow else{return event};return state.handleHomeKey(event,window:w,pasteboard:self.board) ? nil:event}
         w.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true);await pause()
         let unicode="Nar clipboard · Türkçe ıİşğü 🍐\r\nSecond line"
         board.setString(unicode,forType:.string);try await key(9,flags:.maskCommand,in:w)
@@ -46,9 +46,10 @@ import NarUpdates
         try check(state.inputs==[folder,image],"File and folder paste keeps selection order")
         var copiedLink:URL?;state.onWebDownload={url,_ in copiedLink=url};board.clearContents();board.setString("https://example.com/media",forType:.string);try await key(9,flags:.maskCommand,in:w)
         try check(copiedLink?.absoluteString=="https://example.com/media" && state.history.count==3,"Link paste opens the download flow without a text file")
-        try await key(18,flags:.maskCommand,in:w);try check(!state.libraryVisible,"Command+1 opens Home")
+        try await key(18,flags:.maskCommand,in:w);try check(state.section == .convert,"Command+1 opens Convert")
         try capture(w,"mac-home.png")
-        try await key(19,flags:.maskCommand,in:w);try check(state.libraryVisible,"Command+2 opens Library")
+        try await key(19,flags:.maskCommand,in:w);try check(state.section == .edit,"Command+2 opens Edit")
+        try await key(21,flags:.maskCommand,in:w);try check(state.libraryVisible,"Command+4 opens Library")
         try await key(3,flags:.maskCommand,in:w);try check((w.firstResponder as? NSTextView)?.isEditable==true,"Command+F focuses Library search")
         let paste=NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:.command,timestamp:0,windowNumber:w.windowNumber,context:nil,characters:"v",charactersIgnoringModifiers:"v",isARepeat:false,keyCode:9)!
         try check(!state.handleHomeKey(paste,window:w,pasteboard:board),"Text field paste remains native and does not import")
@@ -60,7 +61,7 @@ import NarUpdates
         try await key(36,in:w);try check(state.inputs==[image] && !state.libraryVisible,"Return reuses the selected Library result")
         try check(AppState(defaults:defaults).history.count==3,"Library search, preview and reuse preserve history")
         var wheelRequests=0;state.onOpenWheel={wheelRequests+=1};w.makeFirstResponder(nil);try await key(36,flags:.maskCommand,in:w);try await key(36,in:w);try check(wheelRequests==2,"Command+Return and Return open selected-file tools")
-        state.libraryVisible=true;board.clearContents();try await key(9,flags:.maskCommand,in:w);try check(state.error != nil && state.history.count==3,"Empty clipboard reports an error without changing Library");state.error=nil
+        state.section = .library;board.clearContents();try await key(9,flags:.maskCommand,in:w);try check(state.error != nil && state.history.count==3,"Empty clipboard reports an error without changing Library");state.error=nil
         let shelf=FloatShelfController(urls:[image,text]);shelf.showWindow(nil);await pause();try await key(49,in:shelf.window!);guard let shelfPreview=NSApp.windows.first(where:{$0.isVisible && $0.title.hasSuffix("· Preview · Nar")}) else{throw NSError(domain:"Nar Desktop QA",code:5)}
         try await key(124,in:shelfPreview);try check(shelfPreview.title.hasPrefix(text.lastPathComponent),"Float Space opens the shared batch preview and Right navigates");try await key(53,in:shelfPreview);shelf.close()
 

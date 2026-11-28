@@ -95,9 +95,14 @@ import NarCore
 struct WebDownloadView:View {
     @ObservedObject var model:WebDownloadModel
     @ObservedObject var state:AppState
+    /// Inside the main window the page has a heading, not a window header.
+    var embedded=false
     @Environment(\.locale) private var locale
     var body:some View {
         VStack(alignment:.leading,spacing:0) {
+            if embedded {
+                NarPageHeading(title:"Download",subtitle:"Paste a link to a video, audio file or image. Nar saves it on your Mac.").padding(.horizontal,32).padding(.top,44).padding(.bottom,4)
+            } else {
             HStack(spacing:14) {
                 WindowCloseButton().frame(width:24,height:24)
                 ZStack {
@@ -110,6 +115,7 @@ struct WebDownloadView:View {
                 }.frame(height:50)
             }.padding(22)
             Divider()
+            }
             ScrollView {
                 VStack(alignment:.leading,spacing:20) {
                     HStack(spacing:10) {
@@ -186,18 +192,18 @@ struct WebDownloadView:View {
                         LText(model.shortcutAvailable ? "Copy a link → ⌃⇧D, or drag it with ⌘.":"Copy a link, then choose Download Link from the Nar menu.").font(.caption)
                         Text("Public links only. Nar cannot download items behind a login. For Instagram photos, paste the post link. For other photos, drag the image or copy its address.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                     }
-                }.padding(24)
+                }.padding(.horizontal,embedded ? 32:24).padding(.vertical,24)
             }
             Divider()
             HStack {
                 if model.downloading { Button("Cancel download") { state.token.cancel() } }
                 else if !model.completed.isEmpty { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(model.completed) } }
                 Spacer()
-                if !model.completed.isEmpty { Button("Use in Nar") { model.onUseFiles?() }.buttonStyle(NarButtonStyle(.primary)).disabled(state.working) }
+                if !model.completed.isEmpty { Button("Use these files") { model.onUseFiles?() }.buttonStyle(NarButtonStyle(.primary)).disabled(state.working) }
                 else if let info=model.info { Button(!info.photos.isEmpty ? photoDownloadTitle:model.mode == .audioMP3 ? "Download MP3":info.kind == .image ? "Download image":"Download") { model.download() }.buttonStyle(NarButtonStyle(.primary)).disabled(model.downloading || state.working || (!info.photos.isEmpty && model.selectedPhotos.isEmpty)) }
                 else { Button("Check link") { model.inspect() }.buttonStyle(NarButtonStyle(.primary)).disabled(model.linkText.isEmpty || model.inspecting) }
-            }.padding(20)
-        }.onChange(of:model.mode) { _ in model.configurationChanged() }.onChange(of:model.maximumHeight) { _ in model.configurationChanged() }.frame(minWidth:620,minHeight:520).background(NarPalette.canvas).tint(.nar).buttonStyle(NarButtonStyle(.secondary,compact:true))
+            }.padding(.horizontal,embedded ? 32:20).padding(.vertical,20)
+        }.onChange(of:model.mode) { _ in model.configurationChanged() }.onChange(of:model.maximumHeight) { _ in model.configurationChanged() }.frame(minWidth:embedded ? 0:620,minHeight:embedded ? 0:520).background(NarPalette.canvas).tint(.nar).buttonStyle(NarButtonStyle(.secondary,compact:true))
     }
     /// One key per count form.
     var photoDownloadTitle:LocalizedStringKey { model.selectedPhotos.count==0 ? "Download 0 photos":model.selectedPhotos.count==1 ? "Download 1 photo":"Download \(model.selectedPhotos.count) photos" }

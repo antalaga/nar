@@ -23,7 +23,12 @@ struct JobRecord:Codable,Identifiable {
     @Published var activeTool:ToolKind?
     @Published var activeInputs:[URL]=[]
     @Published var history:[JobRecord]=[]
-    @Published var libraryVisible=false
+    /// The one screen the main window shows. Each screen does one job.
+    @Published var section:MainSection = .convert
+    @Published var settingsSection:SettingsSection = .general
+    var libraryVisible:Bool { section == .library }
+    /// New files belong to a file job; stay on Edit if the user is there, else go to Convert.
+    func showFileJob() { if section != .edit { section = .convert } }
     @Published var libraryQuery=""
     @Published var selectedHistoryID:UUID?
     @Published var libraryFocusRequest=0
@@ -36,7 +41,7 @@ struct JobRecord:Codable,Identifiable {
         activeTool=nil;activeInputs=[]
         do {let result=try ClipboardImport.read(pasteboard)
             if let link=result.link {onWebDownload?(link,.video);return}
-            inputs=result.urls;outputs=[];error=nil;libraryVisible=false
+            inputs=result.urls;outputs=[];error=nil;showFileJob()
             history.insert(JobRecord(title:result.label,inputs:[],outputs:result.urls.map(\.path)),at:0);history=Array(history.prefix(50))
             if let data=try? JSONEncoder().encode(history) {historyDefaults.set(data,forKey:"history")}
         }catch{self.error=error.localizedDescription}
@@ -46,7 +51,6 @@ struct JobRecord:Codable,Identifiable {
     var termination=TerminationRequest()
     var onOpenWheel:(()->Void)?
     var onChooseFiles:(()->Void)?
-    var onSettings:(()->Void)?
     var onWebDownload:((URL?,WebDownloadMode)->Void)?
     var onWebDrop:(([URL])->Void)?
     @Published var webShortcutAvailable=false
@@ -218,6 +222,13 @@ extension AppState:NSSharingServiceDelegate {
     }
 }
 
+enum MainSection:String,CaseIterable,Identifiable {
+    case convert="Convert",edit="Edit",download="Download",library="Library",settings="Settings"
+    var id:String { rawValue }
+    var symbol:String { switch self { case .convert:return "arrow.left.arrow.right";case .edit:return "slider.horizontal.3";case .download:return "arrow.down.circle";case .library:return "clock";case .settings:return "gearshape" } }
+    /// ⌘1–⌘4 follow the sidebar order; Settings keeps ⌘,.
+    var key:String? { switch self { case .convert:return "1";case .edit:return "2";case .download:return "3";case .library:return "4";case .settings:return nil } }
+}
 enum FileAction:String,CaseIterable {
     case airDrop,float,copy,move,copyPath,terminal
     var title:String { switch self { case .airDrop:return "AirDrop";case .float:return "Float";case .copy:return "Copy";case .move:return "Move";case .copyPath:return "Copy Path";case .terminal:return "Terminal" } }

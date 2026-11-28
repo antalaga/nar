@@ -93,14 +93,7 @@ enum NarApplication {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool { true }
 }
 
-/// Status menu rows the user can hide. Raw values are the English menu titles.
-enum StatusMenuItem:String,CaseIterable,Identifiable {
-    case home="Open Nar",chooseFiles="Choose Files…",downloadLink="Download Link…",enable="Enable Nar",welcome="Welcome…"
-    var id:String { rawValue }
-    var label:String { rawValue }
-    static let defaultsKey="hiddenStatusMenuItems"
-    static var hidden:Set<String> { Set((UserDefaults.standard.string(forKey:defaultsKey) ?? "").split(separator:"\n").map(String.init)) }
-}
+extension Notification.Name { static let showWelcome=Notification.Name("NarShowWelcome") }
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let state=AppState()
     let updater=AppUpdater()
@@ -108,13 +101,11 @@ enum StatusMenuItem:String,CaseIterable,Identifiable {
     var statusItem:NSStatusItem!
     var home:NSWindow?
     private var homeKeyboardMonitor:Any?
-    var settings:NSWindow?
     var updateConnection:NSWindow?
     private let progressToast=ProgressToastController()
     var toolSetupWorking=false
     var toolSetupWindow:NSWindow?
     private var toolSetupOffered=false
-    var downloadWindow:NSWindow?
     lazy var downloadModel=WebDownloadModel(state:state)
     private var downloadHotKey:EventHotKeyRef?
     private var downloadHotKeyHandler:EventHandlerRef?
@@ -149,31 +140,34 @@ enum StatusMenuItem:String,CaseIterable,Identifiable {
     func applicationDidFinishLaunching(_ notification:Notification) {
         NarAppearance.apply()
         UserDefaults.standard.register(defaults:["enabled":true,"reveal":true,"sound":true,"convertKey":"shift","toolsKey":"command","actionsKey":"control","wheelScale":1.0,"windowManagementEnabled":true])
+        // Settings left behind by removed switches would otherwise apply with no way to change them.
+        for key in ["reduceAnimations","hiddenStatusMenuItems"] { UserDefaults.standard.removeObject(forKey:key) }
         let mainMenu=NSMenu();let appMenu=NSMenu()
-        appMenu.addItem(withTitle:"Home",action:#selector(showHome),keyEquivalent:"1")
-        appMenu.addItem(withTitle:"Library",action:#selector(showLibrary),keyEquivalent:"2")
-        appMenu.addItem(withTitle:"Find in Library…",action:#selector(findInLibrary),keyEquivalent:"f")
+        // The app menu mirrors the sidebar, in the same order and with the same keys.
+        appMenu.addItem(withTitle:"Convert",action:#selector(showConvert),keyEquivalent:"1")
+        appMenu.addItem(withTitle:"Edit",action:#selector(showEdit),keyEquivalent:"2")
+        appMenu.addItem(withTitle:"Download",action:#selector(showDownload),keyEquivalent:"3")
+        appMenu.addItem(withTitle:"Library",action:#selector(showLibrary),keyEquivalent:"4")
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle:"Choose Files…",action:#selector(chooseFiles),keyEquivalent:"o")
-        appMenu.addItem(withTitle:"Download Link…",action:#selector(showDownloadLink),keyEquivalent:"")
+        appMenu.addItem(withTitle:"Find in Library…",action:#selector(findInLibrary),keyEquivalent:"f")
         appMenu.addItem(withTitle:"Settings…",action:#selector(showSettings),keyEquivalent:",")
-        appMenu.addItem(withTitle:"Welcome…",action:#selector(showWelcome),keyEquivalent:"")
         appMenu.addItem(.separator());appMenu.addItem(withTitle:"Quit Nar",action:#selector(quit),keyEquivalent:"q")
-        for item in appMenu.items { item.target=self;if item.action == #selector(showDownloadLink) { item.keyEquivalent="d";item.keyEquivalentModifierMask=[.control,.shift] } };let appItem=NSMenuItem();appItem.submenu=appMenu;mainMenu.addItem(appItem)
+        for item in appMenu.items { item.target=self };let appItem=NSMenuItem();appItem.submenu=appMenu;mainMenu.addItem(appItem)
         let edit=NSMenu(title:"Edit")
         for (title,key,selector) in [("Undo","z","undo:"),("Redo","Z","redo:"),("Cut","x","cut:"),("Copy","c","copy:"),("Paste","v","paste:"),("Select All","a","selectAll:")] { edit.addItem(withTitle:title,action:Selector(selector),keyEquivalent:key) }
         let editItem=NSMenuItem(title:"Edit",action:nil,keyEquivalent:"");editItem.submenu=edit;mainMenu.addItem(editItem);NSApp.mainMenu=mainMenu
         let windowMenu=NSMenu(title:"Window");windowMenu.addItem(withTitle:"Close Window",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w");let windowItem=NSMenuItem(title:"Window",action:nil,keyEquivalent:"");windowItem.submenu=windowMenu;mainMenu.addItem(windowItem);NSApp.windowsMenu=windowMenu
+        // The menu bar keeps only what is needed when the window is closed.
         let menu=NSMenu()
         menu.addItem(withTitle:"Open Nar",action:#selector(showHome),keyEquivalent:"")
         menu.addItem(NSMenuItem.separator())
-        menu.addItem(withTitle:"Choose Files…",action:#selector(chooseFiles),keyEquivalent:"o")
-        menu.addItem(withTitle:"Download Link…",action:#selector(showDownloadLink),keyEquivalent:"")
-        menu.addItem(withTitle:"Enable Nar",action:#selector(toggleEnabled),keyEquivalent:"").state = UserDefaults.standard.bool(forKey:"enabled") ? .on : .off
+        let download=menu.addItem(withTitle:"Download Link…",action:#selector(showDownloadLink),keyEquivalent:"d");download.keyEquivalentModifierMask=[.control,.shift]
+        menu.addItem(withTitle:"Pause Nar",action:#selector(togglePaused),keyEquivalent:"").state = UserDefaults.standard.bool(forKey:"enabled") ? .off : .on
         menu.addItem(withTitle:"Settings…",action:#selector(showSettings),keyEquivalent:",")
-        menu.addItem(withTitle:"Welcome…",action:#selector(showWelcome),keyEquivalent:"")
         menu.addItem(NSMenuItem.separator())
         menu.addItem(withTitle:"Quit Nar",action:#selector(quit),keyEquivalent:"q")
-        for item in menu.items { item.target=self;if let row=StatusMenuItem(rawValue:item.title) { item.identifier=NSUserInterfaceItemIdentifier(row.rawValue) } }
+        for item in menu.items { item.target=self }
         statusItem=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
         statusItem.button?.image=NarArtwork.menuIcon()
         statusItem.menu=menu;menu.delegate=self
@@ -206,7 +200,7 @@ enum StatusMenuItem:String,CaseIterable,Identifiable {
             return self.state.handleHomeKey(event,window:self.home!) ? nil:event
         }
         state.onChooseFiles = { [weak self] in self?.chooseFiles() }
-        state.onSettings = { [weak self] in self?.showSettings() }
+        NotificationCenter.default.publisher(for:.showWelcome).sink { [weak self] _ in self?.showWelcome() }.store(in:&updateObservations)
         state.onShowTool = { [weak self] tool in self?.showTool(tool) }
         state.onEPUBOptions = { [weak self] in guard let self else { return };let window=self.makeWindow(title:"Convert to EPUB",size:NSSize(width:530,height:390),view:EPUBOptionsView(state:self.state,inputs:self.state.inputs));self.state.retainToolWindow(window);window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true) }
         state.onJobStarted = { [weak self] in self?.successToast.dismiss();self?.showProgress() }
@@ -217,16 +211,21 @@ enum StatusMenuItem:String,CaseIterable,Identifiable {
         }
         UserDefaults.standard.set(true,forKey:"hasOpened")
         if let index=CommandLine.arguments.firstIndex(of:"--open"), index+1<CommandLine.arguments.count {
-            state.inputs=CommandLine.arguments[(index+1)...].map{URL(fileURLWithPath:$0)};showHome()
+            state.inputs=CommandLine.arguments[(index+1)...].map{URL(fileURLWithPath:$0)};showMain(.convert)
         }
     }
-    @objc func showLibrary() {showHome();state.libraryVisible=true;state.selectedHistoryID=state.history.first?.id}
+    @objc func showConvert() { showMain(.convert) }
+    @objc func showEdit() { showMain(.edit) }
+    @objc func showDownload() { showMain(.download) }
+    @objc func showLibrary() {showMain(.library);state.selectedHistoryID=state.history.first?.id}
     @objc func findInLibrary() {showLibrary();state.libraryFocusRequest+=1}
-    @objc func showHome() {
-        state.libraryVisible=false
+    /// Opens the main window where the user left it.
+    @objc func showHome() { showMain(nil) }
+    func showMain(_ section:MainSection?) {
+        if let section { state.section=section }
         progressToast.dismiss()
-        if home == nil { home=makeWindow(title:"Nar",size:NSSize(width:820,height:780),view:HomeView(state:state,updater:updater)) }
-        home?.contentMinSize=NSSize(width:700,height:580)
+        if home == nil { home=makeWindow(title:"Nar",size:NSSize(width:940,height:720),view:MainView(state:state,updater:updater,download:downloadModel)) }
+        home?.contentMinSize=NSSize(width:780,height:580)
         home?.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
         if !toolSetupOffered, Bundle.main.object(forInfoDictionaryKey:"NarExternalTools") as? Bool == true, !ExternalToolSetup.status.ready {
             showToolSetup()
@@ -247,13 +246,9 @@ enum StatusMenuItem:String,CaseIterable,Identifiable {
     }
     @objc func showDownloadLink() { showWebDownload(WebLinkPayload.clipboardLink(),mode:.video) }
     func showWebDownload(_ url:URL?,mode:WebDownloadMode) {
-        if downloadWindow == nil {
-            downloadWindow=makeToolWindow(title:"Download from the web",size:NSSize(width:660,height:680),view:WebDownloadView(model:downloadModel,state:state))
-            downloadWindow?.contentMinSize=NSSize(width:620,height:520)
-            downloadModel.onUseFiles = { [weak self] in guard let self,!self.state.working else { return };self.state.inputs=self.downloadModel.completed;self.downloadWindow?.close();self.showHome() }
-        }
+        downloadModel.onUseFiles = { [weak self] in guard let self,!self.state.working else { return };self.state.inputs=self.downloadModel.completed;self.showMain(.convert) }
         downloadModel.open(url,mode:mode)
-        downloadWindow?.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
+        showMain(.download)
     }
     private func registerDownloadShortcut() {
         var event=EventTypeSpec(eventClass:OSType(kEventClassKeyboard),eventKind:UInt32(kEventHotKeyPressed))
@@ -281,17 +276,10 @@ enum StatusMenuItem:String,CaseIterable,Identifiable {
         guard !state.working else { return }
         NSApp.activate(ignoringOtherApps:true)
         let panel=NSOpenPanel();panel.allowsMultipleSelection=true;panel.canChooseDirectories=true;panel.prompt=L10n.text("Choose Files")
-        if panel.runModal() == .OK { state.inputs=panel.urls;showHome() }
+        if panel.runModal() == .OK { state.inputs=panel.urls;state.showFileJob();showHome() }
     }
-    @objc func showSettings() {
-        presentSettings(updates:false)
-    }
-    private func presentSettings(updates:Bool) {
-        if settings == nil { settings=makeWindow(title:"Settings",size:NSSize(width:860,height:700),view:SettingsView(updater:updater,showingUpdates:updates)) }
-        settings?.contentMinSize=NSSize(width:790,height:590)
-        settings?.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
-        if updates { NotificationCenter.default.post(name:.showUpdateSettings,object:nil) }
-    }
+    /// Settings is part of the main window, not a window of its own.
+    @objc func showSettings() { showMain(.settings) }
     @objc func showWelcome() {
         if welcome == nil {
             let panel=ToolPanel(contentRect:NSRect(x:0,y:0,width:760,height:520),styleMask:[.borderless,.closable],backing:.buffered,defer:false)
@@ -308,7 +296,8 @@ enum StatusMenuItem:String,CaseIterable,Identifiable {
         showHome()
         if !ExternalToolSetup.status.ready { showToolSetup() }
     }
-    @objc func toggleEnabled(_ sender:NSMenuItem) { let value = !UserDefaults.standard.bool(forKey:"enabled");UserDefaults.standard.set(value,forKey:"enabled");sender.state=value ? .on : .off }
+    /// Pausing stops the drag wheel and window arranging; the checkmark means paused.
+    @objc func togglePaused(_ sender:NSMenuItem) { let enabled = !UserDefaults.standard.bool(forKey:"enabled");UserDefaults.standard.set(enabled,forKey:"enabled");sender.state=enabled ? .off : .on }
     @objc func checkForUpdates() {
         if updater.isConfigured { updater.checkForUpdates() }
         else { showUpdateConnection() }
@@ -319,17 +308,12 @@ enum StatusMenuItem:String,CaseIterable,Identifiable {
         updateConnection?.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
     }
     func menuNeedsUpdate(_ menu:NSMenu) {
-        menu.items.first(where:{$0.action == #selector(toggleEnabled)})?.state=UserDefaults.standard.bool(forKey:"enabled") ? .on:.off
-        guard menu === statusItem.menu else { return }
-        let hidden=StatusMenuItem.hidden
-        for item in menu.items { if let id=item.identifier?.rawValue { item.isHidden=hidden.contains(id) } }
-        // The separator under the Nar row goes with it.
-        menu.items.first(where:{$0.isSeparatorItem})?.isHidden=hidden.contains(StatusMenuItem.home.rawValue)
+        menu.items.first(where:{$0.action == #selector(togglePaused)})?.state=UserDefaults.standard.bool(forKey:"enabled") ? .off:.on
     }
     @objc func quit() { NSApp.terminate(nil) }
     func showProgress() {
         guard state.working else { return }
-        if NSApp.isActive && (state.toolWindows.contains(where:{$0.isVisible && !$0.isMiniaturized}) || (home?.isVisible == true && home?.isMiniaturized == false) || downloadWindow?.isVisible == true) { progressToast.dismiss();return }
+        if NSApp.isActive && (state.toolWindows.contains(where:{$0.isVisible && !$0.isMiniaturized}) || (home?.isVisible == true && home?.isMiniaturized == false)) { progressToast.dismiss();return }
         progressToast.show(state:state)
     }
     func showTool(_ kind:ToolKind) {
@@ -345,7 +329,7 @@ enum StatusMenuItem:String,CaseIterable,Identifiable {
     }
     func application(_ application:NSApplication,open urls:[URL]) {
         if let web=urls.first(where:{!$0.isFileURL}),let valid=try? WebDownloadEngine.link(web.absoluteString) { showWebDownload(valid,mode:.video) }
-        else { if !state.working { state.inputs=urls };showHome();state.onOpenWheel?() }
+        else { if !state.working { state.inputs=urls;state.showFileJob() };showHome();state.onOpenWheel?() }
     }
     func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply {
         // Sparkle can resume an earlier install without the postponement callback.
