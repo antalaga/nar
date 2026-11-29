@@ -122,7 +122,7 @@ extension ToolEditor {
                 }
             }
             if photoEditor,!fullCrop { Button { aspect="Free";setCrop(EditRect(x:0,y:0,width:workSize.width,height:workSize.height)) } label:{ LText("Keep the whole photo") } }
-            if !photoEditor { LText("Drag inside the frame to move it. Hold Shift to keep the shape. Return saves.").font(.system(size:11)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true) }
+            if tool == .cropImage { LText("Drag inside the frame to move it. Hold Shift to keep the shape. Return saves.").font(.system(size:11)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true) }
         }
     }
 
@@ -399,12 +399,14 @@ extension ToolEditor {
                     }
                 }
             }
+            if category != .video {
             PanelSection(title:"Areas",trailing:options.redactions.isEmpty ? "None yet":"\(options.redactions.count)") {
                 HStack {
                     if selectedArea != nil { Button { deleteSelection() } label:{ Label { LText("Delete") } icon:{ Image(systemName:"trash") } }.help(L10n.text("Remove the selected area (Delete)")) }
                     if !photoEditor { Button { if !options.redactions.isEmpty { options.redactions.removeLast() } } label:{ Label { LText("Undo") } icon:{ Image(systemName:"arrow.uturn.backward") } }.help(L10n.text("Remove the last area (⌘Z)")) }
                     Button { options.redactions=[];detectionNote=nil;canvasSelection=nil } label:{ LText("Clear all") }
                 }.disabled(options.redactions.isEmpty)
+            }
             }
         }
     }

@@ -26,11 +26,13 @@ extension MediaEngine {
         let generator=AVAssetImageGenerator(asset:AVURLAsset(url:input))
         // The editor and ffmpeg both use the picture as it is shown, so read frames turned the same way.
         generator.appliesPreferredTrackTransform=true
-        generator.requestedTimeToleranceBefore = .zero;generator.requestedTimeToleranceAfter = .zero
+        // Nearby frames are fine and much faster to read than exact ones, which decode from the last key frame.
         generator.maximumSize=CGSize(width:1920,height:1920)
         // About two frames a second for faces, one for text, and never more than 240 frames.
         let step=max(target == .faces ? 0.5:1.0,duration/240)
         let times=Array(stride(from:0.0,to:duration,by:step))
+        generator.requestedTimeToleranceBefore=CMTime(seconds:step/2,preferredTimescale:600)
+        generator.requestedTimeToleranceAfter=CMTime(seconds:step/2,preferredTimescale:600)
         struct Track { var rect:EditRect;var start:Double;var end:Double;var last:Int }
         var tracks:[Track]=[],finished:[Track]=[]
         for (index,time) in times.enumerated() {

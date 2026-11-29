@@ -147,6 +147,8 @@ struct ToolEditor:View {
                                 imagePreview.disabled(isLoading || !readyToApply)
                                 previewCaption
                             }.padding(20)
+                        } else if video {
+                            videoPane.disabled(isLoading || !readyToApply)
                         } else {
                             ScrollView { VStack(alignment:.leading,spacing:12) { mediaPreview.disabled(isLoading || !readyToApply);previewCaption }.padding(24) }
                         }
@@ -210,7 +212,11 @@ struct ToolEditor:View {
     var toolHint:String {
         switch tool {
         case .cropImage:return "Drag to choose what to keep."
-        case .cropVideo:return "Select the area to keep."
+        case .cropVideo:return "Crop, turn or flip the video."
+        case .redactVideo:return "Hide faces, text and areas in the video."
+        case .splitVideo:return "Cut the video into parts."
+        case .videoSnapshots:return "Save frames as pictures."
+        case .changeVideoSpeed:return "Make the video faster or slower."
         case .editImage:
             switch section {
             case .crop:return "Drag to choose what to keep."
@@ -265,14 +271,17 @@ struct ToolEditor:View {
     var canApply:Bool {
         guard !state.working,!isLoading,readyToApply,input != nil else { return false }
         switch tool {
+        case .cropVideo where turnsVideo && !cropInteracting && (options.crop == nil || fullCrop):return true
         case .cropImage,.cropVideo:
             guard !cropInteracting,let crop=options.crop else { return false }
+            if tool == .cropVideo,fullCrop { return false }
             let minSide=tool == .cropVideo ? MediaEngine.minimumVideoCropSide:1
             if tool == .cropImage,crop.x == 0,crop.y == 0,crop.width == imageSize.width,crop.height == imageSize.height { return false }
             return crop.x>=0 && crop.y>=0 && crop.width>=minSide && crop.height>=minSide && crop.x+crop.width<=imageSize.width && crop.y+crop.height<=imageSize.height
         case .removeMetadata where isGIFMetadata && inputs.count == 1:return metadataRemoveAll
         case .splitVideo:return (!options.splitPoints.isEmpty || options.equalClips != nil) && options.discardedClips.count<splitIntervals.count
         case .videoSnapshots:return !options.snapshotTimes.isEmpty
+        case .trimVideo:return options.start>0.001 || (options.end ?? duration)<duration-0.001 || (options.fadeIn ?? 0)>0 || (options.fadeOut ?? 0)>0
         case .annotateImage:return !options.imageAnnotations.isEmpty
         case .editImage:return (imageEdited || !fullCrop || !options.imageAnnotations.isEmpty || !options.redactions.isEmpty || options.imageFrame != nil) && !(options.imageFrame?.removeBackground == true && (previewError != nil || rendering))
         case .removeMetadata where inputs.count == 1 && usesImageMetadata:return metadataRemoveAll || removedCount>0 || metadata.contains { originalMetadata[$0.key] != $0.value }
@@ -285,17 +294,17 @@ struct ToolEditor:View {
     @ViewBuilder var controls:some View {
         switch tool {
         case .compress: compressionControls
-        case .cropImage,.cropVideo: cropControls
+        case .cropImage: cropControls
+        case .cropVideo: cropVideoControls
         case .editImage: photoControls
         case .annotateImage: annotationControls
         case .frameImage: frameControls
         case .createCollage: collageControls
-        case .redactImage,.redactVideo: redactionControls
-        case .trimVideo,.trimAudio: trimControls
-        case .changeVideoSpeed:
-            slider("Playback speed",value:$options.speed,range:0.25...4,unit:"×")
-            HStack { ForEach([0.25,0.5,1,1.5,2,4],id:\.self) { speed in Button("\(speed, specifier:"%.2g")×") { options.speed=speed;player?.currentItem?.audioTimePitchAlgorithm = .spectral;if playerReachedEnd { seek(0) };player?.rate=Float(speed) }.buttonStyle(.bordered) } }
-            Text("Audio pitch is preserved.").font(.caption).foregroundStyle(.secondary)
+        case .redactImage: redactionControls
+        case .redactVideo: VStack(alignment:.leading,spacing:24) { redactionControls;videoAreaList }
+        case .trimVideo: trimVideoControls
+        case .trimAudio: trimControls
+        case .changeVideoSpeed: speedControls
         case .normalizeAudio:
             slider("Target loudness",value:$options.targetLoudness,range:-40 ... -5,unit:"LUFS")
             slider("Loudness range",value:$options.loudnessRange,range:1...20,unit:"LU")
@@ -304,17 +313,8 @@ struct ToolEditor:View {
             Picker("Output",selection:$options.channels) { Text("Mono").tag(1);Text("Stereo").tag(2) }.pickerStyle(.segmented)
             slider("Left volume",value:$options.leftVolume,range:0...2,unit:"×");slider("Right volume",value:$options.rightVolume,range:0...2,unit:"×")
             HStack { Button("Preview Left") { previewChannel(0) };Button("Preview Right") { previewChannel(1) };Button("Original") { playOriginal() } }
-        case .splitVideo:
-            HStack { LText(options.splitPoints.count==1 ? "1 split point":"\(options.splitPoints.count) split points");Spacer();Button("Add Split",action:addSplitPoint).disabled(!canAddSplitPoint).help("Add split at playhead (M)") }
-            ForEach(Array(options.splitPoints.enumerated()),id:\.offset) { index,time in HStack { Text(timeLabel(time));Spacer();Button { options.equalClips=nil;options.splitPoints.remove(at:index) } label:{Image(systemName:"xmark.circle")} } }
-            HStack { Stepper("Equal clips: \(equalClips)",value:$equalClips,in:2...100);Button("Set") { options.equalClips=equalClips;options.splitPoints=(1..<equalClips).map{duration*Double($0)/Double(equalClips)} } }
-            splitEditingControls
-        case .videoSnapshots:
-            HStack { LText("\(options.snapshotTimes.count) selected");Spacer();Button("Add Frame") { options.snapshotTimes.append(playhead) }.help("Add frame at playhead (M)") }
-            if let source=playbackURL ?? input { LazyVGrid(columns:[GridItem(.adaptive(minimum:100))]) { ForEach(Array(options.snapshotTimes.enumerated()),id:\.offset) { index,time in VStack {
-                VideoFrameThumbnail(source:source,time:time).frame(height:70).cornerRadius(6)
-                HStack { Text(timeLabel(time)).font(.caption);Spacer();Button { options.snapshotTimes.remove(at:index) } label:{Image(systemName:"xmark.circle")} }
-            } } } }
+        case .splitVideo: splitControls
+        case .videoSnapshots: snapshotControls
         case .audioToVideo:
             Picker("Style",selection:$options.visualizationStyle) { Text("Waveform").tag("waveform");Text("Spectrum").tag("spectrum");Text("Bars").tag("bars");Text("Still image").tag("image") }
             if options.visualizationStyle == "image" { Button("Choose still image…") { let p=NSOpenPanel();if p.runModal() == .OK { options.visualizationImage=p.url } } }
@@ -673,6 +673,7 @@ struct ToolEditor:View {
             if tool == .createCollage { options.collage = .init() }
             if tool == .audioToVideo { width=1920;height=1080;options.backgroundColor="#000000" }
             if tool == .redactVideo || tool == .redactImage || tool == .editImage { options.backgroundColor="#000000";options.redactionMode="black" }
+            if tool == .cropVideo { setCrop(EditRect(x:0,y:0,width:imageSize.width,height:imageSize.height)) }
             if tool == .editImage,section == .crop { setCrop(EditRect(x:0,y:0,width:workSize.width,height:workSize.height)) }
             try checkGeneration(generation,token:token);readyToApply=true
             stableOptions=options;history=[]
@@ -849,7 +850,7 @@ struct ToolEditor:View {
         case .addMarker:
             guard !processedPlayback else { return false }
             if tool == .splitVideo { addSplitPoint() }
-            else if tool == .videoSnapshots { options.snapshotTimes.append(playhead) }
+            else if tool == .videoSnapshots { addSnapshot() }
             else { return false }
         case .save,.saveCopy,.confirmCrop,.undo,.deleteSelection,.deselect: break
         }

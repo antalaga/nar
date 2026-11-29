@@ -7,9 +7,11 @@ import NarUpdates
 struct UIAuditOptions {
     static let scenes=["download","settings.general","settings.shortcuts","settings.formats","wheel.pdf-multiple","editor.crop-image","editor.annotate-image","editor.frame-image"]
     var output:URL
-    static let supportedScenes=scenes+["pdf.password"]+photoScenes
+    static let supportedScenes=scenes+["pdf.password"]+photoScenes+videoScenes
     /// Review scenes for the photo tools; run them with --scenes.
     static let photoScenes=["editor.edit-image","editor.redact-image","editor.compress-image","editor.metadata-image","reader.text"]
+    /// Review scenes for the video tools. They need ffmpeg to make the sample video.
+    static let videoScenes=["trimVideo","cropVideo","redactVideo","splitVideo","videoSnapshots","changeVideoSpeed","compress","removeMetadata","muteVideo"].map { "editor.video-"+$0 }
     var scenes=Self.scenes
     var appearances=["light","dark"]
     var languages=["en"]
@@ -108,6 +110,8 @@ struct UIAuditError:LocalizedError { let message:String;init(_ message:String){s
         let protected=directory.appendingPathComponent("Protected.pdf")
         guard let document=PDFDocument(url:fixtures["pdf1"]!),document.write(to:protected,withOptions:[.ownerPasswordOption:"fixture-owner",.userPasswordOption:"fixture-password"]) else { throw UIAuditError("Protected PDF fixture could not be saved") }
         fixtures["protected"]=protected
+        let video=directory.appendingPathComponent("Holiday clip.mp4")
+        if (try? ProcessRunner.run(Dependencies.executable("ffmpeg"),["-loglevel","error","-f","lavfi","-i","testsrc2=size=1280x720:rate=30:duration=6","-f","lavfi","-i","sine=frequency=440:duration=6","-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac","-shortest",video.path])) != nil { fixtures["video"]=video }
         fixtures["image"]=imageURL;fixtures["text"]=textURL;fixtures["missing"]=directory.appendingPathComponent("Missing original.png")
     }
     private func run()async throws {
@@ -157,6 +161,10 @@ struct UIAuditError:LocalizedError { let message:String;init(_ message:String){s
             let tool:ToolKind=["editor.edit-image":.editImage,"editor.redact-image":.redactImage,"editor.compress-image":.compress,"editor.metadata-image":.removeMetadata][scene]!
             if tool == .redactImage,let receipt=fixtures["text-image"] { state.inputs=[receipt] }
             view=AnyView(ToolEditor(state:state,tool:tool));size=NSSize(width:1000,height:720)
+        case let name where name.hasPrefix("editor.video-"):
+            guard let video=fixtures["video"],let tool=ToolKind(rawValue:String(name.dropFirst("editor.video-".count))) else { throw UIAuditError("The video fixture needs ffmpeg") }
+            state.inputs=[video]
+            view=AnyView(ToolEditor(state:state,tool:tool));size=NSSize(width:1000,height:760)
         case "reader.text":
             view=AnyView(TextReaderView(inputs:[fixtures["text-image"] ?? image],onSuccess:{ _ in }));size=NSSize(width:980,height:660)
         case "wheel.pdf-multiple":

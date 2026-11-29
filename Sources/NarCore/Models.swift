@@ -201,6 +201,11 @@ public struct OperationOptions: Codable, Sendable {
     public var redactionMode: String = "blur"
     /// 0 is the lightest redaction and 100 the harshest. Nil keeps the former fixed strength.
     public var redactionStrength: Double? = nil
+    /// Trim Video: seconds of fade from and to black (with the sound) at the start and end.
+    public var fadeIn: Double? = nil
+    public var fadeOut: Double? = nil
+    /// Video frames: "png" (default) or "jpg".
+    public var snapshotFormat: String? = nil
     public var backgroundColor: String = "#FFFFFF"
     public var padding: Int = 32
     public var cornerRadius: Int = 16

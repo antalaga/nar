@@ -190,6 +190,10 @@ struct SettingsRoot:View {
             if UserDefaults.standard.bool(forKey:"hasCompletedWelcome") { showSettings() } else { showWelcome() }
         }
         UserDefaults.standard.set(true,forKey:"hasOpened")
+        // For checking an editor by hand: --open-tool TOOL FILE...
+        if let index=CommandLine.arguments.firstIndex(of:"--open-tool"),index+2<CommandLine.arguments.count,let kind=ToolKind(rawValue:CommandLine.arguments[index+1]) {
+            state.inputs=CommandLine.arguments[(index+2)...].map{URL(fileURLWithPath:$0)};showTool(kind)
+        }
         if let index=CommandLine.arguments.firstIndex(of:"--open"), index+1<CommandLine.arguments.count {
             state.inputs=CommandLine.arguments[(index+1)...].map{URL(fileURLWithPath:$0)};state.onOpenWheel?()
         }

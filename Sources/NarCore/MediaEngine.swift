@@ -302,7 +302,21 @@ public enum MediaEngine {
             arguments += ["-map", "0:a:0"] + (cover ?? ["-vn"])
             if options.trimSilence { arguments += ["-af", "silenceremove=start_periods=1:start_duration=0.02:start_threshold=\(decimal(options.silenceThresholdDb))dB,areverse,silenceremove=start_periods=1:start_duration=0.02:start_threshold=\(decimal(options.silenceThresholdDb))dB,areverse"] }
             arguments += audioEncoding(ext, quality: options.quality, source: info.audio, pcmCodec: try pcmCodec(for: ext, source: info.audio, setting: options.audioSampleDepth), compressionPreset: options.compressionPreset)
-        } else { arguments += ["-map", "0:v:0", "-map", "0:a:0?", "-vf", evenSize(ext)] + videoEncoding(ext, quality: options.quality, sourceAudio: info.audio) }
+        } else {
+            // Output-side -ss keeps source times in the filters, so fades start at the selection's own times.
+            let length = interval.1 - interval.0
+            var video: [String] = [], sound: [String] = []
+            if let fade = options.fadeIn, fade.isFinite, fade > 0 {
+                let d = decimal(min(fade, length)); video.append("fade=t=in:st=\(decimal(interval.0)):d=\(d)"); sound.append("afade=t=in:st=\(decimal(interval.0)):d=\(d)")
+            }
+            if let fade = options.fadeOut, fade.isFinite, fade > 0 {
+                let d = min(fade, length), start = decimal(interval.1 - d)
+                video.append("fade=t=out:st=\(start):d=\(decimal(d))"); sound.append("afade=t=out:st=\(start):d=\(decimal(d))")
+            }
+            arguments += ["-map", "0:v:0", "-map", "0:a:0?", "-vf", (video + [evenSize(ext)]).joined(separator: ",")]
+            if info.hasAudio, !sound.isEmpty { arguments += ["-af", sound.joined(separator: ",")] }
+            arguments += videoEncoding(ext, quality: options.quality, sourceAudio: info.audio)
+        }
         try render(keepingQuickTimeKeys(arguments, info: info, ext: ext, options: options), to: out, token: token, duration: audio && options.trimSilence ? nil : interval.1 - interval.0, progress: progress)
         return [out]
     }
@@ -313,7 +327,16 @@ public enum MediaEngine {
         let requested = options.crop ?? EditRect(x: 0, y: 0, width: Double(options.width ?? width), height: Double(options.height ?? height))
         let rect = try pixelRect(requested, width: width, height: height)
         let out = try outputURL(input, ext: videoExtension(input), suffix: " Cropped", options: options)
-        let filter = "crop=\(rect.w):\(rect.h):\(rect.x):\(rect.y):exact=1,pad=ceil(iw/2)*2:ceil(ih/2)*2"
+        // Crop first, then flip left to right and turn, as the editor shows it.
+        var filter = "crop=\(rect.w):\(rect.h):\(rect.x):\(rect.y):exact=1"
+        if options.flipHorizontal { filter += ",hflip" }
+        switch ((options.rotation % 360) + 360) % 360 {
+        case 90: filter += ",transpose=1"
+        case 180: filter += ",hflip,vflip"
+        case 270: filter += ",transpose=2"
+        default: break
+        }
+        filter += ",pad=ceil(iw/2)*2:ceil(ih/2)*2"
         try render(keepingQuickTimeKeys(["-i", input.path, "-map", "0:v:0", "-map", "0:a:0?", "-vf", filter] + videoEncoding(out.pathExtension, quality: options.quality, copyAudio: true), info: info, ext: out.pathExtension, options: options), to: out, token: token, duration: info.duration, progress: progress)
         return [out]
     }
@@ -372,9 +395,11 @@ public enum MediaEngine {
         do {
             for (index, time) in options.snapshotTimes.enumerated() {
                 guard time.isFinite, time >= 0, info.duration <= 0 || time <= info.duration else { throw NarError.invalidInput("A snapshot time is outside the video.") }
-                let out = try outputURL(input, ext: "png", suffix: " Frame \(index + 1)", options: options)
+                let jpeg = options.snapshotFormat?.lowercased() == "jpg"
+                let codec = jpeg ? ["-c:v", "mjpeg", "-q:v", "2", "-pix_fmt", "yuvj420p"] : ["-c:v", "png"]
+                let out = try outputURL(input, ext: jpeg ? "jpg" : "png", suffix: " Frame \(index + 1)", options: options)
                 // Image viewers ignore a PNG pixel aspect, so non-square pixels are resized to their displayed shape.
-                do { try render(["-ss", decimal(time), "-i", input.path, "-map", "0:v:0", "-frames:v", "1", "-update", "1", "-vf", "scale=-1:ih:reset_sar=1", "-c:v", "png"], to: out, token: token) }
+                do { try render(["-ss", decimal(time), "-i", input.path, "-map", "0:v:0", "-frames:v", "1", "-update", "1", "-vf", "scale=-1:ih:reset_sar=1"] + codec, to: out, token: token) }
                 catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError {
                     // FFmpeg writes the first frame at or after -ss. Past the start of the last frame (the
                     // end, a long last frame or an audio tail) there is none, yet the player shows the last
@@ -383,7 +408,7 @@ public enum MediaEngine {
                     try token.check()
                     if lastVideo == nil { lastVideo = .some(try lastVideoTimestamp(input, duration: info.duration, token: token)) }
                     guard let last = lastVideo ?? nil else { throw error }
-                    try render((last > 1 ? ["-ss", decimal(last - 1)] : []) + ["-i", input.path, "-map", "0:v:0", "-update", "1", "-vf", "scale=-1:ih:reset_sar=1", "-c:v", "png"], to: out, token: token)
+                    try render((last > 1 ? ["-ss", decimal(last - 1)] : []) + ["-i", input.path, "-map", "0:v:0", "-update", "1", "-vf", "scale=-1:ih:reset_sar=1"] + codec, to: out, token: token)
                 }
                 outputs.append(out)
                 progress(Double(index+1)/Double(options.snapshotTimes.count),"Saving frame \(index+1) of \(options.snapshotTimes.count)…")
