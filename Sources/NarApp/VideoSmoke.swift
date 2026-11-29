@@ -53,6 +53,23 @@ import AVFoundation
             player.pause();await sleep(0.3)
             let direct=player.currentTime().seconds;player.play();await sleep(1);log["advancedDirect"]=player.currentTime().seconds-direct;player.pause()
             await sleep(0.5)
+            // Click a column of points over the play bar and record which ones start the video.
+            if CommandLine.arguments.contains("--click-scan"),let content=window.contentView {
+                var hits:[Int]=[]
+                player.pause();await sleep(0.3)
+                for x in stride(from:70,through:150,by:10) {
+                    for y in stride(from:120,through:330,by:5) {
+                        let point=NSPoint(x:CGFloat(x),y:CGFloat(y))
+                        for type in [NSEvent.EventType.leftMouseDown,.leftMouseUp] {
+                            if let event=NSEvent.mouseEvent(with:type,location:point,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:window.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1) { window.sendEvent(event) }
+                        }
+                        await sleep(0.12)
+                        if player.rate != 0 { hits.append(x*1000+y);player.pause();await sleep(0.15) }
+                    }
+                }
+                log["clickHits"]=hits.count;log["clickHitPoints"]=hits.map { "\($0/1000),\($0%1000)" }.joined(separator:" ")
+                log["contentHeight"]=Int(content.bounds.height)
+            }
             await sleep(0.3)
             log["playheadAfterPlaying"]=EditorProbe.playhead()
             EditorProbe.actions["play"]?();await sleep(1.2)

@@ -5,13 +5,28 @@ import CoreGraphics
 /// Draws one video text as a picture with a clear background. The export lays it over the video,
 /// and the editor's live preview uses the same picture, so both look the same.
 public enum VideoTextRenderer {
+    /// A short list of clear fonts that come with macOS.
+    public static let fonts:[(id:String,name:String)]=[("rounded","Rounded"),("system","System"),("serif","Serif"),("mono","Monospaced"),("condensed","Condensed"),("futura","Futura"),("impact","Impact"),("marker","Marker")]
+    public static func font(_ text:VideoText,size:CGFloat)->NSFont {
+        let system=NSFont.systemFont(ofSize:size,weight:.bold)
+        func design(_ design:NSFontDescriptor.SystemDesign)->NSFont { system.fontDescriptor.withDesign(design).flatMap { NSFont(descriptor:$0,size:size) } ?? system }
+        switch text.font {
+        case "system": return system
+        case "serif": return design(.serif)
+        case "mono": return design(.monospaced)
+        case "condensed": return NSFont.systemFont(ofSize:size,weight:.heavy,width:.condensed)
+        case "futura": return NSFont(name:"Futura-Bold",size:size) ?? system
+        case "impact": return NSFont(name:"Impact",size:size) ?? NSFont.systemFont(ofSize:size,weight:.black,width:.condensed)
+        case "marker": return NSFont(name:"MarkerFelt-Wide",size:size) ?? system
+        default: return design(.rounded)
+        }
+    }
     public static func fontSize(_ text:VideoText,videoHeight:Double)->CGFloat { CGFloat(max(8,min(0.4,max(0.01,text.size))*videoHeight)) }
     public static func image(_ text:VideoText,videoHeight:Double)->CGImage? {
         let string=text.text.trimmingCharacters(in:.whitespacesAndNewlines)
         guard !string.isEmpty,videoHeight>0 else { return nil }
         let size=fontSize(text,videoHeight:videoHeight)
-        let base=NSFont.systemFont(ofSize:size,weight:.bold)
-        let font=base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor:$0,size:size) } ?? base
+        let font=font(text,size:size)
         let paragraph=NSMutableParagraphStyle();paragraph.alignment = .center
         let color=NSColor(cgColor:ImageEngine.color(text.color)) ?? .white
         var attributes:[NSAttributedString.Key:Any]=[.font:font,.foregroundColor:color,.paragraphStyle:paragraph]
@@ -37,8 +52,7 @@ public enum VideoTextRenderer {
         let string=text.text.trimmingCharacters(in:.whitespacesAndNewlines)
         guard !string.isEmpty else { return .zero }
         let size=fontSize(text,videoHeight:videoHeight)
-        let base=NSFont.systemFont(ofSize:size,weight:.bold)
-        let font=base.fontDescriptor.withDesign(.rounded).flatMap { NSFont(descriptor:$0,size:size) } ?? base
+        let font=font(text,size:size)
         let bounds=NSAttributedString(string:string,attributes:[.font:font]).boundingRect(with:NSSize(width:CGFloat.greatestFiniteMagnitude,height:.greatestFiniteMagnitude),options:[.usesLineFragmentOrigin,.usesFontLeading])
         let padding=text.box ? size*0.4:size*0.2
         return CGSize(width:ceil(bounds.width+padding*2),height:ceil(bounds.height+padding*1.4))

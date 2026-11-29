@@ -168,7 +168,7 @@ extension ToolEditor {
     var videoMarkStyle:ImageAnnotation {
         var a=ImageAnnotation(kind:annotationKind,rect:.init(x:0,y:0,width:0,height:0));a.color=hex(annotationColor);a.number=options.videoMarks.count+1
         // Lines scale with the video, so a mark looks the same on a phone video and on 4K.
-        a.strokeWidth=annotationStroke*max(1,min(imageSize.width,imageSize.height)/720);return a
+        a.strokeWidth=annotationStroke*max(1,min(imageSize.width,imageSize.height)/400);return a
     }
     var visibleMarks:Set<Int> { Set(options.videoMarks.indices.filter { i in let m=options.videoMarks[i];return (playhead >= m.start && playhead < (m.end ?? duration)) || selectedVideoMark == i }) }
     func addVideoMark(_ rect:EditRect,_ points:[ImagePoint]) {
@@ -186,10 +186,17 @@ extension ToolEditor {
     var videoMarkOverlay:some View {
         ImageEditPreview(image:nil,imageSize:CGSize(width:imageSize.width*pixelAspect,height:imageSize.height),crop:nil,redactions:[],annotations:options.videoMarks.map(\.mark),
             onStroke:addVideoMark,onMoveAnnotation:{ i,r,points in guard options.videoMarks.indices.contains(i) else { return };options.videoMarks[i].mark.rect=r;options.videoMarks[i].mark.points=points },
-            annotationStyle:videoMarkStyle,annotationSource:Self.blankSource,liveAnnotations:true,visibleAnnotations:visibleMarks,selection:$canvasSelection,
+            annotationStyle:videoMarkStyle,annotationSource:Self.blankSource(for:imageSize),liveAnnotations:true,visibleAnnotations:visibleMarks,selection:$canvasSelection,
             dimOutside:!fullCrop ? options.crop:nil,onPlace:placeVideoMark,catchesEvents:false) { _ in }
     }
-    static let blankSource:CGImage={ CGContext(data:nil,width:2,height:2,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()! }()
+    /// A clear picture the size of the video. Marks are placed from the picture's height, so it must match the video.
+    static var blanks:[String:CGImage]=[:]
+    static func blankSource(for size:CGSize)->CGImage? {
+        let key="\(Int(size.width))x\(Int(size.height))"
+        if let cached=blanks[key] { return cached }
+        guard size.width>=1,size.height>=1,let image=CGContext(data:nil,width:Int(size.width),height:Int(size.height),bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage() else { return nil }
+        blanks=[key:image];return image
+    }
     var videoMarkColor:Binding<Color> {
         Binding(get:{ selectedVideoMark.map { Color(cgColor:ImageEngine.color(options.videoMarks[$0].mark.color)) } ?? annotationColor },
                 set:{ annotationColor=$0;if let i=selectedVideoMark { options.videoMarks[i].mark.color=hex($0) } })
@@ -240,7 +247,7 @@ extension ToolEditor {
     var selectedTextIndex:Int? { selectedText.flatMap { options.videoTexts.indices.contains($0) ? $0:nil } }
     func addText() {
         var text=VideoText(text:"Your text",start:max(0,min(playhead,duration-0.5)),end:min(duration,max(playhead,0)+4))
-        if let last=options.videoTexts.last { text.color=last.color;text.box=last.box;text.size=last.size }
+        if let last=options.videoTexts.last { text.color=last.color;text.box=last.box;text.size=last.size;text.font=last.font }
         options.videoTexts.append(text);selectedText=options.videoTexts.count-1
     }
     func textValue<T>(_ key:WritableKeyPath<VideoText,T>,_ index:Int)->Binding<T> {
@@ -269,6 +276,7 @@ extension ToolEditor {
             if let index=selectedTextIndex {
                 PanelSection(title:"Selected text") {
                     TextField("Text",text:textValue(\.text,index))
+                    Picker("Font",selection:textValue(\.font,index)) { ForEach(VideoTextRenderer.fonts,id:\.id) { font in Text(verbatim:font.name).tag(font.id) } }.labelsHidden()
                     slider("Size",value:Binding(get:{ textValue(\.size,index).wrappedValue*100 },set:{ textValue(\.size,index).wrappedValue=$0/100 }),range:2...20,unit:"%",reset:6)
                     HStack(spacing:2) {
                         ForEach(Self.textColors,id:\.self) { value in

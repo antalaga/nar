@@ -118,6 +118,8 @@ public struct VideoText: Codable, Sendable, Equatable {
     /// Letter height as a share of the picture's height.
     public var size: Double = 0.06
     public var color: String = "#FFFFFF"
+    /// One of VideoTextRenderer.fonts.
+    public var font: String = "rounded"
     /// A soft dark box behind the text, so it reads on any picture.
     public var box: Bool = true
     public var start: Double = 0

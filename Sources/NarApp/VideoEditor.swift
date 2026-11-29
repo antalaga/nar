@@ -29,8 +29,6 @@ extension ToolEditor {
                 Color.black
                 if let player {
                     VideoLayerView(player:player,rotation:stageRotation,flip:stageFlip,onTime:updatePlayhead,onPlayback:{isPlaying=$0}).id(ObjectIdentifier(player))
-                    // A click on the picture plays or pauses, where nothing else uses the click.
-                    Color.clear.contentShape(Rectangle()).onTapGesture { togglePlayback() }.accessibilityHidden(true)
                     if !processedPlayback,stageRotation == 0,!stageFlip {
                         if overlayCrop || overlayAreas { videoOverlay }
                         if videoEditor,videoSection == .text { textOverlay(fit:fit,origin:origin) }
@@ -63,13 +61,13 @@ extension ToolEditor {
 
     var transportBar:some View {
         HStack(spacing:8) {
-            Button { seek(max(0,playhead-1/frameRate)) } label:{ Image(systemName:"backward.frame.fill").frame(width:18) }.help(L10n.text("Previous frame (⇧←)")).accessibilityLabel(L10n.text("Previous frame"))
-            Button(action:togglePlayback) { Image(systemName:isPlaying ? "pause.fill":"play.fill").frame(width:22) }.buttonStyle(NarButtonStyle(.primary,compact:true)).help(L10n.text("Play or pause (Space)")).accessibilityLabel(L10n.text(isPlaying ? "Pause":"Play"))
-            Button { seek(min(playbackDuration,playhead+1/frameRate)) } label:{ Image(systemName:"forward.frame.fill").frame(width:18) }.help(L10n.text("Next frame (⇧→)")).accessibilityLabel(L10n.text("Next frame"))
+            Button { seek(max(0,playhead-1/frameRate)) } label:{ Image(systemName:"backward.frame.fill").frame(width:22,height:20) }.buttonStyle(NarButtonStyle(.secondary)).help(L10n.text("Previous frame (⇧←)")).accessibilityLabel(L10n.text("Previous frame"))
+            Button(action:togglePlayback) { Image(systemName:isPlaying ? "pause.fill":"play.fill").font(.system(size:15)).frame(width:30,height:20) }.buttonStyle(NarButtonStyle(.primary)).help(L10n.text("Play or pause (Space)")).accessibilityLabel(L10n.text(isPlaying ? "Pause":"Play"))
+            Button { seek(min(playbackDuration,playhead+1/frameRate)) } label:{ Image(systemName:"forward.frame.fill").frame(width:22,height:20) }.buttonStyle(NarButtonStyle(.secondary)).help(L10n.text("Next frame (⇧→)")).accessibilityLabel(L10n.text("Next frame"))
             Text(verbatim:"\(timeLabel(playhead)) / \(timeLabel(playbackDuration))").font(.system(size:12,weight:.medium).monospacedDigit()).foregroundStyle(.secondary).padding(.leading,4)
             Spacer(minLength:8)
-            transportActions
-        }
+            transportActions.buttonStyle(NarButtonStyle(.secondary))
+        }.zIndex(1)
     }
     @ViewBuilder var transportActions:some View {
         if videoEditor {

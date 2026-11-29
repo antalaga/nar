@@ -373,15 +373,19 @@ extension ToolEditor {
         }.disabled(detecting != nil)
     }
     /// Solid starts fully opaque. Blur and pixelate start strong enough to hide text.
+    static let redactionColors=["#000000","#FFFFFF","#8E8E93","#FF3B30","#FF9500","#FFCC00","#34C759","#0A84FF"]
     static func defaultStrength(_ mode:String)->Double { mode == "black" ? 100:70 }
     var redactionControls:some View {
         VStack(alignment:.leading,spacing:26) {
             PanelSection(title:"Find and hide") {
                 LazyVGrid(columns:[GridItem(.flexible(),spacing:8),GridItem(.flexible(),spacing:8)],spacing:8) {
-                    detectButton(.sensitive,"Private details","creditcard")
+                    // On video only faces are found reliably, so only Faces is offered there.
+                    if category != .video { detectButton(.sensitive,"Private details","creditcard") }
                     detectButton(.faces,"Faces","face.smiling")
-                    detectButton(.text,"All text","text.alignleft")
-                    detectButton(.codes,"QR and barcodes","qrcode")
+                    if category != .video {
+                        detectButton(.text,"All text","text.alignleft")
+                        detectButton(.codes,"QR and barcodes","qrcode")
+                    }
                 }
                 if let detectProgress { HStack { ProgressView(value:detectProgress).tint(.nar);Text(detectProgress,format:.percent.precision(.fractionLength(0))).font(.system(size:11).monospacedDigit()).foregroundStyle(.secondary) } }
                 else if let detectionNote { LText(detectionNote).font(.system(size:11)).foregroundStyle(NarPalette.goldInk).fixedSize(horizontal:false,vertical:true) }
@@ -394,8 +398,10 @@ extension ToolEditor {
                 slider("Strength",value:Binding(get:{ options.redactionStrength ?? Self.defaultStrength(options.redactionMode) },set:{ options.redactionStrength=$0.rounded() }),range:0...100,reset:Self.defaultStrength(options.redactionMode))
                 if options.redactionMode == "black" {
                     HStack(spacing:2) {
-                        Swatch(label:"Black",selected:options.backgroundColor.uppercased() != "#FFFFFF",action:{ options.backgroundColor="#000000" }) { Color.black }
-                        Swatch(label:"White",selected:options.backgroundColor.uppercased() == "#FFFFFF",action:{ options.backgroundColor="#FFFFFF" }) { Color.white }
+                        ForEach(Self.redactionColors,id:\.self) { value in
+                            Swatch(label:value,selected:options.backgroundColor.uppercased() == value,action:{ options.backgroundColor=value }) { Color(cgColor:ImageEngine.color(value)) }
+                        }
+                        ColorPicker("Custom color",selection:colorBinding($options.backgroundColor),supportsOpacity:false).labelsHidden().padding(.leading,4)
                     }
                 }
             }

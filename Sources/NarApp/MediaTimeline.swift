@@ -57,8 +57,10 @@ struct VideoFrameThumbnail:View {
     let time:Double
     @State private var thumbnail:NSImage?
     var body:some View {
-        ZStack { Color.black;if let thumbnail { Image(nsImage:thumbnail).resizable().scaledToFill() } }
-            .clipped().task(id:"\(source.path):\(time)") {
+        // A filled picture is larger than its slot. Clipping hides the overflow but does not stop it
+        // from taking clicks, so the picture takes no clicks and the slot's own shape does.
+        Color.black.overlay { if let thumbnail { Image(nsImage:thumbnail).resizable().scaledToFill().allowsHitTesting(false) } }
+            .clipped().contentShape(Rectangle()).task(id:"\(source.path):\(time)") {
                 let url=source,seconds=time
                 let cg=await Task.detached(priority:.utility) { ()->CGImage? in
                     let generator=AVAssetImageGenerator(asset:AVURLAsset(url:url));generator.appliesPreferredTrackTransform=true;generator.maximumSize=CGSize(width:220,height:150)
@@ -76,7 +78,7 @@ struct VideoThumbnailStrip:View {
         GeometryReader { geometry in
             let count=8
             HStack(spacing:0) { ForEach(0..<count,id:\.self) { index in VideoFrameThumbnail(source:source,time:duration*Double(index)/Double(count)).frame(width:geometry.size.width/Double(count),height:geometry.size.height) } }
-        }.clipped()
+        }.clipped().contentShape(Rectangle()).allowsHitTesting(false)
     }
 }
 
