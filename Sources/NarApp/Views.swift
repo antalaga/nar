@@ -62,12 +62,13 @@ struct SettingsView:View {
     /// Settings is one screen of the main window; its parts are tabs, not a second sidebar.
     private var tabs:some View {
         HStack(spacing:4) {
+            Spacer()
             ForEach(SettingsSection.allCases) { item in
                 Button { section=item } label:{ LText(item.rawValue).lineLimit(1).fixedSize() }
                     .buttonStyle(NarButtonStyle(section==item ? .secondary:.quiet,compact:true)).accessibilityAddTraits(section==item ? .isSelected:[])
             }
             Spacer()
-        }.padding(.horizontal,26).padding(.top,30).padding(.bottom,10)
+        }.padding(.horizontal,26).padding(.top,14).padding(.bottom,10)
     }
     private var general:some View {
         ScrollView { VStack(alignment:.leading,spacing:20) {
@@ -91,19 +92,24 @@ struct SettingsView:View {
                     }
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
             }
+            GroupBox("Nar") {
+                HStack(spacing:12) {
+                    Text("Nar runs in the background, so the wheel is ready in Finder. Open Nar again to see this window.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                    Spacer()
+                    Button("Quit Nar") { NSApp.terminate(nil) }
+                }.padding(10)
+            }
         }.padding(26).frame(maxWidth:680) }.frame(maxWidth:.infinity)
     }
     /// Everything Nar does outside its window: the drag wheel and window arranging.
     private var shortcuts:some View {
         ScrollView { VStack(alignment:.leading,spacing:20) {
             NarPageHeading(title:"Shortcuts",subtitle:"Use Nar from Finder and any app, without opening this window.").padding(.bottom,4)
-            if !enabled {
-                HStack(spacing:12) {
-                    Image(systemName:"pause.circle").font(.system(size:18)).foregroundStyle(NarPalette.forest)
-                    LText("Nar is paused. These shortcuts are off until you resume.").font(.callout)
-                    Spacer()
-                    Button("Resume") { enabled=true }
-                }.padding(14).background(NarPalette.inset,in:RoundedRectangle(cornerRadius:14))
+            GroupBox {
+                VStack(alignment:.leading,spacing:8) {
+                    switchRow("Use shortcuts",$enabled)
+                    LText("Turn this off to pause the drag wheel and window arranging.").font(.caption).foregroundStyle(.secondary)
+                }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
             }
             GroupBox("Drag wheel") {
                 VStack(alignment:.leading,spacing:14) {

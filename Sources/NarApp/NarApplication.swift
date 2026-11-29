@@ -54,10 +54,6 @@ enum NarApplication {
             let fixture=WindowManagementFixtureDelegate();app.delegate=fixture;app.setActivationPolicy(.accessory)
             withExtendedLifetime(fixture) { app.run() };return
         }
-        if let index=CommandLine.arguments.firstIndex(of:"--desktop-parity-smoke"),CommandLine.arguments.count>index+1 {
-            let runner=DesktopParitySmoke(output:URL(fileURLWithPath:CommandLine.arguments[index+1],isDirectory:true));app.delegate=runner;app.setActivationPolicy(.accessory)
-            withExtendedLifetime(runner){app.run()};return
-        }
         let delegate=AppDelegate()
         app.delegate=delegate
         app.setActivationPolicy(.accessory)
@@ -94,13 +90,18 @@ enum NarApplication {
 }
 
 extension Notification.Name { static let showWelcome=Notification.Name("NarShowWelcome") }
-@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+/// Keeps the open Settings tab in app state so the window and the audit share it.
+struct SettingsRoot:View {
+    @ObservedObject var state:AppState
+    @ObservedObject var updater:AppUpdater
+    var body:some View { SettingsView(updater:updater,section:$state.settingsSection) }
+}
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     let state=AppState()
     let updater=AppUpdater()
     private var updateObservations=Set<AnyCancellable>()
-    var statusItem:NSStatusItem!
-    var home:NSWindow?
-    private var homeKeyboardMonitor:Any?
+    var settings:NSWindow?
+    var downloadWindow:NSWindow?
     var updateConnection:NSWindow?
     private let progressToast=ProgressToastController()
     var toolSetupWorking=false
@@ -141,16 +142,9 @@ extension Notification.Name { static let showWelcome=Notification.Name("NarShowW
         NarAppearance.apply()
         UserDefaults.standard.register(defaults:["enabled":true,"reveal":true,"sound":true,"convertKey":"shift","toolsKey":"command","actionsKey":"control","wheelScale":1.0,"windowManagementEnabled":true])
         // Settings left behind by removed switches would otherwise apply with no way to change them.
-        for key in ["reduceAnimations","hiddenStatusMenuItems"] { UserDefaults.standard.removeObject(forKey:key) }
+        for key in ["reduceAnimations","hiddenStatusMenuItems","history"] { UserDefaults.standard.removeObject(forKey:key) }
         let mainMenu=NSMenu();let appMenu=NSMenu()
-        // The app menu mirrors the sidebar, in the same order and with the same keys.
-        appMenu.addItem(withTitle:"Convert",action:#selector(showConvert),keyEquivalent:"1")
-        appMenu.addItem(withTitle:"Edit",action:#selector(showEdit),keyEquivalent:"2")
-        appMenu.addItem(withTitle:"Download",action:#selector(showDownload),keyEquivalent:"3")
-        appMenu.addItem(withTitle:"Library",action:#selector(showLibrary),keyEquivalent:"4")
-        appMenu.addItem(.separator())
-        appMenu.addItem(withTitle:"Choose Files…",action:#selector(chooseFiles),keyEquivalent:"o")
-        appMenu.addItem(withTitle:"Find in Library…",action:#selector(findInLibrary),keyEquivalent:"f")
+        // Nar's only window is Settings; the wheel does the work.
         appMenu.addItem(withTitle:"Settings…",action:#selector(showSettings),keyEquivalent:",")
         appMenu.addItem(.separator());appMenu.addItem(withTitle:"Quit Nar",action:#selector(quit),keyEquivalent:"q")
         for item in appMenu.items { item.target=self };let appItem=NSMenuItem();appItem.submenu=appMenu;mainMenu.addItem(appItem)
@@ -158,22 +152,8 @@ extension Notification.Name { static let showWelcome=Notification.Name("NarShowW
         for (title,key,selector) in [("Undo","z","undo:"),("Redo","Z","redo:"),("Cut","x","cut:"),("Copy","c","copy:"),("Paste","v","paste:"),("Select All","a","selectAll:")] { edit.addItem(withTitle:title,action:Selector(selector),keyEquivalent:key) }
         let editItem=NSMenuItem(title:"Edit",action:nil,keyEquivalent:"");editItem.submenu=edit;mainMenu.addItem(editItem);NSApp.mainMenu=mainMenu
         let windowMenu=NSMenu(title:"Window");windowMenu.addItem(withTitle:"Close Window",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w");let windowItem=NSMenuItem(title:"Window",action:nil,keyEquivalent:"");windowItem.submenu=windowMenu;mainMenu.addItem(windowItem);NSApp.windowsMenu=windowMenu
-        // The menu bar keeps only what is needed when the window is closed.
-        let menu=NSMenu()
-        menu.addItem(withTitle:"Open Nar",action:#selector(showHome),keyEquivalent:"")
-        menu.addItem(NSMenuItem.separator())
-        let download=menu.addItem(withTitle:"Download Link…",action:#selector(showDownloadLink),keyEquivalent:"d");download.keyEquivalentModifierMask=[.control,.shift]
-        menu.addItem(withTitle:"Pause Nar",action:#selector(togglePaused),keyEquivalent:"").state = UserDefaults.standard.bool(forKey:"enabled") ? .off : .on
-        menu.addItem(withTitle:"Settings…",action:#selector(showSettings),keyEquivalent:",")
-        menu.addItem(NSMenuItem.separator())
-        menu.addItem(withTitle:"Quit Nar",action:#selector(quit),keyEquivalent:"q")
-        for item in menu.items { item.target=self }
-        statusItem=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
-        statusItem.button?.image=NarArtwork.menuIcon()
-        statusItem.menu=menu;menu.delegate=self
-        appMenu.delegate=self
-        L10n.localize(mainMenu);L10n.localize(menu)
-        NotificationCenter.default.publisher(for:.narLanguageChanged).sink { _ in L10n.localize(NSApp.mainMenu);L10n.localize(menu);L10n.updateWindowTitles() }.store(in:&updateObservations)
+        L10n.localize(mainMenu)
+        NotificationCenter.default.publisher(for:.narLanguageChanged).sink { _ in L10n.localize(NSApp.mainMenu);L10n.updateWindowTitles() }.store(in:&updateObservations)
         state.$working.sink { [weak self] working in guard let self else{return};self.updater.setBusy(working || self.toolSetupWorking) }.store(in:&updateObservations)
         // The value is published before it is stored, so look again once the job has really stopped.
         state.$working.filter { !$0 }.receive(on:DispatchQueue.main).sink { [weak self] _ in self?.terminateIfWorkStopped() }.store(in:&updateObservations)
@@ -193,13 +173,7 @@ extension Notification.Name { static let showWelcome=Notification.Name("NarShowW
         }
         state.onOpenWheel = { [weak self] in self?.wheel.show(inputs:self?.state.inputs ?? [],mode:.tools,at:NSEvent.mouseLocation,keyboard:true) }
         state.onWebDownload = { [weak self] url,mode in self?.showWebDownload(url,mode:mode) }
-        state.onWebDrop = { [weak self] urls in self?.wheel.show(inputs:urls,mode:.tools,at:NSEvent.mouseLocation,keyboard:true) }
         registerDownloadShortcut()
-        homeKeyboardMonitor=NSEvent.addLocalMonitorForEvents(matching:.keyDown) { [weak self] event in
-            guard let self,event.window===self.home,self.home?.isKeyWindow==true else{return event}
-            return self.state.handleHomeKey(event,window:self.home!) ? nil:event
-        }
-        state.onChooseFiles = { [weak self] in self?.chooseFiles() }
         NotificationCenter.default.publisher(for:.showWelcome).sink { [weak self] _ in self?.showWelcome() }.store(in:&updateObservations)
         state.onShowTool = { [weak self] tool in self?.showTool(tool) }
         state.onEPUBOptions = { [weak self] in guard let self else { return };let window=self.makeWindow(title:"Convert to EPUB",size:NSSize(width:530,height:390),view:EPUBOptionsView(state:self.state,inputs:self.state.inputs));self.state.retainToolWindow(window);window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true) }
@@ -207,26 +181,19 @@ extension Notification.Name { static let showWelcome=Notification.Name("NarShowW
         state.onSuccess = { [weak self] notice in self?.progressToast.dismiss();self?.successToast.show(notice) }
         let loginLaunch=NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword:keyAELaunchedAsLogInItem)?.booleanValue ?? false
         if !loginLaunch,!CommandLine.arguments.contains("--background") {
-            if UserDefaults.standard.bool(forKey:"hasCompletedWelcome") { showHome() } else { showWelcome() }
+            if UserDefaults.standard.bool(forKey:"hasCompletedWelcome") { showSettings() } else { showWelcome() }
         }
         UserDefaults.standard.set(true,forKey:"hasOpened")
         if let index=CommandLine.arguments.firstIndex(of:"--open"), index+1<CommandLine.arguments.count {
-            state.inputs=CommandLine.arguments[(index+1)...].map{URL(fileURLWithPath:$0)};showMain(.convert)
+            state.inputs=CommandLine.arguments[(index+1)...].map{URL(fileURLWithPath:$0)};state.onOpenWheel?()
         }
     }
-    @objc func showConvert() { showMain(.convert) }
-    @objc func showEdit() { showMain(.edit) }
-    @objc func showDownload() { showMain(.download) }
-    @objc func showLibrary() {showMain(.library);state.selectedHistoryID=state.history.first?.id}
-    @objc func findInLibrary() {showLibrary();state.libraryFocusRequest+=1}
-    /// Opens the main window where the user left it.
-    @objc func showHome() { showMain(nil) }
-    func showMain(_ section:MainSection?) {
-        if let section { state.section=section }
+    /// Settings is Nar's one window. Opening Nar.app while it runs brings it up.
+    @objc func showSettings() {
         progressToast.dismiss()
-        if home == nil { home=makeWindow(title:"Nar",size:NSSize(width:940,height:720),view:MainView(state:state,updater:updater,download:downloadModel)) }
-        home?.contentMinSize=NSSize(width:780,height:580)
-        home?.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
+        if settings == nil { settings=makeWindow(title:"Nar Settings",size:NSSize(width:760,height:680),view:SettingsRoot(state:state,updater:updater)) }
+        settings?.contentMinSize=NSSize(width:680,height:560)
+        settings?.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
         if !toolSetupOffered, Bundle.main.object(forInfoDictionaryKey:"NarExternalTools") as? Bool == true, !ExternalToolSetup.status.ready {
             showToolSetup()
         }
@@ -239,16 +206,19 @@ extension Notification.Name { static let showWelcome=Notification.Name("NarShowW
             model.onWorkingChange={ [weak self] working in guard let self else{return};self.toolSetupWorking=working;self.toolSetupWindow?.standardWindowButton(.closeButton)?.isEnabled = !working;self.updater.setBusy(working || self.state.working);if !working { DispatchQueue.main.async { [weak self] in self?.terminateIfWorkStopped() } } }
             toolSetupWindow=makeWindow(title:"Set up tools",size:NSSize(width:646,height:690),view:ToolSetupView(model:model,onDone:{ [weak self] in
                 guard ExternalToolSetup.status.ready else{return}
-                UserDefaults.standard.set(true,forKey:"hasCompletedWelcome");self?.toolSetupWindow?.close();self?.showHome()
+                UserDefaults.standard.set(true,forKey:"hasCompletedWelcome");self?.toolSetupWindow?.close()
             }))
         }
         toolSetupWindow?.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
     }
     @objc func showDownloadLink() { showWebDownload(WebLinkPayload.clipboardLink(),mode:.video) }
     func showWebDownload(_ url:URL?,mode:WebDownloadMode) {
-        downloadModel.onUseFiles = { [weak self] in guard let self,!self.state.working else { return };self.state.inputs=self.downloadModel.completed;self.showMain(.convert) }
+        if downloadWindow == nil {
+            downloadWindow=makeToolWindow(title:"Download from the web",size:NSSize(width:660,height:640),view:WebDownloadView(model:downloadModel,state:state))
+            downloadWindow?.contentMinSize=NSSize(width:620,height:520)
+        }
         downloadModel.open(url,mode:mode)
-        showMain(.download)
+        downloadWindow?.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
     }
     private func registerDownloadShortcut() {
         var event=EventTypeSpec(eventClass:OSType(kEventClassKeyboard),eventKind:UInt32(kEventHotKeyPressed))
@@ -272,14 +242,6 @@ extension Notification.Name { static let showWelcome=Notification.Name("NarShowW
         if let downloadHotKey { UnregisterEventHotKey(downloadHotKey) }
         if let downloadHotKeyHandler { RemoveEventHandler(downloadHotKeyHandler) }
     }
-    @objc func chooseFiles() {
-        guard !state.working else { return }
-        NSApp.activate(ignoringOtherApps:true)
-        let panel=NSOpenPanel();panel.allowsMultipleSelection=true;panel.canChooseDirectories=true;panel.prompt=L10n.text("Choose Files")
-        if panel.runModal() == .OK { state.inputs=panel.urls;state.showFileJob();showHome() }
-    }
-    /// Settings is part of the main window, not a window of its own.
-    @objc func showSettings() { showMain(.settings) }
     @objc func showWelcome() {
         if welcome == nil {
             let panel=ToolPanel(contentRect:NSRect(x:0,y:0,width:760,height:520),styleMask:[.borderless,.closable],backing:.buffered,defer:false)
@@ -293,11 +255,8 @@ extension Notification.Name { static let showWelcome=Notification.Name("NarShowW
     private func finishWelcome() {
         welcome?.close();welcome=nil
         if ExternalToolSetup.status.ready { UserDefaults.standard.set(true,forKey:"hasCompletedWelcome") }
-        showHome()
         if !ExternalToolSetup.status.ready { showToolSetup() }
     }
-    /// Pausing stops the drag wheel and window arranging; the checkmark means paused.
-    @objc func togglePaused(_ sender:NSMenuItem) { let enabled = !UserDefaults.standard.bool(forKey:"enabled");UserDefaults.standard.set(enabled,forKey:"enabled");sender.state=enabled ? .off : .on }
     @objc func checkForUpdates() {
         if updater.isConfigured { updater.checkForUpdates() }
         else { showUpdateConnection() }
@@ -307,13 +266,10 @@ extension Notification.Name { static let showWelcome=Notification.Name("NarShowW
         updateConnection?.contentMinSize=NSSize(width:560,height:570)
         updateConnection?.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
     }
-    func menuNeedsUpdate(_ menu:NSMenu) {
-        menu.items.first(where:{$0.action == #selector(togglePaused)})?.state=UserDefaults.standard.bool(forKey:"enabled") ? .off:.on
-    }
     @objc func quit() { NSApp.terminate(nil) }
     func showProgress() {
         guard state.working else { return }
-        if NSApp.isActive && (state.toolWindows.contains(where:{$0.isVisible && !$0.isMiniaturized}) || (home?.isVisible == true && home?.isMiniaturized == false)) { progressToast.dismiss();return }
+        if NSApp.isActive && (state.toolWindows.contains(where:{$0.isVisible && !$0.isMiniaturized}) || downloadWindow?.isVisible == true) { progressToast.dismiss();return }
         progressToast.show(state:state)
     }
     func showTool(_ kind:ToolKind) {
@@ -329,14 +285,14 @@ extension Notification.Name { static let showWelcome=Notification.Name("NarShowW
     }
     func application(_ application:NSApplication,open urls:[URL]) {
         if let web=urls.first(where:{!$0.isFileURL}),let valid=try? WebDownloadEngine.link(web.absoluteString) { showWebDownload(valid,mode:.video) }
-        else { if !state.working { state.inputs=urls;state.showFileJob() };showHome();state.onOpenWheel?() }
+        else { if !state.working { state.inputs=urls };state.onOpenWheel?() }
     }
     func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply {
         // Sparkle can resume an earlier install without the postponement callback.
         // Never terminate a conversion before it has committed its results.
         (state.working || toolSetupWorking) ? .terminateCancel:.terminateNow
     }
-    func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool { showHome();return true }
+    func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool { showSettings();return true }
     func makeWindow<V:View>(title:String,size:NSSize,view:V)->NSWindow {
         let window=NSWindow(contentRect:NSRect(origin:.zero,size:size),styleMask:[.titled,.closable,.miniaturizable,.resizable,.fullSizeContentView],backing:.buffered,defer:false)
         L10n.windowTitle(window,source:title);window.titleVisibility = .hidden;window.titlebarAppearsTransparent=true;window.isReleasedWhenClosed=false;window.contentView=NSHostingView(rootView:view.tint(Color.nar).narLanguage());window.center();fitToScreen(window);return window

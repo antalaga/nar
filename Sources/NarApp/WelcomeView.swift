@@ -53,12 +53,11 @@ struct WelcomeView:View {
     @ViewBuilder private var detail:some View {
         switch page {
         case 0:
-            Text("Nar converts, edits, and organizes files. Everything runs on your Mac.").font(.system(size:13)).foregroundStyle(.secondary)
+            Text("Nar works from Finder. Hold a key while you drag files, and a wheel shows what you can do.").font(.system(size:13)).foregroundStyle(.secondary)
             Label("Your files stay on your Mac",systemImage:"lock.shield").font(.system(size:11,weight:.medium)).foregroundStyle(NarPalette.forest)
         case 1,2,3:
             Text(page==1 ? "While dragging files in Finder, hold Shift and drop them on the format you want.":page==2 ? "While dragging, hold Command to crop, compress, annotate, and more.":"While dragging, hold Control to copy, move, share, or collect files in a floating shelf.").font(.system(size:13)).foregroundStyle(.secondary)
             HStack(spacing:9) { Text(page==1 ? "⇧":page==2 ? "⌘":"⌃").font(.system(size:22,weight:.semibold));Text(page==1 ? "Shift: convert":page==2 ? "Command: tools":"Control: file actions").font(.system(size:12,weight:.semibold,design:.rounded)) }.padding(13).background(NarPalette.surface,in:RoundedRectangle(cornerRadius:13))
-            Text("You can also use Choose files in the main window.").font(.system(size:11)).foregroundStyle(.secondary)
         case 4:
             Text("Choose a folder you work in. Nar saves results next to the original files.").font(.system(size:13)).foregroundStyle(.secondary)
             Button(action:chooseFolder) { Label(folderAllowed ? "Folder access ready":"Choose a folder",systemImage:folderAllowed ? "checkmark":"folder.badge.plus") }.buttonStyle(NarButtonStyle())
@@ -69,6 +68,7 @@ struct WelcomeView:View {
             Toggle("Launch at login",isOn:Binding(get:{launchAtLogin},set:updateLaunch)).toggleStyle(.switch).font(.system(size:12))
             if launchNeedsApproval { Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }.buttonStyle(NarButtonStyle(.secondary,compact:true)) }
             if let launchError { Text(launchError).font(.caption).foregroundStyle(.orange).lineLimit(2) }
+            Text("Nar runs in the background, with no menu bar icon. Open Nar again to change settings.").font(.system(size:11)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
         }
     }
     private var converterItems: [WheelItem] {

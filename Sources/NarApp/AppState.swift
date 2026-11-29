@@ -2,16 +2,8 @@ import AppKit
 import SwiftUI
 import NarCore
 
-struct JobRecord:Codable,Identifiable {
-    var id=UUID()
-    var title:String
-    var inputs:[String]
-    var outputs:[String]
-    var date=Date()
-}
-
 @MainActor final class AppState:NSObject,ObservableObject {
-    // Cleared here rather than in a later Home update, which would also drop the error of the action that changed the selection.
+    // Cleared here rather than in a later view update, which would also drop the error of the action that changed the selection.
     @Published var inputs:[URL]=[] { didSet { if !working { outputs=[];error=nil } } }
     @Published var working=false
     @Published var progress=0.0
@@ -22,37 +14,12 @@ struct JobRecord:Codable,Identifiable {
     @Published var outputs:[URL]=[]
     @Published var activeTool:ToolKind?
     @Published var activeInputs:[URL]=[]
-    @Published var history:[JobRecord]=[]
-    /// The one screen the main window shows. Each screen does one job.
-    @Published var section:MainSection = .convert
     @Published var settingsSection:SettingsSection = .general
-    var libraryVisible:Bool { section == .library }
-    /// New files belong to a file job; stay on Edit if the user is there, else go to Convert.
-    func showFileJob() { if section != .edit { section = .convert } }
-    @Published var libraryQuery=""
-    @Published var selectedHistoryID:UUID?
-    @Published var libraryFocusRequest=0
-    let filePreview=FilePreview()
-    var filteredHistory:[JobRecord] {history.filter{libraryQuery.isEmpty || AppLocalization.matches(([$0.title,AppLocalization.text($0.title,language:historyDefaults.string(forKey:"appLanguage") ?? "en")]+$0.outputs.map{URL(fileURLWithPath:$0).lastPathComponent}).joined(separator:" "),query:libraryQuery,language:historyDefaults.string(forKey:"appLanguage") ?? "en")}}
-    func preview(_ job:JobRecord) {filePreview.show(job.outputs.map{URL(fileURLWithPath:$0)}.filter{FileManager.default.fileExists(atPath:$0.path)})}
-    func navigateLibrary(_ direction:Int) {let rows=filteredHistory;guard !rows.isEmpty else{return};let old=rows.firstIndex{$0.id==selectedHistoryID};selectedHistoryID=rows[min(rows.count-1,max(0,(old ?? (direction>0 ? -1:1))+direction))].id}
-    func pasteContent(_ pasteboard:NSPasteboard = .general) {
-        guard !working else{return}
-        activeTool=nil;activeInputs=[]
-        do {let result=try ClipboardImport.read(pasteboard)
-            if let link=result.link {onWebDownload?(link,.video);return}
-            inputs=result.urls;outputs=[];error=nil;showFileJob()
-            history.insert(JobRecord(title:result.label,inputs:[],outputs:result.urls.map(\.path)),at:0);history=Array(history.prefix(50))
-            if let data=try? JSONEncoder().encode(history) {historyDefaults.set(data,forKey:"history")}
-        }catch{self.error=error.localizedDescription}
-    }
     var token=CancellationToken()
     /// Pending once SIGTERM asked Nar to quit; no job starts after that.
     var termination=TerminationRequest()
     var onOpenWheel:(()->Void)?
-    var onChooseFiles:(()->Void)?
     var onWebDownload:((URL?,WebDownloadMode)->Void)?
-    var onWebDrop:(([URL])->Void)?
     @Published var webShortcutAvailable=false
     var onShowTool:((ToolKind)->Void)?
     var onEPUBOptions:(()->Void)?
@@ -62,17 +29,6 @@ struct JobRecord:Codable,Identifiable {
     var floatShelves:[FloatShelfController]=[]
     private var windowObservers:[ObjectIdentifier:NSObjectProtocol]=[:]
     private var sharingService:NSSharingService?
-
-    private let historyDefaults:UserDefaults
-    init(defaults:UserDefaults = .standard) {
-        historyDefaults=defaults;super.init()
-        // Decode records one by one so a single unreadable entry cannot erase the whole Library.
-        if let data=historyDefaults.data(forKey:"history"),let items=try? JSONDecoder().decode([StoredJobRecord].self,from:data) { history=items.compactMap(\.record) }
-    }
-    private struct StoredJobRecord:Decodable {
-        let record:JobRecord?
-        init(from decoder:Decoder) throws { record=try? JobRecord(from:decoder) }
-    }
     func retainToolWindow(_ window:NSWindow) {
         toolWindows.append(window);let id=ObjectIdentifier(window)
         windowObservers[id]=NotificationCenter.default.addObserver(forName:NSWindow.willCloseNotification,object:window,queue:.main) { [weak self] _ in Task { @MainActor in guard let self else { return };self.toolWindows.removeAll{ObjectIdentifier($0)==id};if let token=self.windowObservers.removeValue(forKey:id) { NotificationCenter.default.removeObserver(token) } } }
@@ -97,7 +53,7 @@ struct JobRecord:Codable,Identifiable {
         let request=ConversionRequest(inputs:selected,operation:operation,options:options)
         Task { [self] in
             // A deferred update may restart the app as soon as working becomes false.
-            // Keep the job active until its outputs and recent history are committed.
+            // Keep the job active until its outputs are committed.
             defer { finishJob() }
             do {
                 let result=try await Task.detached(priority:.userInitiated) {
@@ -108,9 +64,6 @@ struct JobRecord:Codable,Identifiable {
                     }
                 }.value
                 stopProgressUpdates();outputs=result;progress=1
-                let record=JobRecord(title:operation.title,inputs:selected.map(\.path),outputs:result.map(\.path))
-                history.insert(record,at:0);history=Array(history.prefix(50))
-                if let data=try? JSONEncoder().encode(history) { historyDefaults.set(data,forKey:"history") }
                 onSuccess?(.filesReady(result))
                 if options.revealInFinder { NSWorkspace.shared.activateFileViewerSelecting(result) }
             } catch { stopProgressUpdates();if !cancel.isCancelled { self.error=error.localizedDescription } }
@@ -161,12 +114,6 @@ struct JobRecord:Codable,Identifiable {
                 // Point the selection at the moved files first: changing it clears the previous result, not this one.
                 inputs=inputs.map{moved[$0] ?? $0}
                 if let failure { self.error=failure.localizedDescription } else { reportSuccess(.action("Files moved.",files:urls.map{moved[$0] ?? $0})) }
-                // Keep Library records pointing at files Nar itself moved.
-                let movedPaths=Dictionary(moved.map{($0.key.path,$0.value.path)},uniquingKeysWith:{first,_ in first})
-                if !movedPaths.isEmpty {
-                    history=history.map{var record=$0;record.outputs=record.outputs.map{OutputFiles.relocated($0,moved:movedPaths)};return record}
-                    if let data=try? JSONEncoder().encode(history) { historyDefaults.set(data,forKey:"history") }
-                }
             }
         case .terminal:
             let directory=((try? urls[0].resourceValues(forKeys:[.isDirectoryKey]).isDirectory) ?? false) ? urls[0] : urls[0].deletingLastPathComponent()
@@ -193,9 +140,6 @@ struct JobRecord:Codable,Identifiable {
     }
     func reportSuccess(_ notice:SuccessNotice) { error=nil;onSuccess?(notice) }
     func recordWebDownload(_ files:[URL],site:String) {
-        history.insert(JobRecord(title:"Download · \(site)",inputs:files.map(\.path),outputs:files.map(\.path)),at:0)
-        history=Array(history.prefix(50))
-        if let data=try? JSONEncoder().encode(history) { historyDefaults.set(data,forKey:"history") }
         reportSuccess(.filesReady(files))
     }
 }
@@ -222,13 +166,6 @@ extension AppState:NSSharingServiceDelegate {
     }
 }
 
-enum MainSection:String,CaseIterable,Identifiable {
-    case convert="Convert",edit="Edit",download="Download",library="Library",settings="Settings"
-    var id:String { rawValue }
-    var symbol:String { switch self { case .convert:return "arrow.left.arrow.right";case .edit:return "slider.horizontal.3";case .download:return "arrow.down.circle";case .library:return "clock";case .settings:return "gearshape" } }
-    /// ⌘1–⌘4 follow the sidebar order; Settings keeps ⌘,.
-    var key:String? { switch self { case .convert:return "1";case .edit:return "2";case .download:return "3";case .library:return "4";case .settings:return nil } }
-}
 enum FileAction:String,CaseIterable {
     case airDrop,float,copy,move,copyPath,terminal
     var title:String { switch self { case .airDrop:return "AirDrop";case .float:return "Float";case .copy:return "Copy";case .move:return "Move";case .copyPath:return "Copy Path";case .terminal:return "Terminal" } }

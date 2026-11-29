@@ -5,7 +5,7 @@ import NarCore
 import NarUpdates
 
 struct UIAuditOptions {
-    static let scenes=["home.empty","home.selected","edit.selected","download","library","settings.general","settings.shortcuts","settings.formats","wheel.pdf-multiple","editor.crop-image","editor.annotate-image","editor.frame-image"]
+    static let scenes=["download","settings.general","settings.shortcuts","settings.formats","wheel.pdf-multiple","editor.crop-image","editor.annotate-image","editor.frame-image"]
     var output:URL
     static let supportedScenes=scenes+["pdf.password"]
     var scenes=Self.scenes
@@ -126,25 +126,19 @@ struct UIAuditError:LocalizedError { let message:String;init(_ message:String){s
     }
     private func capture(scene:String,appearance:String,language:String,defaults:UserDefaults)async throws {
         window?.close();window=nil
-        let state=AppState(defaults:defaults),recorder=UIAuditLayout(),updater=AppUpdater()
-        let image=fixtures["image"]!,text=fixtures["text"]!,pdf=fixtures["pdf1"]!
-        if ["home.selected","edit.selected"].contains(scene) || scene.hasPrefix("editor."){state.inputs=[image]}
-        if scene=="edit.selected" {state.section = .edit}
-        if scene=="download" {state.section = .download}
-        if scene=="library" {
-            state.history=[(image,"Convert to PNG"),(text,"Pasted text"),(pdf,"Merge PDFs"),(fixtures["missing"]!,"Missing original")].enumerated().map { index,item in JobRecord(id:UUID(uuidString:String(format:"00000000-0000-0000-0000-%012d",index+1))!,title:item.1,inputs:[],outputs:[item.0.path],date:Date(timeIntervalSince1970:1_767_225_600)) }
-            state.section = .library
-        }
+        let state=AppState(),recorder=UIAuditLayout(),updater=AppUpdater()
+        let image=fixtures["image"]!
+        if scene.hasPrefix("editor."){state.inputs=[image]}
         let isEditor=scene.hasPrefix("editor.")
         let view:AnyView,size:NSSize
         switch scene {
         case "pdf.password":
             let model=PDFUnlockModel();_ = try? model.open(fixtures["protected"]!)
             view=AnyView(PDFUnlockView(model:model,busy:false,onUnlock:{}).padding(24).frame(maxWidth:.infinity,maxHeight:.infinity).background(NarPalette.canvas).tint(.nar).buttonStyle(NarButtonStyle(.secondary,compact:true)));size=NSSize(width:480,height:220)
-        case "home.empty","home.selected","edit.selected","download","library":view=AnyView(MainView(state:state,updater:updater,download:WebDownloadModel(state:state)));size=NSSize(width:780,height:580)
+        case "download":view=AnyView(WebDownloadView(model:WebDownloadModel(state:state),state:state));size=NSSize(width:660,height:640)
         case "settings.general","settings.shortcuts","settings.formats":
-            state.section = .settings;state.settingsSection=scene=="settings.formats" ? .formats:scene=="settings.shortcuts" ? .shortcuts:.general
-            view=AnyView(MainView(state:state,updater:updater,download:WebDownloadModel(state:state)));size=NSSize(width:780,height:590)
+            state.settingsSection=scene=="settings.formats" ? .formats:scene=="settings.shortcuts" ? .shortcuts:.general
+            view=AnyView(SettingsRoot(state:state,updater:updater));size=NSSize(width:700,height:590)
         case "editor.crop-image","editor.annotate-image","editor.frame-image":
             let tool:ToolKind=scene=="editor.crop-image" ? .cropImage:scene=="editor.annotate-image" ? .annotateImage:.frameImage
             view=AnyView(ToolEditor(state:state,tool:tool));size=NSSize(width:900,height:420)

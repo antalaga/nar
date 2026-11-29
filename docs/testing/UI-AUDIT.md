@@ -31,11 +31,7 @@ Unknown scenes/options, empty selections, repeated scenes and invalid themes/lan
 
 | Scene ID | Production surface |
 | --- | --- |
-| home.empty | Convert screen with no selected input |
-| home.selected | Convert screen with one generated image |
-| edit.selected | Edit screen with one generated image |
-| download | Download screen with no link |
-| library | Image, text, PDF and missing-file entries |
+| download | Download window with no link |
 | settings.general | General settings tab |
 | settings.shortcuts | Shortcuts settings tab |
 | settings.formats | Formats settings tab |
