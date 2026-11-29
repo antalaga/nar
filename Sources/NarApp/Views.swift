@@ -49,7 +49,7 @@ struct SettingsView:View {
             .frame(maxWidth:.infinity,maxHeight:.infinity).id(section).transition(.opacity)
         }.background(NarPalette.canvas).tint(.nar)
         .buttonStyle(NarButtonStyle()).toggleStyle(.switch).groupBoxStyle(NarGroupBoxStyle()).narAnimation(value:section)
-        .onAppear(perform:readLaunchStatus)
+        .onAppear { readLaunchStatus();if terminalApplication == "com.termius-dmg.mac" { terminalApplication="com.apple.Terminal" } }
         .onReceive(NotificationCenter.default.publisher(for:.toolSetupChanged)) { _ in toolsReady=ExternalToolSetup.status.ready }
         .onChange(of:feedback) { UserDefaults.standard.set($0,forKey:"sound") }
         .onChange(of:appAppearance) { NarAppearance.apply($0) }
@@ -99,9 +99,7 @@ struct SettingsView:View {
                             Text("Other app…").tag("choose")
                         }.labelsHidden().frame(maxWidth:240)
                     }
-                    if terminalApplication == DefaultApps.termius {
-                        LText("Nar opens a new local terminal in Termius and goes to the folder. This uses the \(WindowManagementController.permissionName) permission.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-                    } else if let app=DefaultApps.url(terminalApplication),!DefaultApps.opensFolders(terminalApplication,at:app) {
+                    if let app=DefaultApps.url(terminalApplication),!DefaultApps.opensFolders(terminalApplication,at:app) {
                         LText("\(DefaultApps.name(terminalApplication)) always starts in your home folder. Nar opens it and copies a cd command: paste it to go to the folder.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                     }
                     HStack {
