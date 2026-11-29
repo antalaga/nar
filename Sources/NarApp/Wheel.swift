@@ -209,6 +209,7 @@ final class WheelView:NSView {
         default: break
         }
     }
+    /// During a drag, DragMonitor takes the scroll first to change the menu; any other scroll closes the wheel.
     override func scrollWheel(with event:NSEvent) { onCancel?() }
     private func incoming(_ sender:NSDraggingInfo)->Bool {
         let urls=WebLinkPayload.urls(from:sender.draggingPasteboard)
@@ -237,6 +238,14 @@ final class WheelAccessibilityItem:NSAccessibilityElement {
     private var downOrigin=NSPoint.zero
     private var session=DragPasteboardSession()
     private var traceState=""
+    /// The menu for this drag. A modifier key sets it when pressed; scrolling moves it to the next
+    /// or previous menu. Releasing a key keeps it, so the wheel does not close under the pointer.
+    private var chosenMode:WheelMode?
+    private var lastFlagMode:WheelMode?
+    /// The dragged items once a drag is under way (moved and fresh), so scrolling can open the wheel.
+    private var dragURLs:[URL]?
+    private var stepper=ScrollStepper()
+    private var scrollMonitors:[Any]=[]
     let onActivate:([URL],WheelMode,NSPoint)->Void
     let onEnd:()->Void
     init(onEnd:@escaping()->Void,onActivate:@escaping([URL],WheelMode,NSPoint)->Void) {
@@ -244,6 +253,40 @@ final class WheelAccessibilityItem:NSAccessibilityElement {
         self.onActivate=onActivate
         timer=Timer(timeInterval:0.025,repeats:true) { [weak self] _ in Task { @MainActor in self?.tick() } }
         RunLoop.main.add(timer!,forMode:.common)
+        // Over Finder the global monitor sees the scroll; over Nar's own wheel the local one does,
+        // and swallows it so the wheel does not treat it as a cancel. Neither needs a permission.
+        if let global=NSEvent.addGlobalMonitorForEvents(matching:.scrollWheel,handler:{ [weak self] event in MainActor.assumeIsolated { _=self?.scrolled(event) } }) { scrollMonitors.append(global) }
+        if let local=NSEvent.addLocalMonitorForEvents(matching:.scrollWheel,handler:{ [weak self] event in
+            let used=MainActor.assumeIsolated { self?.scrolled(event) == true }
+            return used ? nil:event
+        }) { scrollMonitors.append(local) }
+    }
+    /// Scrolling during a drag opens the wheel, then moves through the menus as a cycle.
+    /// Returns true when the scroll was used.
+    private func scrolled(_ event:NSEvent)->Bool {
+        guard let urls=dragURLs,UserDefaults.standard.bool(forKey:"enabled") else { return false }
+        let step=stepper.step(deltaY:Double(event.scrollingDeltaY),precise:event.hasPreciseScrollingDeltas,momentum:!event.momentumPhase.isEmpty,time:event.timestamp)
+        guard step != 0 else { return true }
+        if urls.first?.isFileURL == false { chosenMode = .tools }
+        else if let current=chosenMode ?? (shown ? lastMode:nil) { chosenMode=Self.mode(after:current,step:step,for:urls) }
+        // The first step enters the cycle: down opens the first menu, up opens the last one.
+        else { chosenMode=Self.mode(after:step>0 ? .actions:.convert,step:step,for:urls) }
+        tick();return true
+    }
+    /// The next menu in the cycle Convert, Tools, Actions. Menus with nothing to offer are skipped.
+    static func mode(after current:WheelMode,step:Int,for urls:[URL])->WheelMode {
+        let all=WheelMode.allCases
+        var index=all.firstIndex(of:current) ?? 0
+        for _ in all {
+            index=(index+step+all.count)%all.count
+            let mode=all[index]
+            switch mode {
+            case .convert: if !FeatureCatalog.formats(for:urls).isEmpty { return mode }
+            case .tools: if !FeatureCatalog.tools(for:urls).isEmpty { return mode }
+            case .actions: return mode
+            }
+        }
+        return current
     }
     static func mode(for flags:NSEvent.ModifierFlags)->WheelMode? {
         switch ModifierPreferences.wheel(for:flags) {
@@ -270,13 +313,17 @@ final class WheelAccessibilityItem:NSAccessibilityElement {
         #endif
         guard down,UserDefaults.standard.bool(forKey:"enabled") else {
             if shown { onEnd() }
-            shown=false;lastMode=nil;downOrigin=NSEvent.mouseLocation;return
+            shown=false;lastMode=nil;downOrigin=NSEvent.mouseLocation
+            chosenMode=nil;lastFlagMode=nil;dragURLs=nil;stepper.reset();return
         }
         let point=NSEvent.mouseLocation
         guard hypot(point.x-downOrigin.x,point.y-downOrigin.y)>4,fresh else { return }
-        guard let mode=Self.mode(for:flags),!shown || mode != lastMode else { return }
         let urls=WebLinkPayload.urls(from:board)
         guard !urls.isEmpty else { return }
+        dragURLs=urls
+        let flagMode=Self.mode(for:flags)
+        if flagMode != lastFlagMode { lastFlagMode=flagMode;if let flagMode { chosenMode=flagMode } }
+        guard let mode=chosenMode,!shown || mode != lastMode else { return }
         if urls.first?.isFileURL != false || mode == .tools {
             shown=true;lastMode=mode;onActivate(urls,mode,NSEvent.mouseLocation)
         }

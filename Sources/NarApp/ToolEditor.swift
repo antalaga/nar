@@ -61,9 +61,12 @@ struct ToolEditor:View {
     @State private var targetMode="MB"
     @State private var targetValue=1.0
     @State private var level=CompressionLevel.smaller
+    @State private var lossless=false
     @State private var compressionEstimate:Int64?
     @State private var estimateNote:String?
     @State private var estimating=false
+    /// False when the estimate comes from a sample: a short audio or video clip, or some of many files.
+    @State private var estimateIsExact=false
     @State private var compressionSize="original"
     @State private var annotationKind:ImageAnnotationKind = .arrow
     @State private var selectingAnnotations=false
@@ -98,7 +101,8 @@ struct ToolEditor:View {
     var video:Bool { category == .video && ![.removeMetadata,.compress,.joinVideos].contains(tool) }
     var audio:Bool { category == .audio && tool != .removeMetadata && tool != .compress }
     /// Compress shows the compressed image next to its options, so the quality loss is visible before saving.
-    var compressImage:Bool { tool == .compress && category == .image }
+    /// With several files it would show only the first one, so the pane is left out.
+    var compressImage:Bool { tool == .compress && category == .image && inputs.count == 1 }
     var sideBySide:Bool { visual || video || audio || compressImage }
     var body:some View {
         VStack(spacing:0) {
@@ -277,8 +281,24 @@ struct ToolEditor:View {
     }
     var compressionControls:some View {
         VStack(alignment:.leading,spacing:18) {
-            // A symlink's own size is a few bytes; show the size of the file it points to.
-            if let input,let size=try? input.resolvingSymlinksInPath().resourceValues(forKeys:[.fileSizeKey]).fileSize { LText("Original size: \(Int64(size).formatted(.byteCount(style:.file).locale(locale)))").fontWeight(.semibold) }
+            if !inputs.isEmpty { LText(inputs.count>1 ? "Original size: \(totalInputBytes.formatted(.byteCount(style:.file).locale(locale))) (\(inputs.count) files)":"Original size: \(totalInputBytes.formatted(.byteCount(style:.file).locale(locale)))").fontWeight(.semibold) }
+            VStack(alignment:.leading,spacing:8) {
+                Text("Type").font(.headline)
+                Picker("Type",selection:$lossless) { LText("Lossless").tag(true);LText("Lossy").tag(false) }.pickerStyle(.segmented).labelsHidden()
+                if lossless {
+                    Label { LText("No quality loss") } icon:{ Image(systemName:"checkmark.seal.fill") }.foregroundStyle(.green).font(.callout.weight(.semibold))
+                    LText(losslessExplanation).foregroundStyle(.secondary).font(.callout).fixedSize(horizontal:false,vertical:true)
+                } else {
+                    Label { LText("Some quality loss") } icon:{ Image(systemName:"exclamationmark.triangle.fill") }.foregroundStyle(.orange).font(.callout.weight(.semibold))
+                    LText(lossyExplanation).foregroundStyle(.secondary).font(.callout).fixedSize(horizontal:false,vertical:true)
+                }
+            }
+            if !lossless { lossyControls }
+            compressionEstimateRow
+        }
+    }
+    /// Lossy mode only: lossless output keeps every pixel, so size and strength do not apply.
+    @ViewBuilder var lossyControls:some View {
             VStack(alignment:.leading,spacing:8) {
                 Text("Strength").font(.headline)
                 Picker("Strength",selection:$level) { ForEach(CompressionLevel.allCases,id:\.self) { LText($0.title).tag($0) } }.pickerStyle(.segmented).labelsHidden()
@@ -299,8 +319,26 @@ struct ToolEditor:View {
                 HStack { TextField("Target",value:$targetValue,format:.number);Picker("Unit",selection:$targetMode) { Text("MB").tag("MB");Text("KB").tag("KB");Text("% reduction").tag("percent") }.frame(width:150) }
                 Text("Nar lowers the quality until the file fits.").font(.caption).foregroundStyle(.secondary)
             }
-            compressionEstimateRow
+    }
+    /// Symlinked inputs count as the files they point to, as Finder counts them.
+    var totalInputBytes:Int64 { inputs.reduce(0) { $0+Int64((try? $1.resolvingSymlinksInPath().resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0) } }
+    var inputExtension:String { input?.pathExtension.lowercased() ?? "" }
+    var losslessExplanation:String {
+        switch category {
+        case .image:
+            return ["png","tif","tiff","bmp"].contains(inputExtension) ? "Nar packs the pixels more tightly and removes metadata. Every pixel stays the same.":"This format cannot be packed again without loss. Nar removes metadata only, such as location and camera data. Savings are usually small."
+        case .audio:
+            if ["wav","aif","aiff"].contains(inputExtension) { return "Nar converts the audio to FLAC. The sound stays the same, and the file is often about half the size." }
+            if inputExtension == "flac" { return "Nar packs the FLAC at its strongest setting and removes tags and cover art." }
+            return "This format cannot be packed again without loss. Nar removes tags and cover art only. Savings are usually small."
+        case .video: return "Nar keeps the video and audio data as they are. It removes metadata and extra tracks only. Savings are usually small."
+        case .pdf: return "Nar rewrites the PDF and keeps the images as they are. Savings are often small."
+        default: return ""
         }
+    }
+    var lossyExplanation:String {
+        if category == .image,inputExtension == "png" { return "PNG has no quality setting. In this mode, only a smaller image size or a target size makes it smaller." }
+        return "Nar encodes the file again with less detail. The compressed copy cannot get the lost quality back."
     }
     var compressPreviewBar:some View {
         HStack { Toggle("Show original",isOn:$showOriginal).toggleStyle(.button);Spacer();Button("−") { previewZoom=max(0.25,previewZoom/1.25) };Text(Int(previewZoom*100),format:.percent).font(.caption.monospacedDigit());Button("+") { previewZoom=min(4,previewZoom*1.25) };Button("Fit") { previewZoom=1 } }
@@ -308,27 +346,27 @@ struct ToolEditor:View {
     /// Images get the exact size of the preview file. Audio and video get an estimate from a short sample;
     /// a target size needs none. PDFs show their size only after saving.
     @ViewBuilder var compressionEstimateRow:some View {
-        if category == .image || ((category == .audio || category == .video) && !targetEnabled) {
+        if category == .image || ((category == .audio || category == .video) && (lossless || !targetEnabled)) {
             HStack(spacing:8) {
-                if estimating { ProgressView().controlSize(.small);LText(category == .image ? "Making preview…":"Estimating size…").foregroundStyle(.secondary) }
+                if estimating { ProgressView().controlSize(.small);LText(compressImage ? "Making preview…":"Estimating size…").foregroundStyle(.secondary) }
                 else if let estimateNote { LText(estimateNote).foregroundStyle(.orange) }
                 else if let compressionEstimateText { LText(compressionEstimateText).fontWeight(.semibold) }
             }.font(.callout).fixedSize(horizontal:false,vertical:true)
         }
     }
     var compressionEstimateText:String? {
-        guard let compressionEstimate,let input else { return nil }
-        let before=Int64((try? input.resolvingSymlinksInPath().resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0)
-        if before>0,compressionEstimate>=before { return "This file is already small. Nar keeps the original." }
-        var text=(category == .image ? "New size: ":"Estimated size: ")+compressionEstimate.formatted(.byteCount(style:.file).locale(locale))
+        guard let compressionEstimate,!inputs.isEmpty else { return nil }
+        let before=totalInputBytes,several=inputs.count>1
+        if before>0,compressionEstimate>=before { return several ? "These files are already small. Nar keeps the originals.":"This file is already small. Nar keeps the original." }
+        var text=(estimateIsExact ? "New size":"Estimated size")+(several ? " (all files): ":": ")+compressionEstimate.formatted(.byteCount(style:.file).locale(locale))
         if before>0 { text += " · "+(1-Double(compressionEstimate)/Double(before)).formatted(.percent.precision(.fractionLength(0)).locale(locale))+" smaller" }
-        if inputs.count>1 { text += " (first file)" }
         return text
     }
-    var compressionKey:String { "\(level.rawValue)|\(compressionSize)|\(width)x\(height)|\(targetEnabled)|\(targetMode)|\(targetValue)|\(readyToApply)|\(isLoading)|"+inputs.map(\.path).joined(separator:"\0") }
+    var compressionKey:String { "\(lossless)|\(level.rawValue)|\(compressionSize)|\(width)x\(height)|\(targetEnabled)|\(targetMode)|\(targetValue)|\(readyToApply)|\(isLoading)|"+inputs.map(\.path).joined(separator:"\0") }
     /// The Compress settings for the current controls, or a message that says what to fix.
     func compressionOptions()->(options:OperationOptions?,error:String?) {
         var applied=options
+        if lossless { applied.losslessCompression=true;applied.width=nil;applied.height=nil;return (applied,nil) }
         // The size fields hold the first file's dimensions; only Custom sends them. Presets scale each file from its own size.
         if category == .image,compressionSize == "custom" { applied.width=width>0 ? width:nil;applied.height=height>0 ? height:nil } else { applied.width=nil;applied.height=nil }
         if category == .image {
@@ -349,23 +387,37 @@ struct ToolEditor:View {
         return (applied,nil)
     }
     func estimateCompression() async {
-        let isImage=category == .image
-        guard tool == .compress,readyToApply,!isLoading,let input,isImage || ((category == .audio || category == .video) && !targetEnabled) else { compressionEstimate=nil;estimateNote=nil;estimating=false;return }
+        let isImage=category == .image,media=category == .audio || category == .video
+        // A mixed selection has no single estimate: each file type compresses differently.
+        let sameKind=inputs.allSatisfy { FileCategory.detect($0) == category }
+        guard tool == .compress,readyToApply,!isLoading,let input,sameKind,isImage || (media && (lossless || !targetEnabled)) else { compressionEstimate=nil;estimateNote=nil;estimating=false;return }
         let result=compressionOptions()
         guard let settings=result.options else { compressionEstimate=nil;estimateNote=result.error;estimating=false;return }
-        let token=CancellationToken(),generation=editorGeneration
+        let token=CancellationToken(),generation=editorGeneration,files=inputs,totalBefore=totalInputBytes
         estimating=true
         do {
             // Wait for the controls to settle; a newer setting cancels this task.
             try await Task.sleep(nanoseconds:isImage ? 250_000_000:500_000_000)
-            if isImage {
+            if compressImage {
                 let preview=try await withTaskCancellationHandler { try await Task.detached { try ImageEngine.compressionPreview(input,options:settings,token:token) }.value } onCancel:{ token.cancel() }
                 guard generation==editorGeneration,!Task.isCancelled else { return }
-                image=NSImage(cgImage:preview.image,size:.zero);previewSize=CGSize(width:preview.image.width,height:preview.image.height);compressionEstimate=preview.bytes
+                image=NSImage(cgImage:preview.image,size:.zero);previewSize=CGSize(width:preview.image.width,height:preview.image.height);compressionEstimate=preview.bytes;estimateIsExact=true
             } else {
-                let bytes=try await withTaskCancellationHandler { try await Task.detached { try MediaEngine.compressionEstimate(input,options:settings,token:token) }.value } onCancel:{ token.cancel() }
+                // Compress up to 20 images (5 audio or video samples) and scale the result to the whole selection.
+                let sample=Array(files.prefix(isImage ? 20:5))
+                let sizes=try await withTaskCancellationHandler { try await Task.detached { () throws -> (before:Int64,after:Int64) in
+                    var before:Int64=0,after:Int64=0
+                    for url in sample {
+                        try token.check()
+                        before += Int64((try? url.resolvingSymlinksInPath().resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0)
+                        after += isImage ? try ImageEngine.compressedSize(url,options:settings,token:token):try MediaEngine.compressionEstimate(url,options:settings,token:token)
+                    }
+                    return (before,after)
+                }.value } onCancel:{ token.cancel() }
                 guard generation==editorGeneration,!Task.isCancelled else { return }
-                compressionEstimate=bytes
+                let whole=sample.count == files.count
+                compressionEstimate=whole || sizes.before == 0 ? sizes.after:Int64(Double(sizes.after)/Double(sizes.before)*Double(totalBefore))
+                estimateIsExact=isImage && whole
             }
             estimateNote=nil;estimating=false
         } catch {
@@ -642,8 +694,8 @@ struct ToolEditor:View {
         func bytes(_ urls:[URL])->Int64 { urls.reduce(0) { $0+((try? FileManager.default.attributesOfItem(atPath:$1.resolvingSymlinksInPath().path)[.size] as? NSNumber)?.int64Value ?? 0) } }
         let before=bytes(inputs),after=bytes(state.outputs)
         if before==after { return "Already optimized. Original quality retained." }
-        let size=after.formatted(.byteCount(style:.file).locale(locale))
-        return before>after && before>0 ? "\(size) · \(Int((1-Double(after)/Double(before))*100).formatted(.percent.locale(locale))) smaller":"Saved size: \(size)"
+        let size=after.formatted(.byteCount(style:.file).locale(locale)),mode=lossless ? "Lossless":"Lossy"
+        return before>after && before>0 ? "\(size) · \(Int((1-Double(after)/Double(before))*100).formatted(.percent.locale(locale))) smaller · \(mode)":"Saved size: \(size) · \(mode)"
     }
     @ViewBuilder var mediaTimeline:some View {
         if duration>0 {
@@ -725,7 +777,7 @@ struct ToolEditor:View {
         waveform=[];leftWaveform=[];rightWaveform=[];processedWaveform=nil;playbackURL=nil;visualizationReady=false;processedPreviewBusy=false;visualizationBusy=false;previewError=nil
         metadata=[:];originalMetadata=[:];metadataSearch="";metadataRemoveAll=false;addingMetadataField=false;newMetadataKey="{XMP-dc}.Title";newMetadataValue="";qrResults=[]
         annotationKind = .arrow;selectingAnnotations=false;annotationText="Text";annotationColor = .red;annotationStroke=3;annotationFont=24;annotationFontFamily="system"
-        targetEnabled=false;targetMode="MB";targetValue=1;level = .smaller;compressionSize="original";compressionEstimate=nil;estimateNote=nil
+        targetEnabled=false;targetMode="MB";targetValue=1;level = .smaller;lossless=false;compressionSize="original";compressionEstimate=nil;estimateNote=nil
         if tool == .compress {
             let image=category == .image
             level=CompressionLevel(stored:image ? FormatPreferences.shared.imageCompressionStrength:FormatPreferences.shared.videoCompressionStrength)

@@ -261,6 +261,21 @@ final class MediaEngineTests: XCTestCase {
         XCTAssertTrue(try MediaEngine.inspect(audio).hasAudio)
     }
 
+    func testLosslessCompressionKeepsEverySampleAndPacket() throws {
+        let f = try Fixtures(); defer { f.remove() }
+        func md5(_ url: URL, _ arguments: [String]) throws -> String {
+            String(decoding: try ProcessRunner.run(Dependencies.executable("ffmpeg"), ["-v", "error", "-i", url.path] + arguments + ["-f", "md5", "-"]).output, as: UTF8.self)
+        }
+        var options = OperationOptions(); options.losslessCompression = true
+        let audio = try output(.compress, input: f.audio, options: options)
+        XCTAssertEqual(audio.pathExtension, "flac")
+        XCTAssertLessThan(try size(audio), try size(f.audio))
+        XCTAssertEqual(try md5(audio, ["-map", "0:a", "-c:a", "pcm_s32le"]), try md5(f.audio, ["-map", "0:a", "-c:a", "pcm_s32le"]))
+        let video = try output(.compress, input: f.video, options: options)
+        XCTAssertEqual(try md5(video, ["-map", "0:v", "-c", "copy"]), try md5(f.video, ["-map", "0:v", "-c", "copy"]))
+        XCTAssertGreaterThan(try MediaEngine.compressionEstimate(f.audio, options: options, token: .init()), 0)
+    }
+
     func testRotatedVideosUseTheDisplayedCanvasForEditing() throws {
         let f = try Fixtures(); defer { f.remove() }
         let rotated = f.directory.appendingPathComponent("Phone portrait.mp4")

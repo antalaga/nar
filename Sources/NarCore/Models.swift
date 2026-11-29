@@ -139,6 +139,9 @@ public struct OperationOptions: Codable, Sendable {
     public var compressionPreset: String = "balanced"
     /// Compress: the strength level. Nil keeps the older behaviour that `quality` controls.
     public var compressionLevel: CompressionLevel? = nil
+    /// Compress: keep every pixel and sample. Nar only re-packs data and removes metadata;
+    /// size and level settings do not apply.
+    public var losslessCompression: Bool = false
     public var targetBytes: Int64? = nil
     /// Percentage reduction: 20 means at most 80% of the original bytes.
     public var percentage: Double? = nil

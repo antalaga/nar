@@ -53,7 +53,7 @@ struct WelcomeView:View {
     @ViewBuilder private var detail:some View {
         switch page {
         case 0:
-            Text("Nar works from Finder. Hold a key while you drag files, and a wheel shows what you can do.").font(.system(size:13)).foregroundStyle(.secondary)
+            Text("Nar works from Finder. While you drag files, hold a key or turn the scroll wheel, and a wheel shows what you can do.").font(.system(size:13)).foregroundStyle(.secondary)
             Label("Your files stay on your Mac",systemImage:"lock.shield").font(.system(size:11,weight:.medium)).foregroundStyle(NarPalette.forest)
         case 1,2,3:
             Text(page==1 ? "While dragging files in Finder, hold Shift and drop them on the format you want.":page==2 ? "While dragging, hold Command to crop, compress, annotate, and more.":"While dragging, hold Control to copy, move, share, or collect files in a floating shelf.").font(.system(size:13)).foregroundStyle(.secondary)

@@ -30,6 +30,7 @@ final class ImageCompressLevelTests: XCTestCase {
             let bytes=try XCTUnwrap(FileManager.default.attributesOfItem(atPath:output.path)[.size] as? NSNumber).int64Value
             let preview=try ImageEngine.compressionPreview(input,options:options,token:.init())
             XCTAssertEqual(preview.bytes,bytes,level.rawValue)
+            XCTAssertEqual(try ImageEngine.compressedSize(input,options:options,token:.init()),bytes,level.rawValue)
             XCTAssertEqual(preview.image.width,400)
             sizes.append(bytes)
         }
@@ -41,5 +42,26 @@ final class ImageCompressLevelTests: XCTestCase {
         XCTAssertEqual(CompressionLevel(stored:"balanced"),.smaller)
         XCTAssertEqual(CompressionLevel(stored:"strong"),.smallest)
         XCTAssertEqual(CompressionLevel(stored:"high"),.high)
+    }
+
+    func testLosslessKeepsEveryPixel() throws {
+        let directory=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString);try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:directory) }
+        // An uncompressed TIFF: LZW must make it smaller with the same pixels.
+        let tiff=directory.appendingPathComponent("scan.tiff"),jpeg=directory.appendingPathComponent("photo.jpg")
+        try noisyJPEG(at:jpeg)
+        let image=try ImageEngine.load(jpeg)
+        let destination=try XCTUnwrap(CGImageDestinationCreateWithURL(tiff as CFURL,UTType.tiff.identifier as CFString,1,nil))
+        CGImageDestinationAddImage(destination,image,[kCGImagePropertyTIFFDictionary:[kCGImagePropertyTIFFCompression:1]] as CFDictionary);XCTAssertTrue(CGImageDestinationFinalize(destination))
+        var options=OperationOptions();options.losslessCompression=true;options.compressionLevel = .smallest;options.imageScale=0.5
+        for input in [tiff,jpeg] {
+            let output=try XCTUnwrap(ImageEngine.compress(input,options:options,token:.init()).first)
+            XCTAssertTrue(output.lastPathComponent.contains(" - Compressed"))
+            XCTAssertTrue(try ImageEngine.samePixels(try ImageEngine.load(input),try ImageEngine.load(output)),input.lastPathComponent)
+            let before=try XCTUnwrap(FileManager.default.attributesOfItem(atPath:input.path)[.size] as? NSNumber).int64Value
+            let after=try XCTUnwrap(FileManager.default.attributesOfItem(atPath:output.path)[.size] as? NSNumber).int64Value
+            XCTAssertLessThanOrEqual(after,before)
+            if input == tiff { XCTAssertLessThan(after,before) }
+        }
     }
 }

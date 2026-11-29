@@ -120,6 +120,13 @@ public enum PDFEngine {
                 if let bytes=options.targetBytes,bytes<=0 { throw NarError.invalidInput("Target file size must be positive.") }
                 if let percent=options.percentage,(!percent.isFinite || percent<=0 || percent>=100) { throw NarError.invalidInput("Percentage reduction must be between 0 and 100.") }
                 let target=options.targetBytes ?? options.percentage.map{Int64(Double(original)*(1-$0/100))}
+                // Lossless: rewrite the file without recompressing images, and keep the original if that is not smaller.
+                if options.losslessCompression {
+                    try token.check()
+                    guard pdf.write(to:output) else { throw NarError.failed("Could not compress PDF.") }
+                    try OutputFiles.retainSmallerOriginal(input,output:output,target:nil)
+                    outputs.append(output);continue
+                }
                 // PDFKit's complete write keeps a password-protected PDF encrypted;
                 // the rasterized copy below would be written without a password.
                 if !(pdf.string ?? "").trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || pdf.isEncrypted || requiresPreservingWrite(pdf) {

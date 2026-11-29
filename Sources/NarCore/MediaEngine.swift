@@ -571,8 +571,8 @@ public enum MediaEngine {
     private static func compress(_ input: URL, info: MediaInfo, options: OperationOptions, token: CancellationToken, progress: @escaping ProgressHandler = {_,_ in}) throws -> [URL] {
         guard info.duration.isFinite, info.duration > 0, info.hasVideo || info.hasAudio else { throw NarError.invalidInput("Cannot compress media without a known duration.") }
         try validateQuality(options.quality)
-        if let level = options.compressionLevel, options.targetBytes == nil, options.percentage == nil {
-            return try compress(input, info: info, level: level, options: options, token: token, progress: progress)
+        if options.losslessCompression || (options.compressionLevel != nil && options.targetBytes == nil && options.percentage == nil) {
+            return try compressByQuality(input, info: info, options: options, token: token, progress: progress)
         }
         let target: Int64
         if let bytes = options.targetBytes {
@@ -646,10 +646,32 @@ public enum MediaEngine {
     }
 
     /// Compress keeps the container of a video and of a lossy audio file. Lossless audio becomes M4A.
-    private static func compressionOutput(_ input: URL, info: MediaInfo) -> (video: Bool, ext: String) {
-        let video = info.hasVideo && !audioFormats.contains(input.pathExtension.lowercased())
-        let ext = video ? videoExtension(input) : (["mp3", "m4a", "ogg", "opus", "wma", "aac"].contains(input.pathExtension.lowercased()) ? input.pathExtension.lowercased() : "m4a")
-        return (video, ext)
+    private static func compressionOutput(_ input: URL, info: MediaInfo, lossless: Bool = false) -> (video: Bool, ext: String) {
+        let source = input.pathExtension.lowercased()
+        let video = info.hasVideo && !audioFormats.contains(source)
+        let lossy = ["mp3", "m4a", "ogg", "opus", "wma", "aac"].contains(source)
+        if video { return (true, videoExtension(input)) }
+        if !lossless { return (false, lossy ? source : "m4a") }
+        // FLAC stores integer samples only: a floating-point WAV or AIFF stays in its own format.
+        let float = ["flt", "fltp", "dbl", "dblp"].contains(info.audio?.sampleFormat ?? "")
+        return (false, lossy || float ? source : "flac")
+    }
+
+    /// Lossless Compress copies the encoded streams as they are, or packs PCM and FLAC audio into
+    /// FLAC at its strongest setting. It removes metadata, chapters, cover art and extra tracks.
+    private static func losslessCommand(_ input: URL, video: Bool, ext: String) -> [String] {
+        var arguments = ["-i", input.path, "-map_metadata", "-1", "-map_chapters", "-1"]
+        if video {
+            arguments += ["-map", "0:v:0", "-map", "0:a?"]
+            if ext == "mkv" { arguments += ["-map", "0:s?"] }
+            arguments += ["-c", "copy"]
+            if ["mp4", "mov", "m4v"].contains(ext) { arguments += ["-movflags", "+faststart"] }
+        } else if ext == "flac" {
+            arguments += ["-map", "0:a:0", "-vn", "-c:a", "flac", "-compression_level", "12"]
+        } else {
+            arguments += ["-map", "0:a:0", "-vn", "-c:a", "copy"]
+        }
+        return arguments
     }
 
     /// The encode for a strength level. Video uses constant quality, so the size follows the content:
@@ -680,10 +702,16 @@ public enum MediaEngine {
         return arguments
     }
 
-    private static func compress(_ input: URL, info: MediaInfo, level: CompressionLevel, options: OperationOptions, token: CancellationToken, progress: @escaping ProgressHandler) throws -> [URL] {
-        let (video, ext) = compressionOutput(input, info: info)
+    /// The encode for lossless mode or for a level, with the output format it writes.
+    private static func qualityCommand(_ input: URL, info: MediaInfo, options: OperationOptions) throws -> (arguments: [String], ext: String) {
+        let (video, ext) = compressionOutput(input, info: info, lossless: options.losslessCompression)
+        if options.losslessCompression { return (losslessCommand(input, video: video, ext: ext), ext) }
+        return (try levelCommand(input, info: info, level: options.compressionLevel ?? .smaller, video: video, ext: ext, options: options), ext)
+    }
+
+    private static func compressByQuality(_ input: URL, info: MediaInfo, options: OperationOptions, token: CancellationToken, progress: @escaping ProgressHandler) throws -> [URL] {
+        let (arguments, ext) = try qualityCommand(input, info: info, options: options)
         let out = try outputURL(input, ext: ext, suffix: " Compressed", options: options)
-        let arguments = try levelCommand(input, info: info, level: level, video: video, ext: ext, options: options)
         progress(OperationProgress.indeterminate, "Compressing…")
         try render(arguments, to: out, token: token, duration: info.duration, progress: { value, _ in progress(value, "Compressing…") })
         // A source that is already smaller than this level stays as it is.
@@ -695,12 +723,12 @@ public enum MediaEngine {
     /// of the file and scales the result to the full length. A target size needs no estimate.
     public static func compressionEstimate(_ input: URL, options: OperationOptions, token: CancellationToken) throws -> Int64 {
         let info = try inspect(input, token: token)
-        guard let level = options.compressionLevel, info.duration.isFinite, info.duration > 0, info.hasVideo || info.hasAudio else { throw NarError.invalidInput("Cannot estimate this file.") }
-        let (video, ext) = compressionOutput(input, info: info)
+        guard options.compressionLevel != nil || options.losslessCompression, info.duration.isFinite, info.duration > 0, info.hasVideo || info.hasAudio else { throw NarError.invalidInput("Cannot estimate this file.") }
+        let (command, ext) = try qualityCommand(input, info: info, options: options)
         let length = min(info.duration, 6), start = max(0, info.duration / 2 - length / 2)
         let folder = try OutputFiles.temporaryDirectory(); defer { try? FileManager.default.removeItem(at: folder) }
         let sample = folder.appendingPathComponent("sample").appendingPathExtension(ext)
-        let arguments = ["-ss", String(format: "%.3f", start), "-t", String(format: "%.3f", length)] + (try levelCommand(input, info: info, level: level, video: video, ext: ext, options: options))
+        let arguments = ["-ss", String(format: "%.3f", start), "-t", String(format: "%.3f", length)] + command
         try ffmpeg(arguments + [sample.path], token: token)
         let bytes = ((try FileManager.default.attributesOfItem(atPath: sample.path))[.size] as? NSNumber)?.int64Value ?? 0
         let estimate = Int64(Double(bytes) * info.duration / length)

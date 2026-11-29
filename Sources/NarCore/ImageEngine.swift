@@ -580,18 +580,86 @@ public enum ImageEngine {
         guard let result=ctx.makeImage() else { throw NarError.failed("Could not create collage.") };return result
     }
 
+    /// Lossless Compress. PNG, TIFF and BMP are encoded again with stronger lossless compression, and
+    /// the decoded pixels are compared with the original. Other formats lose only their metadata,
+    /// through ExifTool, which never decodes the image data. A larger result keeps the original.
+    private static func compressLossless(_ input: URL, options: OperationOptions, token: CancellationToken) throws -> URL {
+        let source=input.resolvingSymlinksInPath()
+        let ext=input.pathExtension.lowercased()
+        guard let imageSource=CGImageSourceCreateWithURL(source as CFURL,nil) else { throw NarError.invalidInput("Could not read \(input.lastPathComponent).") }
+        // Animated PNG and multi-page TIFF hold more than one image; only metadata removal keeps them whole.
+        let reencode=["png","tif","tiff","bmp"].contains(ext) && CGImageSourceGetCount(imageSource)==1
+        let outputExt=ext == "bmp" ? "png":input.pathExtension
+        let folder=try OutputFiles.temporaryDirectory(); defer { try? FileManager.default.removeItem(at:folder) }
+        var staged:URL
+        if reencode {
+            guard let original=CGImageSourceCreateImageAtIndex(imageSource,0,nil) else { throw NarError.invalidInput("Could not read \(input.lastPathComponent).") }
+            staged=folder.appendingPathComponent("image").appendingPathExtension(outputExt)
+            let png=outputExt.lowercased() == "png"
+            guard let destination=CGImageDestinationCreateWithURL(staged as CFURL,(png ? "public.png":"public.tiff") as CFString,1,nil) else { throw NarError.failed("Could not compress \(input.lastPathComponent).") }
+            var properties:[CFString:Any]=[:]
+            let sourceProperties=(CGImageSourceCopyPropertiesAtIndex(imageSource,0,nil) as? [CFString:Any]) ?? [:]
+            if let orientation=sourceProperties[kCGImagePropertyOrientation] { properties[kCGImagePropertyOrientation]=orientation }
+            // PNG: let the encoder try every row filter (IMAGEIO_PNG_ALL_FILTERS). TIFF: LZW (5).
+            if png { properties[kCGImagePropertyPNGDictionary]=[kCGImagePropertyPNGCompressionFilter:0xF8] }
+            else { properties[kCGImagePropertyTIFFDictionary]=[kCGImagePropertyTIFFCompression:5] }
+            try token.check()
+            CGImageDestinationAddImage(destination,original,properties as CFDictionary)
+            guard CGImageDestinationFinalize(destination) else { throw NarError.failed("Could not compress \(input.lastPathComponent).") }
+            guard let written=CGImageSourceCreateWithURL(staged as CFURL,nil).flatMap({CGImageSourceCreateImageAtIndex($0,0,nil)}),try samePixels(original,written) else {
+                throw NarError.failed("Lossless compression would change the pixels of \(input.lastPathComponent). No output was saved.")
+            }
+        } else {
+            var settings=options;settings.outputDirectory=folder
+            var clean=ImageMetadataOptions();clean.removeAll=true
+            staged=try ImageMetadataEngine.edit(input,changes:clean,options:settings,token:token)
+        }
+        try token.check()
+        let output=OutputFiles.unique(for:input,extension:outputExt,suffix:" - Compressed",directory:options.outputDirectory)
+        try OutputFiles.retainSmallerOriginal(input,output:staged,target:nil)
+        try FileManager.default.moveItem(at:staged,to:output)
+        return output
+    }
+
+    /// Draws both images into the same 16-bit RGBA canvas and compares every byte.
+    static func samePixels(_ a: CGImage, _ b: CGImage) throws -> Bool {
+        guard a.width==b.width,a.height==b.height else { return false }
+        // Both images go through the same conversion, so equal pixels give equal bytes.
+        let space=a.colorSpace.flatMap{$0.model == .rgb ? $0:nil} ?? CGColorSpace(name:CGColorSpace.sRGB)!
+        func render(_ image:CGImage) throws -> Data {
+            let bytesPerRow=image.width*8
+            var data=Data(count:bytesPerRow*image.height)
+            try data.withUnsafeMutableBytes { buffer in
+                guard let context=CGContext(data:buffer.baseAddress,width:image.width,height:image.height,bitsPerComponent:16,bytesPerRow:bytesPerRow,space:space,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue|CGBitmapInfo.byteOrder16Little.rawValue) else { throw NarError.failed("Could not compare images.") }
+                context.setBlendMode(.copy);context.draw(image,in:CGRect(x:0,y:0,width:image.width,height:image.height))
+            }
+            return data
+        }
+        return try render(a)==render(b)
+    }
+
     /// Runs Compress into a private folder and returns the result and its size, for the editor preview.
     /// It uses the same code as the export, so the preview shows the file that Compress will save.
     public static func compressionPreview(_ input: URL, options: OperationOptions, token: CancellationToken) throws -> (image: CGImage, bytes: Int64) {
+        try compressedProbe(input,options:options,token:token) { output,bytes in (try load(output),bytes) }
+    }
+
+    /// The size that Compress will give, without decoding the result. Used for several files at once.
+    public static func compressedSize(_ input: URL, options: OperationOptions, token: CancellationToken) throws -> Int64 {
+        try compressedProbe(input,options:options,token:token) { _,bytes in bytes }
+    }
+
+    private static func compressedProbe<T>(_ input: URL, options: OperationOptions, token: CancellationToken, read: (URL, Int64) throws -> T) throws -> T {
         let folder=try OutputFiles.temporaryDirectory(); defer { try? FileManager.default.removeItem(at:folder) }
         var settings=options;settings.outputDirectory=folder
         guard let output=try compress(input,options:settings,token:token).first else { throw NarError.failed("Could not make a preview.") }
         let bytes=((try FileManager.default.attributesOfItem(atPath:output.path))[.size] as? NSNumber)?.int64Value ?? 0
         try token.check()
-        return (try load(output),bytes)
+        return try read(output,bytes)
     }
     public static func compress(_ input: URL, options: OperationOptions, token: CancellationToken) throws -> [URL] {
         try token.check()
+        if options.losslessCompression { return [try compressLossless(input,options:options,token:token)] }
         var image=try load(input)
         let originalWidth=image.width,originalHeight=image.height
         image=try resizeUsingOptions(image,options:options)

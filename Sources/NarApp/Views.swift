@@ -113,7 +113,7 @@ struct SettingsView:View {
             }
             GroupBox("Drag wheel") {
                 VStack(alignment:.leading,spacing:14) {
-                    LText("Hold a key while you drag files in Finder. A wheel opens with the choices.").font(.caption).foregroundStyle(.secondary)
+                    LText("While you drag files in Finder, hold a key or scroll. A wheel opens with the choices. Each scroll step shows the next menu.").font(.caption).foregroundStyle(.secondary)
                     ForEach(WheelShortcut.allCases) { wheel in HStack {
                         LText(wheel.title);Spacer()
                         Picker(LocalizedStringKey(wheel.title),selection:shortcut(wheel)) { ForEach(ModifierPreferences.available(for:wheel)) { chord in Text("\(chord.symbols)  \(chord.title)").tag(chord.rawValue) } }.labelsHidden().frame(maxWidth:240)
