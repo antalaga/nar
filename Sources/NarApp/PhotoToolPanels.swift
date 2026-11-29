@@ -91,8 +91,8 @@ extension ToolEditor {
     var canFlipRatio:Bool { !["Free","Original","1:1"].contains(aspect) }
     func applyAspect() {
         guard let ratio=cropAspectRatio else { return }
-        let w=min(imageSize.width,imageSize.height*ratio),h=w/ratio
-        setCrop(EditRect(x:(imageSize.width-w)/2,y:(imageSize.height-h)/2,width:w,height:h))
+        let w=min(workSize.width,workSize.height*ratio),h=w/ratio
+        setCrop(EditRect(x:(workSize.width-w)/2,y:(workSize.height-h)/2,width:w,height:h))
     }
     func flipRatio() {
         let parts=aspect.split(separator:":")
@@ -104,7 +104,7 @@ extension ToolEditor {
             if let crop=options.crop {
                 VStack(alignment:.leading,spacing:4) {
                     Text(verbatim:"\(Int(crop.width)) × \(Int(crop.height))").font(.system(size:26,weight:.bold,design:.rounded)).tracking(-0.5).monospacedDigit()
-                    LText(tool == .cropImage && crop.width == imageSize.width && crop.height == imageSize.height ? "The whole photo. Drag a corner to start.":"Pixels kept").font(.system(size:12)).foregroundStyle(.secondary)
+                    LText((tool == .cropImage || photoEditor) && crop.width == workSize.width && crop.height == workSize.height ? "The whole photo. Drag a corner to start.":"Pixels kept").font(.system(size:12)).foregroundStyle(.secondary)
                 }
             }
             PanelSection(title:"Shape") {
@@ -121,14 +121,16 @@ extension ToolEditor {
                     if let crop=options.crop { HStack { number("X",value:Binding(get:{Int(crop.x)},set:{options.crop?.x=Double($0)}));number("Y",value:Binding(get:{Int(crop.y)},set:{options.crop?.y=Double($0)})) } }
                 }
             }
-            LText("Drag inside the frame to move it. Hold Shift to keep the shape. Return saves.").font(.system(size:11)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            if photoEditor,!fullCrop { Button { aspect="Free";setCrop(EditRect(x:0,y:0,width:workSize.width,height:workSize.height)) } label:{ LText("Keep the whole photo") } }
+            LText(photoEditor ? "Drag inside the frame to move it. Hold Shift to keep the shape.":"Drag inside the frame to move it. Hold Shift to keep the shape. Return saves.").font(.system(size:11)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
         }
     }
 
     // MARK: Edit Photo
 
-    /// The photo's size after rotation, before any resize.
+    /// The photo's size after rotation and crop, before any resize.
     var naturalSize:(width:Int,height:Int) {
+        if photoEditor,let crop=options.crop,!fullCrop { return (Int(crop.width),Int(crop.height)) }
         let turned=((abs(options.rotation)/90)%2) == 1
         return turned ? (Int(imageSize.height),Int(imageSize.width)):(Int(imageSize.width),Int(imageSize.height))
     }
@@ -138,7 +140,6 @@ extension ToolEditor {
         let changed=(try? encoder.encode(options.imageAdjustments)) != (try? encoder.encode(ImageAdjustments()))
         return changed || options.rotation%360 != 0 || options.flipHorizontal || resized
     }
-    func rotate(by degrees:Int) { options.rotation+=degrees;swap(&width,&height) }
     func autoEnhance() {
         guard let baseImage else { return }
         let generation=editorGeneration,source=baseImage
@@ -159,15 +160,8 @@ extension ToolEditor {
             else { height=value;width=max(1,Int((Double(value)/ratio).rounded())) }
         })
     }
-    var imageControls:some View {
-        VStack(alignment:.leading,spacing:26) {
-            HStack(spacing:8) {
-                Button { autoEnhance() } label:{ Label { LText("Auto") } icon:{ Image(systemName:"wand.and.stars") } }.buttonStyle(NarButtonStyle(.secondary)).help(L10n.text("Let Nar fix the light and color"))
-                Spacer()
-                PaletteButton(label:"Rotate left",symbol:"rotate.left",selected:false) { rotate(by:-90) }.frame(width:40)
-                PaletteButton(label:"Rotate right",symbol:"rotate.right",selected:false) { rotate(by:90) }.frame(width:40)
-                PaletteButton(label:"Flip",symbol:"arrow.left.and.right.righttriangle.left.righttriangle.right",selected:options.flipHorizontal) { options.flipHorizontal.toggle() }.frame(width:40)
-            }
+    var adjustControls:some View {
+        VStack(alignment:.leading,spacing:24) {
             PanelSection(title:"Light") {
                 slider("Exposure",value:$options.imageAdjustments.exposure,range:-3...3,unit:"EV")
                 slider("Contrast",value:relative($options.imageAdjustments.contrast),range:-1...1)
@@ -205,64 +199,53 @@ extension ToolEditor {
                 }
                 MoreToggle(expanded:$moreDetail)
             }
-            PanelSection(title:"Size",trailing:"\(width) × \(height) px") {
-                if showResize {
-                    HStack { number("W",value:resizeBinding(width:true));number("H",value:resizeBinding(width:false)) }
-                    if resized { Button { width=naturalSize.width;height=naturalSize.height } label:{ LText("Original size") } }
-                }
-                MoreToggle(expanded:$showResize,title:"Resize")
-            }
         }
     }
 
     // MARK: Annotate
 
-    static let annotationTools:[(kind:ImageAnnotationKind?,label:String,symbol:String)]=[
-        (nil,"Select and move","cursorarrow"),(.arrow,"Arrow","arrow.up.right"),(.line,"Line","line.diagonal"),
-        (.rectangle,"Box","rectangle"),(.ellipse,"Circle","circle"),(.freehand,"Pen","scribble"),
-        (.highlight,"Highlighter","highlighter"),(.text,"Text","textformat"),(.callout,"Speech bubble","text.bubble"),
+    static let annotationTools:[(kind:ImageAnnotationKind,label:String,symbol:String)]=[
+        (.arrow,"Arrow","arrow.up.right"),(.line,"Line","line.diagonal"),(.rectangle,"Box","rectangle"),(.ellipse,"Circle","circle"),
+        (.freehand,"Pen","scribble"),(.highlight,"Highlighter","highlighter"),(.text,"Text","textformat"),(.callout,"Speech bubble","text.bubble"),
         (.number,"Step number","1.circle"),(.magnifier,"Magnifier","plus.magnifyingglass")
     ]
     static let markColors=["#FF3B30","#FF9500","#FFCC00","#34C759","#0A84FF","#1C1C1E","#FFFFFF"]
-    var annotationUsesText:Bool { !selectingAnnotations && [.text,.callout].contains(annotationKind) }
+    var annotationUsesText:Bool { [.text,.callout].contains(markKind) }
     var annotationControls:some View {
-        VStack(alignment:.leading,spacing:26) {
+        VStack(alignment:.leading,spacing:24) {
             PanelSection(title:"Tool") {
-                LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:6),count:6),spacing:6) {
+                LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:6),count:5),spacing:6) {
                     ForEach(Self.annotationTools,id:\.label) { item in
-                        PaletteButton(label:item.label,symbol:item.symbol,selected:item.kind == nil ? selectingAnnotations:(!selectingAnnotations && annotationKind == item.kind)) {
-                            if let kind=item.kind { annotationKind=kind;selectingAnnotations=false } else { selectingAnnotations=true }
-                        }
+                        PaletteButton(label:item.label,symbol:item.symbol,selected:selectedMark == nil && annotationKind == item.kind) { annotationKind=item.kind;canvasSelection=nil }
                     }
                 }
-                LText(selectingAnnotations ? "Drag a mark to move it. Drag a handle to resize it.":"Drag on the photo to draw.").font(.system(size:11)).foregroundStyle(.secondary)
+                LText(selectedMark != nil ? "Drag the mark to move it. Drag a handle to change it. Delete removes it.":[.text,.number,.callout].contains(annotationKind) ? "Click on the photo to add one. Click a mark to change it.":"Drag on the photo to draw. Click a mark to change it.").font(.system(size:11)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             }
-            if !selectingAnnotations {
-                PanelSection(title:"Color") {
-                    HStack(spacing:2) {
-                        ForEach(Self.markColors,id:\.self) { value in
-                            Swatch(label:value,selected:hex(annotationColor) == value,action:{ annotationColor=Color(cgColor:ImageEngine.color(value)) }) { Color(cgColor:ImageEngine.color(value)) }
-                        }
-                        ColorPicker("Custom color",selection:$annotationColor,supportsOpacity:false).labelsHidden().padding(.leading,4)
+            PanelSection(title:"Color",trailing:selectedMark != nil ? "Selected mark":nil) {
+                HStack(spacing:2) {
+                    ForEach(Self.markColors,id:\.self) { value in
+                        Swatch(label:value,selected:hex(markColor.wrappedValue) == value,action:{ markColor.wrappedValue=Color(cgColor:ImageEngine.color(value)) }) { Color(cgColor:ImageEngine.color(value)) }
                     }
+                    ColorPicker("Custom color",selection:markColor,supportsOpacity:false).labelsHidden().padding(.leading,4)
                 }
-                if annotationKind != .number {
-                    PanelSection(title:"Size") {
-                        if annotationUsesText { slider("Size",value:$annotationFont,range:8...160,unit:"px",reset:24) }
-                        else { slider("Size",value:$annotationStroke,range:1...40,unit:"px",reset:3) }
-                    }
+            }
+            if markKind != .number {
+                PanelSection(title:"Size") {
+                    if annotationUsesText { slider("Size",value:markValue(\.fontSize,default:$annotationFont),range:8...160,unit:"px",reset:24) }
+                    else { slider("Size",value:markValue(\.strokeWidth,default:$annotationStroke),range:1...40,unit:"px",reset:3) }
                 }
-                if annotationUsesText {
-                    PanelSection(title:"Text") {
-                        TextField("Text",text:$annotationText)
-                        Picker("Font",selection:$annotationFontFamily) { LText("System").tag("system");LText("Rounded").tag("rounded");LText("Serif").tag("serif");LText("Monospaced").tag("monospaced") }.labelsHidden()
-                    }
+            }
+            if annotationUsesText {
+                PanelSection(title:"Text") {
+                    TextField("Text",text:markValue(\.text,default:$annotationText))
+                    Picker("Font",selection:markValue(\.fontFamily,default:$annotationFontFamily)) { LText("System").tag("system");LText("Rounded").tag("rounded");LText("Serif").tag("serif");LText("Monospaced").tag("monospaced") }.labelsHidden()
                 }
             }
             PanelSection(title:"Marks",trailing:options.imageAnnotations.isEmpty ? "None yet":"\(options.imageAnnotations.count)") {
                 HStack {
-                    Button { if !options.imageAnnotations.isEmpty { options.imageAnnotations.removeLast() } } label:{ Label { LText("Undo") } icon:{ Image(systemName:"arrow.uturn.backward") } }.help(L10n.text("Remove the last mark (⌘Z)"))
-                    Button { options.imageAnnotations=[] } label:{ LText("Clear all") }
+                    if selectedMark != nil { Button { deleteSelection() } label:{ Label { LText("Delete") } icon:{ Image(systemName:"trash") } }.help(L10n.text("Remove the selected mark (Delete)")) }
+                    if !photoEditor { Button { if !options.imageAnnotations.isEmpty { options.imageAnnotations.removeLast() } } label:{ Label { LText("Undo") } icon:{ Image(systemName:"arrow.uturn.backward") } }.help(L10n.text("Remove the last mark (⌘Z)")) }
+                    Button { options.imageAnnotations=[];canvasSelection=nil } label:{ LText("Clear all") }
                 }.disabled(options.imageAnnotations.isEmpty)
             }
         }
@@ -305,10 +288,14 @@ extension ToolEditor {
     }
     var frameControls:some View {
         let removing=options.imageFrame?.removeBackground == true
-        return VStack(alignment:.leading,spacing:26) {
+        return VStack(alignment:.leading,spacing:24) {
             if ImageEngine.canRemoveBackground {
                 PanelSection(title:"Original background") {
-                    ChipRow(options:[(false,"Keep"),(true,"Remove")],selection:frame(\.removeBackground),minimumWidth:100)
+                    ChipRow(options:[(false,"Keep"),(true,"Remove")],selection:Binding(get:{ removing },set:{ remove in
+                        // Removing alone keeps only the subject, on a clear background.
+                        if options.imageFrame == nil { guard remove else { return };var f=ImageFrameOptions();f.backgroundColor="#FFFFFF00";f.padding=0;f.shadowRadius=0;f.removeBackground=true;options.imageFrame=f;return }
+                        options.imageFrame?.removeBackground=remove
+                    }),minimumWidth:100)
                     if removing { LText(rendering ? "Finding the subject…":"Nar keeps the subject and removes the rest.").font(.system(size:11)).foregroundStyle(.secondary) }
                 }
             }
@@ -331,6 +318,9 @@ extension ToolEditor {
                     LText("Transparent saves as PNG.").font(.system(size:11)).foregroundStyle(.secondary)
                 }
             }
+            if photoEditor,options.imageFrame != nil {
+                Button { options.imageFrame=nil;previewError=nil } label:{ Label { LText("No background") } icon:{ Image(systemName:"xmark.circle") } }
+            }
             PanelSection(title:"Layout") {
                 ChipRow(options:[("Auto","Auto"),("1:1","Square"),("4:5","4:5"),("16:9","16:9"),("9:16","9:16")],selection:frameRatio,minimumWidth:52)
                 slider("Padding",value:Binding(get:{Double(options.imageFrame?.padding ?? 160)},set:{var f=options.imageFrame ?? .init();f.padding=Int($0);options.imageFrame=f}),range:0...400,unit:"px")
@@ -344,11 +334,12 @@ extension ToolEditor {
 
     func detect(_ target:ImageEngine.RedactionTarget) {
         guard let baseImage,readyToApply,!isLoading,detecting == nil else { return }
-        let generation=editorGeneration,token=previewToken,source=baseImage
+        let generation=editorGeneration,token=previewToken,source=baseImage,settings=options,rotated=photoEditor
         detecting=target;detectionNote=nil;previewError=nil
         Task {
             do {
-                let regions=try await Task.detached { try ImageEngine.redactionRegions(source,target:target) }.value
+                // Edit Photo keeps areas in the pixels of the rotated photo, so look there.
+                let regions=try await Task.detached { try ImageEngine.redactionRegions(rotated ? ImageEngine.photo(source,options:settings,stages:[]):source,target:target) }.value
                 try checkGeneration(generation,token:token)
                 let added=regions.map(\.rect).filter { !options.redactions.contains($0) }
                 options.redactions += added
@@ -389,10 +380,11 @@ extension ToolEditor {
                 }
             }
             PanelSection(title:"Areas",trailing:options.redactions.isEmpty ? "None yet":"\(options.redactions.count)") {
-                LText("Drag on the photo to hide an area. Drag an area to move it.").font(.system(size:11)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                LText("Drag on the photo to hide an area. Click an area to move or delete it.").font(.system(size:11)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                 HStack {
-                    Button { if !options.redactions.isEmpty { options.redactions.removeLast() } } label:{ Label { LText("Undo") } icon:{ Image(systemName:"arrow.uturn.backward") } }.help(L10n.text("Remove the last area (⌘Z)"))
-                    Button { options.redactions=[];detectionNote=nil } label:{ LText("Clear all") }
+                    if selectedArea != nil { Button { deleteSelection() } label:{ Label { LText("Delete") } icon:{ Image(systemName:"trash") } }.help(L10n.text("Remove the selected area (Delete)")) }
+                    if !photoEditor { Button { if !options.redactions.isEmpty { options.redactions.removeLast() } } label:{ Label { LText("Undo") } icon:{ Image(systemName:"arrow.uturn.backward") } }.help(L10n.text("Remove the last area (⌘Z)")) }
+                    Button { options.redactions=[];detectionNote=nil;canvasSelection=nil } label:{ LText("Clear all") }
                 }.disabled(options.redactions.isEmpty)
             }
         }
@@ -413,7 +405,7 @@ extension ToolEditor {
     var mapURL:URL? {
         guard var lat=metadata["{GPS}.Latitude"].flatMap(Double.init),var lon=metadata["{GPS}.Longitude"].flatMap(Double.init) else { return nil }
         if metadata["{GPS}.LatitudeRef"] == "S" { lat = -lat };if metadata["{GPS}.LongitudeRef"] == "W" { lon = -lon }
-        return URL(string:"https://maps.apple.com/?ll=\(lat),\(lon)&q=\(lat),\(lon)")
+        return DefaultApps.mapURL(latitude:lat,longitude:lon)
     }
     var cameraText:String? {
         let make=metadata["{TIFF}.Make"]?.trimmingCharacters(in:.whitespaces) ?? "",model=metadata["{TIFF}.Model"]?.trimmingCharacters(in:.whitespaces) ?? ""

@@ -158,18 +158,23 @@ import NarCore
             }
         case .terminal:
             let directory=((try? urls[0].resourceValues(forKeys:[.isDirectoryKey]).isDirectory) ?? false) ? urls[0] : urls[0].deletingLastPathComponent()
-            // Terminal's Services integration opens the chosen folder without shell interpolation.
-            let preferred=UserDefaults.standard.string(forKey:"terminalApp") ?? "Terminal"
-            let app=preferred=="iTerm2" ? NSWorkspace.shared.urlForApplication(withBundleIdentifier:"com.googlecode.iterm2"):URL(fileURLWithPath:"/System/Applications/Utilities/Terminal.app")
-            if let app {
-                NSWorkspace.shared.open([directory],withApplicationAt:app,configuration:NSWorkspace.OpenConfiguration()) { [weak self] _,error in
-                    Task { @MainActor in
-                        if let error { self?.error=error.localizedDescription }
-                        else { self?.reportSuccess(.action("Opened in \(preferred).",files:[directory])) }
-                    }
+            let bundleID=DefaultApps.terminal,name=DefaultApps.name(bundleID)
+            guard let app=DefaultApps.url(bundleID) else { error="\(name) is not installed. Choose another terminal in Settings.";break }
+            // Some terminals, such as Termius, always start in the home folder. For them Nar copies a cd command to paste.
+            let opensFolder=DefaultApps.opensFolders(bundleID,at:app)
+            if !opensFolder {
+                let quoted="'"+directory.path.replacingOccurrences(of:"'",with:"'\\''")+"'"
+                NSPasteboard.general.clearContents();NSPasteboard.general.setString("cd "+quoted,forType:.string)
+            }
+            let configuration=NSWorkspace.OpenConfiguration();configuration.activates=true
+            let opened:(NSRunningApplication?,Error?)->Void={ [weak self] _,error in
+                Task { @MainActor in
+                    if let error { self?.error=error.localizedDescription }
+                    else { self?.reportSuccess(.action(opensFolder ? "Opened in \(name).":"Opened \(name). The cd command is copied: paste it to go to the folder.",files:[directory])) }
                 }
             }
-            else { error="\(preferred) is not installed." }
+            if opensFolder { NSWorkspace.shared.open([directory],withApplicationAt:app,configuration:configuration,completionHandler:opened) }
+            else { NSWorkspace.shared.openApplication(at:app,configuration:configuration,completionHandler:opened) }
         case .float:
             if UserDefaults.standard.string(forKey:"floatWheelBehavior")=="addToExisting",let existing=floatShelves.reversed().first(where:{$0.window?.isVisible == true}) {
                 existing.append(urls);existing.showWindow(nil);reportSuccess(.action("Added to Float.",files:urls));return

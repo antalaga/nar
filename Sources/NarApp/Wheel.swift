@@ -42,7 +42,7 @@ struct WheelItem {
             items += [WheelItem(title:"Copy link",symbol:"link",webAction:.copy),WheelItem(title:"Open link",symbol:"safari",webAction:.open)]
         } else { switch mode {
         case .convert: items=FeatureCatalog.formats(for:inputs).map{WheelItem(title:$0 == "gz" ? "GZIP":$0.uppercased(),operation:.convert($0))}
-        case .tools: items=FeatureCatalog.tools(for:inputs).map{WheelItem(title:FeatureCatalog.toolNames[$0] ?? $0.title,symbol:FeatureCatalog.toolSymbols[$0],operation:.tool($0))}
+        case .tools: items=WheelMenus.tools(for:inputs).map{WheelItem(title:FeatureCatalog.toolNames[$0] ?? $0.title,symbol:FeatureCatalog.toolSymbols[$0],operation:.tool($0))}
         case .actions: items=FileAction.allCases.map{WheelItem(title:$0.title,symbol:$0.symbol,action:$0)}
         } }
         let exists=panel?.isVisible ?? false
@@ -51,7 +51,8 @@ struct WheelItem {
         if panel == nil {
             let size=CGFloat(320*UserDefaults.standard.double(forKey:"wheelScale"))
             let p=WheelPanel(contentRect:NSRect(x:0,y:0,width:size,height:size),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
-            p.backgroundColor = .clear;p.isOpaque=false;p.hasShadow=false;p.level = .statusBar;p.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary];p.hidesOnDeactivate=false
+            // Above the drag image, so the files being dragged never hide the choices.
+            p.backgroundColor = .clear;p.isOpaque=false;p.hasShadow=false;p.level=NSWindow.Level(rawValue:Int(CGWindowLevelForKey(.draggingWindow))+1);p.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary];p.hidesOnDeactivate=false
             let effect=NSVisualEffectView(frame:NSRect(x:0,y:0,width:size,height:size));effect.material = .popover;effect.blendingMode = .behindWindow;effect.state = .active;effect.wantsLayer=true;effect.layer?.cornerRadius=size/2;effect.layer?.masksToBounds=true
             let view=WheelView(frame:effect.bounds);view.autoresizingMask=[.width,.height];effect.addSubview(view);p.contentView=effect
             view.onSelect = { [weak self] item in self?.apply(item) };view.onCancel = { [weak self] in self?.hide() }
@@ -60,6 +61,9 @@ struct WheelItem {
             keyWindowObserver=NotificationCenter.default.addObserver(forName:NSWindow.didResignKeyNotification,object:p,queue:.main) { [weak self] _ in Task { @MainActor in if self?.keyboardMode == true { self?.hide() } } }
         }
         wheel?.centerTitle=inputs.first?.isFileURL == false ? "Web media":nil;wheel?.items=items;wheel?.inputs=inputs;wheel?.mode=mode;wheel?.selected=keyboard ? (items.isEmpty ? nil:0):nil
+        // A drag wheel has a clear center: the dragged files show through it, behind the petals.
+        wheel?.clearCenter = !keyboard && !items.isEmpty
+        if let effect=panel?.contentView as? NSVisualEffectView,let wheel { effect.maskImage=WheelView.mask(size:effect.bounds.size,geometry:wheel.geometry,hole:wheel.clearCenter) }
         if !exists,let p=panel {
             let screen=NSScreen.screens.first(where:{$0.frame.contains(point)}) ?? NSScreen.main
             let visible=screen?.visibleFrame ?? NSRect(x:0,y:0,width:1440,height:900)
@@ -110,6 +114,10 @@ final class WheelView:NSView {
     var inputs:[URL]=[]
     var mode:WheelMode = .convert
     var centerTitle:String?
+    var clearCenter=false { didSet { if oldValue != clearCenter { needsDisplay=true } } }
+    static func mask(size:NSSize,geometry:WheelGeometry,hole:Bool)->NSImage {
+        NSImage(size:size,flipped:false) { _ in NSColor.black.setFill();geometry.ring(hole:hole).fill();return true }
+    }
     var selected:Int? {
         didSet {
             guard oldValue != selected else { return }
@@ -133,7 +141,7 @@ final class WheelView:NSView {
     override func draw(_ dirtyRect:NSRect) {
         if labelBounds != bounds { labelLayouts.removeAll();labelBounds=bounds }
         let solid=UserDefaults.standard.string(forKey:"conversionFanTheme")=="metallic"
-        let backdrop=NSBezierPath(ovalIn:bounds.insetBy(dx:bounds.width*0.035,dy:bounds.height*0.035));NSColor.windowBackgroundColor.withAlphaComponent(0.22).setFill();backdrop.fill()
+        let backdrop=geometry.ring(hole:clearCenter);NSColor.windowBackgroundColor.withAlphaComponent(0.22).setFill();backdrop.fill()
         NSColor.gray.withAlphaComponent(0.17).setStroke();backdrop.lineWidth=0.7;backdrop.stroke()
         for (i,item) in items.enumerated() {
             let path=petal(i)
@@ -166,13 +174,15 @@ final class WheelView:NSView {
             }
             WheelLabelLayout.draw(layout,color:foreground)
         }
-        let disc=geometry.disc;NSColor.controlBackgroundColor.setFill();disc.fill()
+        let disc=clearCenter ? NSBezierPath(roundedRect:geometry.titleChip,xRadius:geometry.titleChip.height/2,yRadius:geometry.titleChip.height/2):geometry.disc
+        NSColor.controlBackgroundColor.setFill();disc.fill()
         func key(_ setting:String,_ fallback:String)->String { let name=UserDefaults.standard.string(forKey:setting) ?? fallback;return ModifierChord.legacy(name)?.symbols ?? name }
         let emptyTitle=mode == .tools ? "No file tools\n\(key("convertKey","shift")) Convert\n\(key("actionsKey","control")) Actions":"No formats\n\(key("toolsKey","command")) Tools\n\(key("actionsKey","control")) Actions"
         let title=selected.flatMap{items.indices.contains($0) ? items[$0].title:nil} ?? (items.isEmpty ? emptyTitle:(centerTitle ?? mode.rawValue.capitalized))
-        let layout=WheelLabelLayout.fitted(L10n.text(title),font:NSFont.systemFont(ofSize:(items.isEmpty ? 10:11)*geometry.scale,weight:.semibold),
-                                           color:.labelColor,inside:disc,centers:[center],
-                                           maximumWidth:inner*2-16*geometry.scale,scale:geometry.scale)
+        let chip=geometry.titleChip
+        let layout=WheelLabelLayout.fitted(L10n.text(title),font:NSFont.systemFont(ofSize:(items.isEmpty ? 10:clearCenter ? 9.5:11)*geometry.scale,weight:.semibold),
+                                           color:.labelColor,inside:disc,centers:[clearCenter ? NSPoint(x:chip.midX,y:chip.midY):center],
+                                           maximumWidth:clearCenter ? chip.width-12*geometry.scale:inner*2-16*geometry.scale,scale:geometry.scale)
         WheelLabelLayout.draw(layout)
     }
     /// Uses the same rendered label geometry; never substitutes a test-only layout.
@@ -245,6 +255,8 @@ final class WheelAccessibilityItem:NSAccessibilityElement {
     /// The dragged items once a drag is under way (moved and fresh), so scrolling can open the wheel.
     private var dragURLs:[URL]?
     private var stepper=ScrollStepper()
+    /// The sign of the first scroll step of this drag.
+    private var forward=0
     private var scrollMonitors:[Any]=[]
     let onActivate:([URL],WheelMode,NSPoint)->Void
     let onEnd:()->Void
@@ -268,21 +280,25 @@ final class WheelAccessibilityItem:NSAccessibilityElement {
         let step=stepper.step(deltaY:Double(event.scrollingDeltaY),precise:event.hasPreciseScrollingDeltas,momentum:!event.momentumPhase.isEmpty,time:event.timestamp)
         guard step != 0 else { return true }
         if urls.first?.isFileURL == false { chosenMode = .tools }
-        else if let current=chosenMode ?? (shown ? lastMode:nil) { chosenMode=Self.mode(after:current,step:step,for:urls) }
-        // The first step enters the cycle: down opens the first menu, up opens the last one.
-        else { chosenMode=Self.mode(after:step>0 ? .actions:.convert,step:step,for:urls) }
+        else if let current=chosenMode ?? (shown ? lastMode:nil) {
+            // The first direction is forward: keep scrolling that way for the next menu, the other way to go back.
+            if forward == 0 { forward=step }
+            chosenMode=Self.mode(after:current,step:(step>0) == (forward>0) ? 1:-1,for:urls)
+        }
+        // The first step, up or down, opens the first menu in the order chosen in Settings.
+        else { forward=step;let order=WheelMenus.order;chosenMode=Self.mode(after:order[order.count-1],step:1,for:urls) }
         tick();return true
     }
-    /// The next menu in the cycle Convert, Tools, Actions. Menus with nothing to offer are skipped.
+    /// The next menu in the order chosen in Settings. Menus with nothing to offer are skipped.
     static func mode(after current:WheelMode,step:Int,for urls:[URL])->WheelMode {
-        let all=WheelMode.allCases
+        let all=WheelMenus.order
         var index=all.firstIndex(of:current) ?? 0
         for _ in all {
             index=(index+step+all.count)%all.count
             let mode=all[index]
             switch mode {
             case .convert: if !FeatureCatalog.formats(for:urls).isEmpty { return mode }
-            case .tools: if !FeatureCatalog.tools(for:urls).isEmpty { return mode }
+            case .tools: if !WheelMenus.tools(for:urls).isEmpty { return mode }
             case .actions: return mode
             }
         }
@@ -314,7 +330,7 @@ final class WheelAccessibilityItem:NSAccessibilityElement {
         guard down,UserDefaults.standard.bool(forKey:"enabled") else {
             if shown { onEnd() }
             shown=false;lastMode=nil;downOrigin=NSEvent.mouseLocation
-            chosenMode=nil;lastFlagMode=nil;dragURLs=nil;stepper.reset();return
+            chosenMode=nil;lastFlagMode=nil;dragURLs=nil;forward=0;stepper.reset();return
         }
         let point=NSEvent.mouseLocation
         guard hypot(point.x-downOrigin.x,point.y-downOrigin.y)>4,fresh else { return }

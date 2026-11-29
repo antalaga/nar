@@ -8,9 +8,16 @@ struct ToolEditor:View {
     @ObservedObject var state:AppState
     let tool:ToolKind
     private let originalInputs:[URL]
+    let initialSection:PhotoSection?
+    @State var section:PhotoSection?
+    @State var canvasSelection:CanvasSelection?
+    @State var history:[OperationOptions]=[]
+    @State var stableOptions:OperationOptions?
     @State var inputs:[URL]
     @MainActor init(state:AppState,tool:ToolKind) {
-        self.state=state;self.tool=tool;originalInputs=state.inputs;_inputs=State(initialValue:state.inputs)
+        let opened=Self.editorTool(for:tool,inputs:state.inputs)
+        self.state=state;self.tool=opened.tool;originalInputs=state.inputs;_inputs=State(initialValue:state.inputs)
+        initialSection=opened.section;_section=State(initialValue:opened.section)
         if tool == .compress {
             let image=state.inputs.first.map{FileCategory.detect($0) == .image} ?? false
             let strength=image ? FormatPreferences.shared.imageCompressionStrength:FormatPreferences.shared.videoCompressionStrength
@@ -23,6 +30,8 @@ struct ToolEditor:View {
     @State var baseImage:CGImage?
     @State var showOriginal=false
     @State var previewSize:CGSize?
+    /// The rendered preview, which the magnifier mark reads from.
+    @State var previewImage:CGImage?
     @State var channelPreviewURL:URL?
     @State var waveform:[Float]=[]
     @State var processedWaveform:[Float]?
@@ -69,7 +78,6 @@ struct ToolEditor:View {
     @State var estimateIsExact=false
     @State var compressionSize="original"
     @State var annotationKind:ImageAnnotationKind = .arrow
-    @State var selectingAnnotations=false
     @State var annotationText="Text"
     @State var annotationColor=Color(cgColor:ImageEngine.color("#FF3B30"))
     @State var annotationStroke=3.0
@@ -159,6 +167,7 @@ struct ToolEditor:View {
             Divider()
             HStack(spacing:10) {
                 Button { reset() } label:{Label("Reset",systemImage:"arrow.counterclockwise")}.buttonStyle(NarButtonStyle(.quiet)).uiAuditProbe("editor.reset").accessibilityIdentifier("editor.reset").disabled(isLoading)
+                if photoEditor { Button { undoEdit() } label:{Label("Undo",systemImage:"arrow.uturn.backward")}.buttonStyle(NarButtonStyle(.quiet)).disabled(history.isEmpty || isLoading).help(L10n.text("Undo the last change (⌘Z)")) }
                 Spacer()
                 if canReplace {
                     LText(inputs.count>1 ? "The originals go to the Trash.":"The original goes to the Trash.").font(.system(size:11)).foregroundStyle(.secondary).lineLimit(1)
@@ -171,7 +180,8 @@ struct ToolEditor:View {
         }.frame(minWidth:sideBySide ? 900:480,minHeight:420).background(NarPalette.canvas).tint(.nar).buttonStyle(NarButtonStyle(.secondary,compact:true)).textFieldStyle(.roundedBorder)
             .uiAuditStatus(isLoading ? "loading":readyToApply ? "ready":"failed: "+(previewError ?? "Input did not become ready"))
             .narAnimation(value:state.working).task(id:loadRevision) { await load() }
-            .task(id:previewKey) { await renderPreview() }
+            .task(id:renderKey) { await renderPreview() }
+            .task(id:previewKey) { await recordHistory() }
             .task(id:visualizationKey) { await renderVisualization() }
             .task(id:compressionKey) { await estimateCompression() }
             .onChange(of:previewKey) { _ in if processedPlayback { playOriginal(play:false) } }
@@ -186,7 +196,7 @@ struct ToolEditor:View {
                 if $0>0,tool == .editImage { options.height=$0 }
             }
             .onChange(of:options.splitPoints) { _ in options.discardedClips=[];selectedSplitClip=nil }
-            .onDeleteCommand { discardSelectedClip() }
+            .onDeleteCommand { if canvasSelection != nil { deleteSelection() } else { discardSelectedClip() } }
             .onDisappear { disposeMedia();pdfUnlock.reset();options.password="" }
             .onChange(of:state.working) { working in
                 // A finished save closes the editor. The toast says what happened and offers Undo.
@@ -199,7 +209,15 @@ struct ToolEditor:View {
         switch tool {
         case .cropImage:return "Drag to choose what to keep."
         case .cropVideo:return "Select the area to keep."
-        case .editImage:return "Fix the light and color."
+        case .editImage:
+            switch section {
+            case .crop:return "Drag to choose what to keep."
+            case .markup:return "Draw on the photo. Click a mark to move or change it."
+            case .redact:return "Hide faces and private details."
+            case .background:return "Put the photo on a new background."
+            case .size:return "Make the photo smaller or larger."
+            default:return "Fix the light and color. Open a part below for more."
+            }
         case .annotateImage:return "Draw on the photo to point things out."
         case .frameImage:return "Put the photo on a new background."
         case .redactImage:return "Hide faces and private details."
@@ -215,7 +233,10 @@ struct ToolEditor:View {
     var previewCaption:some View {
         HStack(spacing:6) {
             Text(input?.lastPathComponent ?? "").lineLimit(1).truncationMode(.middle)
-            if visual || compressImage { let shown=showOriginal ? imageSize:(previewSize ?? imageSize);Text(verbatim:"·");Text(verbatim:"\(Int(shown.width)) × \(Int(shown.height))").monospacedDigit() }
+            if visual || compressImage {
+                let shown=showOriginal ? imageSize:photoEditor && (resized || section?.interactive == true) ? CGSize(width:width,height:height):(previewSize ?? imageSize)
+                Text(verbatim:"·");Text(verbatim:"\(Int(shown.width)) × \(Int(shown.height))").monospacedDigit()
+            }
             if rendering { ProgressView().controlSize(.mini) }
         }.font(.system(size:11)).foregroundStyle(.secondary)
     }
@@ -251,7 +272,7 @@ struct ToolEditor:View {
         case .splitVideo:return (!options.splitPoints.isEmpty || options.equalClips != nil) && options.discardedClips.count<splitIntervals.count
         case .videoSnapshots:return !options.snapshotTimes.isEmpty
         case .annotateImage:return !options.imageAnnotations.isEmpty
-        case .editImage:return imageEdited
+        case .editImage:return (imageEdited || !fullCrop || !options.imageAnnotations.isEmpty || !options.redactions.isEmpty || options.imageFrame != nil) && !(options.imageFrame?.removeBackground == true && (previewError != nil || rendering))
         case .removeMetadata where inputs.count == 1 && usesImageMetadata:return metadataRemoveAll || removedCount>0 || metadata.contains { originalMetadata[$0.key] != $0.value }
         case .frameImage where options.imageFrame?.removeBackground == true:return previewError == nil && !rendering
         case .redactImage,.redactVideo:return !options.redactions.isEmpty
@@ -263,7 +284,7 @@ struct ToolEditor:View {
         switch tool {
         case .compress: compressionControls
         case .cropImage,.cropVideo: cropControls
-        case .editImage: imageControls
+        case .editImage: photoControls
         case .annotateImage: annotationControls
         case .frameImage: frameControls
         case .createCollage: collageControls
@@ -387,13 +408,13 @@ struct ToolEditor:View {
     }
     var isCropTool:Bool { tool == .cropImage || tool == .cropVideo }
     var cropAspectRatio:CGFloat? {
-        if aspect == "Original" { return imageSize.width/max(1,imageSize.height) }
+        if aspect == "Original" { return workSize.width/max(1,workSize.height) }
         let parts=aspect.split(separator:":").compactMap{Double($0)}
         return parts.count==2 ? parts[0]/parts[1]:nil
     }
     func cropDimension(width isWidth:Bool)->Binding<Int> {
         Binding(get:{isWidth ? width:height},set:{value in
-            var rect=options.crop ?? EditRect(x:0,y:0,width:imageSize.width,height:imageSize.height)
+            var rect=options.crop ?? EditRect(x:0,y:0,width:workSize.width,height:workSize.height)
             if isWidth { rect.width=Double(value);if let ratio=cropAspectRatio { rect.height=rect.width/ratio } }
             else { rect.height=Double(value);if let ratio=cropAspectRatio { rect.width=rect.height*ratio } }
             setCrop(rect)
@@ -521,13 +542,21 @@ struct ToolEditor:View {
     var metadataGroups:[String] { Array(Set(visibleMetadata.map(metadataGroup))).sorted() }
     func metadataGroup(_ key:String)->String { if let separator=key.firstIndex(of:category == .image ? ".":":") { return String(key[..<separator]) };return category == .pdf ? "Document":"File" }
     var imagePreview:some View {
-        ImageEditPreview(image:showOriginal ? baseImage.map{NSImage(cgImage:$0,size:.zero)}:image,imageSize:showOriginal ? imageSize:(previewSize ?? imageSize),crop:tool == .cropImage ? options.crop:nil,redactions:options.redactions,annotations:options.imageAnnotations,redactionColor:Color(cgColor:ImageEngine.color(options.backgroundColor).copy(alpha:1)!),activeRedactions:tool == .redactImage && options.redactionMode != "black" ? []:nil,zoom:previewZoom,onStroke:tool == .annotateImage && !selectingAnnotations ? addAnnotation:nil,onMoveAnnotation:{i,r,points in options.imageAnnotations[i].rect=r;options.imageAnnotations[i].points=points},onMoveRedaction:{i,r in options.redactions[i]=r},onMoveCrop:{r in setCrop(r)},cropEnabled:tool == .cropImage,cropAspectRatio:cropAspectRatio,onCropInteraction:cropInteraction,annotationStyle:tool == .annotateImage ? annotationStyle:nil,annotationSource:baseImage,selectAnnotations:selectingAnnotations) { rect in
-            switch tool {
-            case .cropImage: setCrop(rect)
-            case .redactImage: options.redactions.append(rect)
-            case .annotateImage: break
-            default: break
-            }
+        let part=activeSection
+        let editing=photoEditor && part?.interactive == true && !showOriginal
+        let crop:EditRect?=photoEditor ? (part == .crop ? options.crop:nil):(tool == .cropImage ? options.crop:nil)
+        let cropping=photoEditor ? part == .crop:tool == .cropImage
+        let redacting=photoEditor ? part == .redact:tool == .redactImage
+        let marking=photoEditor ? part == .markup:tool == .annotateImage
+        let size=showOriginal ? imageSize:editing ? workSize:(previewSize ?? imageSize)
+        return ImageEditPreview(image:showOriginal ? baseImage.map{NSImage(cgImage:$0,size:.zero)}:image,imageSize:size,crop:showOriginal ? nil:crop,
+            redactions:redacting && !showOriginal ? options.redactions:[],annotations:marking && !showOriginal ? options.imageAnnotations:[],
+            redactionColor:Color(cgColor:ImageEngine.color(options.backgroundColor).copy(alpha:1)!),activeRedactions:redacting && options.redactionMode != "black" ? []:nil,
+            zoom:$previewZoom,onStroke:marking ? addAnnotation:nil,onMoveAnnotation:{i,r,points in guard options.imageAnnotations.indices.contains(i) else { return };options.imageAnnotations[i].rect=r;options.imageAnnotations[i].points=points},
+            onMoveRedaction:redacting ? {i,r in options.redactions[i]=r}:nil,onMoveCrop:cropping ? {r in setCrop(r)}:nil,cropEnabled:cropping && !showOriginal,cropAspectRatio:cropAspectRatio,onCropInteraction:cropInteraction,
+            annotationStyle:marking && !showOriginal ? annotationStyle:nil,annotationSource:previewImage ?? baseImage,liveAnnotations:photoEditor,selection:$canvasSelection,
+            dimOutside:editing && part != .crop && !fullCrop ? options.crop:nil,panByDrag:!editing && !(tool == .cropImage || tool == .redactImage || tool == .annotateImage),onPlace:marking ? placeMark:nil) { rect in
+            if cropping { setCrop(rect) } else if redacting { options.redactions.append(rect);canvasSelection = .redaction(options.redactions.count-1) }
         }.frame(minHeight:200,maxHeight:.infinity).background(Color.black.opacity(0.94)).clipShape(RoundedRectangle(cornerRadius:18,style:.continuous))
         .overlay(alignment:.bottomTrailing) {
             HStack(spacing:0) {
@@ -641,8 +670,10 @@ struct ToolEditor:View {
             if tool == .frameImage { options.imageFrame = .init() }
             if tool == .createCollage { options.collage = .init() }
             if tool == .audioToVideo { width=1920;height=1080;options.backgroundColor="#000000" }
-            if tool == .redactVideo || tool == .redactImage { options.backgroundColor="#000000";options.redactionMode="black" }
+            if tool == .redactVideo || tool == .redactImage || tool == .editImage { options.backgroundColor="#000000";options.redactionMode="black" }
+            if tool == .editImage,section == .crop { setCrop(EditRect(x:0,y:0,width:workSize.width,height:workSize.height)) }
             try checkGeneration(generation,token:token);readyToApply=true
+            stableOptions=options;history=[]
         } catch {
             if generation==editorGeneration,!token.isCancelled,!Task.isCancelled { previewError=error.localizedDescription }
         }
@@ -655,7 +686,8 @@ struct ToolEditor:View {
         duration=0;frameRate=30;playhead=0;playerReachedEnd=false;playingRange=false;processedPlayback=false;processedDuration=nil
         waveform=[];leftWaveform=[];rightWaveform=[];processedWaveform=nil;playbackURL=nil;visualizationReady=false;processedPreviewBusy=false;visualizationBusy=false;previewError=nil
         metadata=[:];originalMetadata=[:];metadataSearch="";metadataRemoveAll=false;addingMetadataField=false;newMetadataKey="{XMP-dc}.Title";newMetadataValue="";showAllFields=false
-        annotationKind = .arrow;selectingAnnotations=false;annotationText="Text";annotationColor=Color(cgColor:ImageEngine.color("#FF3B30"));annotationStroke=3;annotationFont=24;annotationFontFamily="system"
+        section=initialSection;canvasSelection=nil;history=[];stableOptions=nil;previewImage=nil
+        annotationKind = .arrow;annotationText="Text";annotationColor=Color(cgColor:ImageEngine.color("#FF3B30"));annotationStroke=3;annotationFont=24;annotationFontFamily="system"
         moreLight=false;moreColor=false;moreDetail=false;showResize=false;showExactCrop=false;detectionNote=nil;detecting=nil;rendering=false
         targetEnabled=false;targetMode="MB";targetValue=1;level = .smaller;lossless=false;compressionSize="original";compressionEstimate=nil;estimateNote=nil
         if tool == .compress {
@@ -686,7 +718,8 @@ struct ToolEditor:View {
         if tool == .editImage,!resized { applied.width=nil;applied.height=nil }
         if [.cropImage,.cropVideo].contains(tool),var crop=applied.crop { crop.width=Double(width);crop.height=Double(height);applied.crop=crop }
         if tool == .cropImage { applied.width=nil;applied.height=nil }
-        if tool == .redactImage { var redact=options.imageRedaction ?? ImageRedactionOptions();redact.style=options.redactionMode=="black" ? .solid:options.redactionMode=="pixelate" ? .pixelate:.blur;redact.color=options.backgroundColor;applied.imageRedaction=redact }
+        if tool == .editImage,fullCrop { applied.crop=nil }
+        if tool == .redactImage || tool == .editImage { var redact=options.imageRedaction ?? ImageRedactionOptions();redact.style=options.redactionMode=="black" ? .solid:options.redactionMode=="pixelate" ? .pixelate:.blur;redact.color=options.backgroundColor;applied.imageRedaction=redact }
         if tool == .removeMetadata {
             applied.metadata=metadata
             if !usesImageMetadata && (category == .audio || category == .video) { for key in originalMetadata.keys where metadata[key]==nil { applied.metadata[key]="" } }
@@ -705,19 +738,20 @@ struct ToolEditor:View {
     var previewKey:Data { let encoder=JSONEncoder();encoder.outputFormatting = .sortedKeys;var data=(try? encoder.encode(options)) ?? Data();data.append(contentsOf:inputs.map(\.path).joined(separator:"\0").utf8);return data }
     func renderPreview() async {
         guard let baseImage,visual,tool != .cropImage else { return }
+        let stages=activeSection?.stages ?? .all
         let generation=editorGeneration,token=previewToken
         do {
             try await Task.sleep(nanoseconds:120_000_000);try Task.checkCancellation()
             var o=options
-            if tool == .redactImage { var r=o.imageRedaction ?? .init();r.style=o.redactionMode=="black" ? .solid:o.redactionMode=="pixelate" ? .pixelate:.blur;r.color=o.backgroundColor;o.imageRedaction=r }
+            if tool == .redactImage || tool == .editImage { var r=o.imageRedaction ?? .init();r.style=o.redactionMode=="black" ? .solid:o.redactionMode=="pixelate" ? .pixelate:.blur;r.color=o.backgroundColor;o.imageRedaction=r }
             let kind=tool,sources=inputs
-            let lifting=o.imageFrame?.removeBackground == true
+            let lifting=o.imageFrame?.removeBackground == true && (tool == .frameImage || stages.contains(.background))
             if lifting { rendering=true }
             defer { if generation==editorGeneration,!Task.isCancelled { rendering=false } }
-            let cg=try await Task.detached { if kind == .createCollage { return try ImageEngine.collageImage(sources.map{try ImageEngine.load($0)},settings:o.collage ?? .init()) };return try ImageEngine.preview(baseImage,tool:kind,options:o) }.value
-            try checkGeneration(generation,token:token);image=NSImage(cgImage:cg,size:.zero);previewSize=CGSize(width:cg.width,height:cg.height)
+            let cg=try await Task.detached { if kind == .createCollage { return try ImageEngine.collageImage(sources.map{try ImageEngine.load($0)},settings:o.collage ?? .init()) };if kind == .editImage { return try ImageEngine.photo(baseImage,options:o,stages:stages.subtracting(.resize)) };return try ImageEngine.preview(baseImage,tool:kind,options:o) }.value
+            try checkGeneration(generation,token:token);image=NSImage(cgImage:cg,size:.zero);previewImage=cg;previewSize=CGSize(width:cg.width,height:cg.height)
             if lifting { previewError=nil }
-        } catch let error as NarError where tool == .frameImage {
+        } catch let error as NarError where tool == .frameImage || tool == .editImage {
             // Removing the background can fail on a photo with no clear subject. Say so instead of showing the old preview.
             guard generation==editorGeneration,!Task.isCancelled else { return }
             if case .cancelled=error { return }
@@ -732,6 +766,7 @@ struct ToolEditor:View {
         guard var a=AnnotationDrawing.draft(style:annotationStyle,points:points) else { return }
         if annotationKind == .image { let panel=NSOpenPanel();guard panel.runModal() == .OK else { return };a.imageURL=panel.url }
         options.imageAnnotations.append(a)
+        if photoEditor { canvasSelection = .annotation(options.imageAnnotations.count-1) }
     }
     func setCrop(_ rect:EditRect) {
         var r=rect
@@ -785,12 +820,15 @@ struct ToolEditor:View {
         guard !isLoading,readyToApply,!state.working else { return false }
         if command == .save { guard canApply else { return false };apply();return true }
         if command == .saveCopy { guard canApply else { return false };apply(copy:true);return true }
+        if command == .deleteSelection { guard canvasSelection != nil else { return false };deleteSelection();return true }
+        if command == .deselect { guard canvasSelection != nil else { return false };canvasSelection=nil;return true }
         if command == .undo {
+            if photoEditor { guard !history.isEmpty else { return false };undoEdit();return true }
             if tool == .annotateImage,!options.imageAnnotations.isEmpty { options.imageAnnotations.removeLast();return true }
             if tool == .redactImage,!options.redactions.isEmpty { options.redactions.removeLast();return true }
             return false
         }
-        if command == .confirmCrop { guard isCropTool,canApply else { return false };apply();return true }
+        if command == .confirmCrop { guard isCropTool || (photoEditor && section == .crop),canApply else { return false };apply();return true }
         guard (audio || video),player != nil,!previewBusy else { return false }
         switch command {
         case .togglePlayback: togglePlayback()
@@ -811,7 +849,7 @@ struct ToolEditor:View {
             if tool == .splitVideo { addSplitPoint() }
             else if tool == .videoSnapshots { options.snapshotTimes.append(playhead) }
             else { return false }
-        case .save,.saveCopy,.confirmCrop,.undo: break
+        case .save,.saveCopy,.confirmCrop,.undo,.deleteSelection,.deselect: break
         }
         return true
     }

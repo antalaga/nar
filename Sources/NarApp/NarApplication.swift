@@ -279,6 +279,7 @@ struct SettingsRoot:View {
             state.retainToolWindow(window);window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true);return
         }
         let view=ToolEditor(state:state,tool:kind)
+        let kind=ToolEditor.editorTool(for:kind,inputs:state.inputs).tool
         let preview=[ToolKind.editImage,.annotateImage,.cropImage,.frameImage,.redactImage,.createCollage,.cropVideo,.trimVideo,.changeVideoSpeed,.splitVideo,.videoSnapshots,.redactVideo,.trimAudio,.normalizeAudio,.audioChannels,.redactAudio,.audioToVideo].contains(kind)
         // Compress shows a preview pane for images only.
         let compressImage=kind == .compress && state.inputs.count == 1 && state.inputs.first.map{FileCategory.detect($0) == .image} == true

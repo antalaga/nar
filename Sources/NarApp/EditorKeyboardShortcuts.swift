@@ -3,7 +3,7 @@ import SwiftUI
 
 enum EditorKeyboardCommand: Equatable {
     case togglePlayback, nudge(direction: Int, fine: Bool), beginning, end
-    case playRange, markIn, markOut, addMarker, save, saveCopy, confirmCrop, undo
+    case playRange, markIn, markOut, addMarker, save, saveCopy, confirmCrop, undo, deleteSelection, deselect
 
     static func decode(_ event: NSEvent) -> Self? {
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
@@ -18,6 +18,8 @@ enum EditorKeyboardCommand: Equatable {
         else if modifiers.isEmpty || modifiers == .shift {
             switch event.keyCode {
             case 36 where modifiers.isEmpty,76 where modifiers.isEmpty: command = .confirmCrop
+            case 51 where modifiers.isEmpty,117 where modifiers.isEmpty: command = .deleteSelection
+            case 53 where modifiers.isEmpty: command = .deselect
             case 49: command = modifiers == .shift ? .playRange : .togglePlayback
             case 123: command = .nudge(direction: -1, fine: modifiers == .shift)
             case 124: command = .nudge(direction: 1, fine: modifiers == .shift)

@@ -18,7 +18,9 @@ struct SettingsView:View {
     @AppStorage("conversionFanTheme") private var fanTheme="glass"
     @AppStorage("soundsAndHapticsEnabled") private var feedback=true
     @AppStorage("floatWheelBehavior") private var floatBehavior="createNew"
-    @AppStorage("fileActionsTerminalApplication") private var terminalApplication="com.apple.Terminal"
+    @AppStorage(DefaultApps.terminalKey) private var terminalApplication="com.apple.Terminal"
+    @AppStorage(DefaultApps.mapsKey) private var mapsApplication="apple"
+    @State private var wheelOrder=WheelMenus.order
     @State private var shortcutsRevision=0
     @State private var launch=false
     @State private var launchNeedsApproval=false
@@ -31,12 +33,6 @@ struct SettingsView:View {
     init(updater:AppUpdater,section:Binding<SettingsSection>) {
         self.updater=updater
         _section=section
-    }
-    private var terminalApplications:[(String,String)] {
-        var apps=[("com.apple.Terminal","Terminal")]
-        if NSWorkspace.shared.urlForApplication(withBundleIdentifier:"com.googlecode.iterm2") != nil { apps.append(("com.googlecode.iterm2","iTerm2")) }
-        if !apps.contains(where:{$0.0==terminalApplication}) { apps.append((terminalApplication,AppLocalization.text("\(terminalApplication) (Not installed)",language:appLanguage))) }
-        return apps
     }
     var body:some View {
         VStack(spacing:0) {
@@ -57,7 +53,6 @@ struct SettingsView:View {
         .onReceive(NotificationCenter.default.publisher(for:.toolSetupChanged)) { _ in toolsReady=ExternalToolSetup.status.ready }
         .onChange(of:feedback) { UserDefaults.standard.set($0,forKey:"sound") }
         .onChange(of:appAppearance) { NarAppearance.apply($0) }
-        .onChange(of:terminalApplication) { UserDefaults.standard.set($0=="com.googlecode.iterm2" ? "iTerm2":"Terminal",forKey:"terminalApp") }
     }
     /// Settings is one screen of the main window; its parts are tabs, not a second sidebar.
     private var tabs:some View {
@@ -92,6 +87,28 @@ struct SettingsView:View {
                     }
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
             }
+            GroupBox("Default apps") {
+                VStack(alignment:.leading,spacing:14) {
+                    HStack {
+                        Text("Terminal");Spacer()
+                        Picker("Terminal",selection:Binding(get:{terminalApplication},set:{ value in
+                            if value == "choose" { if let id=DefaultApps.chooseApp() { terminalApplication=id } } else { terminalApplication=value }
+                        })) {
+                            ForEach(DefaultApps.installedTerminals,id:\.id) { app in Text(verbatim:app.name).tag(app.id) }
+                            Divider()
+                            Text("Other app…").tag("choose")
+                        }.labelsHidden().frame(maxWidth:240)
+                    }
+                    if let app=DefaultApps.url(terminalApplication),!DefaultApps.opensFolders(terminalApplication,at:app) {
+                        LText("\(DefaultApps.name(terminalApplication)) always starts in your home folder. Nar opens it and copies a cd command: paste it to go to the folder.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                    }
+                    HStack {
+                        Text("Maps");Spacer()
+                        Picker("Maps",selection:$mapsApplication) { ForEach(DefaultApps.Maps.allCases,id:\.rawValue) { LText($0.title).tag($0.rawValue) } }.labelsHidden().frame(maxWidth:240)
+                    }
+                    LText("Terminal opens the folder of the files you drag. Maps shows where a photo was taken.").font(.caption).foregroundStyle(.secondary)
+                }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
+            }
             GroupBox("Nar") {
                 HStack(spacing:12) {
                     Text("Nar runs in the background, so the wheel is ready in Finder. Open Nar again to see this window.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
@@ -119,6 +136,19 @@ struct SettingsView:View {
                         Picker(LocalizedStringKey(wheel.title),selection:shortcut(wheel)) { ForEach(ModifierPreferences.available(for:wheel)) { chord in Text("\(chord.symbols)  \(chord.title)").tag(chord.rawValue) } }.labelsHidden().frame(maxWidth:240)
                     } }
                     Divider()
+                    VStack(alignment:.leading,spacing:8) {
+                        LText("Scroll order")
+                        ForEach(Array(wheelOrder.enumerated()),id:\.element) { index,mode in
+                            HStack(spacing:10) {
+                                Text(verbatim:"\(index+1)").font(.system(size:12,weight:.semibold).monospacedDigit()).foregroundStyle(.secondary).frame(width:16)
+                                LText(WheelMenus.title(mode));Spacer()
+                                Button { moveWheel(index,by:-1) } label:{ Image(systemName:"chevron.up") }.disabled(index == 0).help(L10n.text("Move up")).accessibilityLabel(L10n.text("Move \(WheelMenus.title(mode)) up"))
+                                Button { moveWheel(index,by:1) } label:{ Image(systemName:"chevron.down") }.disabled(index == wheelOrder.count-1).help(L10n.text("Move down")).accessibilityLabel(L10n.text("Move \(WheelMenus.title(mode)) down"))
+                            }.buttonStyle(NarButtonStyle(.quiet,compact:true))
+                        }
+                        LText("Scroll up or down while you drag: the first step opens menu 1. Keep scrolling the same way for the next menu.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                    }
+                    Divider()
                     HStack { Text("Wheel style");Spacer();Picker("Wheel style",selection:$fanTheme) { Text("Glass").tag("glass");Text("Solid").tag("metallic") }.labelsHidden().pickerStyle(.segmented).frame(width:230) }
                     HStack { Text("Wheel size");Spacer();Slider(value:$wheelScale,in:0.85...1.4).frame(width:180);Text(Int(wheelScale*100),format:.percent).monospacedDigit().frame(width:44,alignment:.trailing) }
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
@@ -126,7 +156,6 @@ struct SettingsView:View {
             GroupBox("File actions") {
                 VStack(alignment:.leading,spacing:16) {
                     HStack { Text("Float behavior");Spacer();Picker("Float behavior",selection:$floatBehavior) { Text("Create a New Float").tag("createNew");Text("Add Files to an Existing Float").tag("addToExisting") }.labelsHidden().frame(maxWidth:240) }
-                    HStack { Text("Terminal app");Spacer();Picker("Terminal app",selection:$terminalApplication) { ForEach(terminalApplications,id:\.0) { app in Text(app.1).tag(app.0) } }.labelsHidden().frame(maxWidth:240) }
                 }.padding(10)
             }
             GroupBox("Window arranging") {
@@ -175,6 +204,11 @@ struct SettingsView:View {
             Divider()
             FormatSettingsDetail(format:FormatPreferenceItem.all.first{$0.id==selectedFormat} ?? FormatPreferenceItem.all[0],preferences:preferences).frame(maxWidth:.infinity,maxHeight:.infinity)
         }
+    }
+    private func moveWheel(_ index:Int,by step:Int) {
+        let target=index+step
+        guard wheelOrder.indices.contains(target) else { return }
+        wheelOrder.swapAt(index,target);WheelMenus.order=wheelOrder
     }
     /// Label on the left, switch on the right, so every setting reads the same way.
     private func switchRow(_ title:String,_ isOn:Binding<Bool>)->some View {

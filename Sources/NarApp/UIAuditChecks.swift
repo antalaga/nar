@@ -16,7 +16,7 @@ import NarCore
                 for (name,color) in [("red",Color(.sRGB,red:1,green:0,blue:0,opacity:1)),("blue",Color(.sRGB,red:0,green:0,blue:1,opacity:1))] {
                     let preview=ImageEditPreview(image:nil,imageSize:CGSize(width:64,height:64),crop:nil,
                         redactions:[EditRect(x:16,y:16,width:32,height:32)],annotations:[],
-                        redactionColor:color,activeRedactions:active ? [0]:[]) { _ in }
+                        redactionColor:color,activeRedactions:active ? [0]:[],catchesEvents:false) { _ in }
                     let renderer=ImageRenderer(content:preview.frame(width:64,height:64)
                         .background(Color.white).environment(\.colorScheme,scheme))
                     renderer.scale=1

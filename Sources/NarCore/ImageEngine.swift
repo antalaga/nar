@@ -118,7 +118,8 @@ public enum ImageEngine {
                     outputs.append(try editMetadata(input,changes:changes,options:options,token:token));continue
                 }
                 var image=try load(input)
-                let transparentFrame = kind == .frameImage && color(options.imageFrame?.backgroundColor ?? options.backgroundColor).alpha < 1
+                let framed = kind == .frameImage || (kind == .editImage && options.imageFrame != nil)
+                let transparentFrame = framed && color(options.imageFrame?.backgroundColor ?? options.backgroundColor).alpha < 1
                 let ext = transparentFrame || ["svg","gif"].contains(input.pathExtension.lowercased()) ? "png" : input.pathExtension
                 let suffix: String
                 switch kind {
@@ -127,7 +128,7 @@ public enum ImageEngine {
                     image=try preview(image,tool:.cropImage,options:options)
                     suffix=" - Cropped"
                 case .editImage:
-                    image=try edit(image,options:options); suffix=" - Edited"
+                    image=try photo(image,options:options); suffix=" - Edited"
                 case .annotateImage: image=try annotate(image,options:options); suffix=" - Annotated"
                 case .redactImage: image=try redact(image,options:options); suffix=" - Redacted"
                 case .frameImage: image=try frame(image,options:options); suffix=" - Framed"
@@ -136,7 +137,7 @@ public enum ImageEngine {
                 let output=OutputFiles.unique(for:input,extension:ext,suffix:suffix,directory:options.outputDirectory)
                 do { try write(image,to:output,quality:options.quality,token:token) } catch { try? FileManager.default.removeItem(at:output); throw error }
                 outputs.append(output)
-            } catch NarError.invalidInput(let message) where kind == .cropImage || kind == .redactImage {
+            } catch NarError.invalidInput(let message) where kind == .cropImage || kind == .redactImage || kind == .editImage {
                 throw NarError.invalidInput("\(input.lastPathComponent): \(message)")
             } catch NarError.cancelled {
                 throw NarError.cancelled
@@ -157,29 +158,60 @@ public enum ImageEngine {
     /// Renders editor changes without producing a file, for live window previews.
     public static func preview(_ image:CGImage,tool:ToolKind = .editImage,options:OperationOptions) throws -> CGImage {
         switch tool {
-        case .editImage: return try edit(image,options:options)
+        case .editImage: return try photo(image,options:options)
         case .annotateImage: return try annotate(image,options:options)
         case .redactImage: return try redact(image,options:options)
         case .frameImage: return try frame(image,options:options)
         case .cropImage:
             guard let crop=options.crop else { throw NarError.invalidInput("Choose a crop rectangle.") }
-            guard [crop.x,crop.y,crop.width,crop.height].allSatisfy(\.isFinite) else { throw NarError.invalidInput("Crop coordinates must be finite.") }
-            guard crop.x>=0,crop.y>=0,crop.width>=1,crop.height>=1 else { throw NarError.invalidInput("Crop origins must be nonnegative and dimensions at least 1 × 1 pixel.") }
-            let width=Double(image.width),height=Double(image.height)
-            // Validate the requested rectangle before any resize. Subtraction avoids
-            // overflowing the far edge for very large, otherwise finite coordinates.
-            guard crop.x<=width,crop.y<=height,crop.width<=width-crop.x,crop.height<=height-crop.y else { throw NarError.invalidInput("The crop rectangle must fit completely inside the \(image.width) × \(image.height) pixel image.") }
-            // Match the numeric fields' whole-pixel values. Core Graphics otherwise
-            // expands fractional rectangles to integral bounds, adding rows/columns.
-            let r=CGRect(x:crop.x.rounded(.down),y:crop.y.rounded(.down),width:crop.width.rounded(.down),height:crop.height.rounded(.down))
-            guard let result=image.cropping(to:r) else { throw NarError.invalidInput("The crop rectangle could not be read from the image.") }
-            return try resizeUsingOptions(result,options:options)
+            return try resizeUsingOptions(cropped(image,to:crop),options:options)
         default: throw NarError.unsupported("\(tool.title) does not have a single-image preview.")
         }
     }
 
     public static func editedImage(_ image: CGImage, options: OperationOptions) throws -> CGImage {
         try edit(image, options: options)
+    }
+
+    /// The parts of Edit Photo, in the order Nar applies them.
+    public struct PhotoStages: OptionSet, Sendable {
+        public let rawValue: Int
+        public init(rawValue: Int) { self.rawValue = rawValue }
+        public static let redact = PhotoStages(rawValue: 1)
+        public static let annotate = PhotoStages(rawValue: 2)
+        public static let crop = PhotoStages(rawValue: 4)
+        public static let background = PhotoStages(rawValue: 8)
+        public static let resize = PhotoStages(rawValue: 16)
+        public static let all: PhotoStages = [.redact, .annotate, .crop, .background, .resize]
+    }
+
+    /// Edit Photo: light and color, rotation, then redactions and marks, then the crop, the new
+    /// background and the final size. Redactions, marks and the crop all use the pixels of the
+    /// rotated, uncropped photo, so changing the crop never moves a mark.
+    /// `stages` leaves parts out for the live preview; the light, color and rotation always apply.
+    public static func photo(_ image: CGImage, options: OperationOptions, stages: PhotoStages = .all) throws -> CGImage {
+        var image = try edit(image, options: options, resize: false)
+        let redaction = options.imageRedaction
+        if stages.contains(.redact), !options.redactions.isEmpty || redaction?.detectFaces == true || redaction?.detectText == true { image = try redact(image, options: options) }
+        if stages.contains(.annotate), !options.imageAnnotations.isEmpty || !options.annotations.isEmpty { image = try annotate(image, options: options) }
+        if stages.contains(.crop), let crop = options.crop, !(crop.x == 0 && crop.y == 0 && Int(crop.width) == image.width && Int(crop.height) == image.height) { image = try cropped(image, to: crop) }
+        if stages.contains(.background), options.imageFrame != nil { image = try frame(image, options: options) }
+        if stages.contains(.resize) { image = try resizeUsingOptions(image, options: options) }
+        return image
+    }
+
+    static func cropped(_ image: CGImage, to crop: EditRect) throws -> CGImage {
+        guard [crop.x,crop.y,crop.width,crop.height].allSatisfy(\.isFinite) else { throw NarError.invalidInput("Crop coordinates must be finite.") }
+        guard crop.x>=0,crop.y>=0,crop.width>=1,crop.height>=1 else { throw NarError.invalidInput("Crop origins must be nonnegative and dimensions at least 1 × 1 pixel.") }
+        let width=Double(image.width),height=Double(image.height)
+        // Validate the requested rectangle before any resize. Subtraction avoids
+        // overflowing the far edge for very large, otherwise finite coordinates.
+        guard crop.x<=width,crop.y<=height,crop.width<=width-crop.x,crop.height<=height-crop.y else { throw NarError.invalidInput("The crop rectangle must fit completely inside the \(image.width) × \(image.height) pixel image.") }
+        // Match the numeric fields' whole-pixel values. Core Graphics otherwise
+        // expands fractional rectangles to integral bounds, adding rows/columns.
+        let r=CGRect(x:crop.x.rounded(.down),y:crop.y.rounded(.down),width:crop.width.rounded(.down),height:crop.height.rounded(.down))
+        guard let result=image.cropping(to:r) else { throw NarError.invalidInput("The crop rectangle could not be read from the image.") }
+        return result
     }
 
     private static func resizeUsingOptions(_ image: CGImage, options: OperationOptions) throws -> CGImage {
@@ -198,7 +230,7 @@ public enum ImageEngine {
         image.applyingFilter("CILinearToSRGBToneCurve").applyingFilter("CIColorControls", parameters: parameters).applyingFilter("CISRGBToneCurveToLinear")
     }
 
-    private static func edit(_ image: CGImage, options: OperationOptions) throws -> CGImage {
+    private static func edit(_ image: CGImage, options: OperationOptions, resize: Bool = true) throws -> CGImage {
         let a = options.imageAdjustments
         let values = [a.exposure,a.brightness,a.contrast,a.highlights,a.shadows,a.whites,a.blacks,a.gamma,a.temperature,a.tint,a.saturation,a.vibrance,a.hue,a.clarity,a.texture,a.fade,a.blur,a.sharpen,a.dehaze,a.grain,a.noiseReduction,a.vignette,options.brightness,options.contrast,options.saturation]
         guard values.allSatisfy(\.isFinite), a.gamma > 0 else { throw NarError.invalidInput("Image adjustments must be finite and gamma must be positive.") }
@@ -258,7 +290,7 @@ public enum ImageEngine {
         default: ci=ci.transformed(by:CGAffineTransform(rotationAngle:-CGFloat(rotation) * .pi / 180))
         }
         guard let output=imageContext.createCGImage(ci,from:ci.extent.integral) else { throw NarError.failed("Could not edit image.") }
-        return try resizeUsingOptions(output,options:options)
+        return resize ? try resizeUsingOptions(output,options:options) : output
     }
 
     private static func canvas(_ width:Int,_ height:Int) throws -> CGContext {
