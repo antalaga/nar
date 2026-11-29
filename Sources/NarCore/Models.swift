@@ -95,6 +95,37 @@ public struct VideoRedaction: Codable, Sendable {
     public init(rect: EditRect, start: Double = 0, end: Double? = nil) { self.rect=rect;self.start=start;self.end=end }
 }
 
+/// Compress strength. Each file type turns the level into its own settings, so one level gives
+/// a similar trade-off for images, video, audio and PDF.
+public enum CompressionLevel: String, Codable, Sendable, CaseIterable {
+    case high, smaller, smallest
+    /// Reads a stored preference. Older builds stored "balanced" (the default) and "strong".
+    public init(stored value: String?) {
+        switch value { case "high": self = .high; case "smallest", "strong": self = .smallest; default: self = .smaller }
+    }
+    public var title: String { switch self { case .high: return "High quality"; case .smaller: return "Smaller"; case .smallest: return "Smallest" } }
+    public var summary: String {
+        switch self {
+        case .high: return "Hard to see any change. Saves less space."
+        case .smaller: return "Good quality for sharing. Saves a lot of space."
+        case .smallest: return "Visible quality loss. Saves the most space."
+        }
+    }
+    /// JPEG, HEIC, WebP and AVIF encoder quality.
+    public var imageQuality: Double { switch self { case .high: return 0.85; case .smaller: return 0.7; case .smallest: return 0.55 } }
+    /// x264 constant rate factor: lower is better quality.
+    public var x264CRF: Int { switch self { case .high: return 21; case .smaller: return 25; case .smallest: return 29 } }
+    /// libvpx-vp9 constant quality.
+    public var vp9CRF: Int { switch self { case .high: return 31; case .smaller: return 36; case .smallest: return 41 } }
+    /// MPEG-4 Part 2 and WMV quantizer: lower is better quality.
+    public var mpeg4Quantizer: Int { switch self { case .high: return 3; case .smaller: return 5; case .smallest: return 8 } }
+    /// Stereo audio bitrate in bits per second.
+    public var audioBitrate: Int { switch self { case .high: return 160_000; case .smaller: return 128_000; case .smallest: return 96_000 } }
+    /// Resolution and JPEG quality for PDF pages that Compress turns into images.
+    public var pdfRasterDPI: Double { switch self { case .high: return 200; case .smaller: return 150; case .smallest: return 110 } }
+    public var pdfRasterQuality: Double { switch self { case .high: return 0.8; case .smaller: return 0.65; case .smallest: return 0.5 } }
+}
+
 public struct OperationOptions: Codable, Sendable {
     /// Optional source encoding for subtitle and TXT imports; nil preserves automatic detection.
     public var textEncoding: String? = nil
@@ -106,6 +137,8 @@ public struct OperationOptions: Codable, Sendable {
     public var gifMaxWidth: Int = 960
     public var preserveMetadata: Bool = true
     public var compressionPreset: String = "balanced"
+    /// Compress: the strength level. Nil keeps the older behaviour that `quality` controls.
+    public var compressionLevel: CompressionLevel? = nil
     public var targetBytes: Int64? = nil
     /// Percentage reduction: 20 means at most 80% of the original bytes.
     public var percentage: Double? = nil

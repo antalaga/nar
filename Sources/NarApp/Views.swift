@@ -244,7 +244,7 @@ private struct FormatSettingsDetail:View {
         GroupBox { VStack(alignment:.leading,spacing:17) {
             HStack { Text("Compression").font(.headline);Spacer();Button("Restore defaults") { preferences.restoreCompressionDefaults(video:false) }.controlSize(.small) }
             Divider()
-            row("Image compression") { Picker("Image compression",selection:Binding(get:{preferences.imageCompressionStrength},set:{preferences.setCompression($0,key:"defaultImageCompressionStrength")})) { Text("Balanced").tag("balanced");Text("Strong").tag("strong") }.labelsHidden() }
+            row("Image compression") { Picker("Image compression",selection:Binding(get:{CompressionLevel(stored:preferences.imageCompressionStrength).rawValue},set:{preferences.setCompression($0,key:"defaultImageCompressionStrength")})) { ForEach(CompressionLevel.allCases,id:\.self) { LText($0.title).tag($0.rawValue) } }.labelsHidden() }
             row("Image size") { Picker("Image size",selection:Binding(get:{preferences.imageCompressionSize},set:{preferences.setCompression($0,key:"defaultImageCompressionSize")})) { Text("Keep original dimensions").tag("original");Text("Large · 2560 px").tag("large");Text("Medium · 1920 px").tag("medium");Text("Small · 1280 px").tag("small") }.labelsHidden() }
         }.padding(12) }
     }
@@ -252,7 +252,7 @@ private struct FormatSettingsDetail:View {
         GroupBox { VStack(alignment:.leading,spacing:17) {
             HStack { Text("Compression").font(.headline);Spacer();Button("Restore defaults") { preferences.restoreCompressionDefaults(video:true) }.controlSize(.small) }
             Divider()
-            row("Video compression") { Picker("Video compression",selection:Binding(get:{preferences.videoCompressionStrength},set:{preferences.setCompression($0,key:"defaultVideoCompressionStrength")})) { Text("Balanced").tag("balanced");Text("Strong").tag("strong") }.labelsHidden() }
+            row("Video compression") { Picker("Video compression",selection:Binding(get:{CompressionLevel(stored:preferences.videoCompressionStrength).rawValue},set:{preferences.setCompression($0,key:"defaultVideoCompressionStrength")})) { ForEach(CompressionLevel.allCases,id:\.self) { LText($0.title).tag($0.rawValue) } }.labelsHidden() }
         }.padding(12) }
     }
     private func profile<T>(_ key:WritableKeyPath<OutputFormatProfile,T>)->Binding<T> {

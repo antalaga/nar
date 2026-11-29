@@ -3,7 +3,7 @@ import XCTest
 
 /// A fake ffmpeg (NAR_FFMPEG) records each command line and writes outputs whose sizes come from a list.
 final class MediaCompressAttemptTests: XCTestCase {
-    private func compress(_ name: String, sizes: [Int], target: Int64) throws -> (commands: [String], error: Error?) {
+    private func compress(_ name: String, sizes: [Int], target: Int64?, level: CompressionLevel? = nil, estimate: Bool = false) throws -> (commands: [String], error: Error?, bytes: Int64?) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("nar-compress-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -28,11 +28,14 @@ final class MediaCompressAttemptTests: XCTestCase {
             addTeardownBlock { if let previous { setenv(variable, previous, 1) } else { unsetenv(variable) } }
         }
         let input = root.appendingPathComponent(name); try Data(count: 50_000_000).write(to: input)
-        var options = OperationOptions(); options.targetBytes = target
+        var options = OperationOptions(); options.targetBytes = target; options.compressionLevel = level
         options.outputDirectory = root.appendingPathComponent("out")
-        var error: Error?
-        do { _ = try MediaEngine.tool(.compress, inputs: [input], options: options, token: .init()) } catch let failure { error = failure }
-        return (((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init), error)
+        var error: Error?, bytes: Int64?
+        do {
+            if estimate { bytes = try MediaEngine.compressionEstimate(input, options: options, token: .init()) }
+            else { _ = try MediaEngine.tool(.compress, inputs: [input], options: options, token: .init()) }
+        } catch let failure { error = failure }
+        return (((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init), error, bytes)
     }
 
     func testUnreachableTargetDoesNotRepeatAnIdenticalAttempt() throws {
@@ -55,5 +58,23 @@ final class MediaCompressAttemptTests: XCTestCase {
         XCTAssertEqual(stepped.commands.count, 2, stepped.commands.joined(separator: "\n"))
         XCTAssertEqual(stepped.commands.map { $0.contains(" -b:a 16000 ") }, [true, false])
         XCTAssertTrue(stepped.commands.last?.contains(" -b:a 8000 ") == true)
+    }
+
+    func testLevelUsesOneConstantQualityEncode() throws {
+        let result = try compress("Clip.mp4", sizes: [], target: nil, level: .smaller)
+        XCTAssertNil(result.error)
+        XCTAssertEqual(result.commands.count, 1, result.commands.joined(separator: "\n"))
+        XCTAssertTrue(result.commands[0].contains(" -crf 25 "))
+        XCTAssertFalse(result.commands[0].contains(" -pass "))
+        // The rate cap is the source's own rate: 50 MB over 600 s.
+        XCTAssertTrue(result.commands[0].contains(" -maxrate 666666 "))
+    }
+
+    func testEstimateScalesASampleFromTheMiddle() throws {
+        let result = try compress("Clip.mp4", sizes: [100_000], target: nil, level: .high, estimate: true)
+        XCTAssertNil(result.error)
+        XCTAssertEqual(result.commands.count, 1)
+        XCTAssertTrue(result.commands[0].contains(" -ss 297.000 -t 6.000 -i "))
+        XCTAssertEqual(result.bytes, 10_000_000)
     }
 }

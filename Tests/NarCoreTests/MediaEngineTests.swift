@@ -250,6 +250,17 @@ final class MediaEngineTests: XCTestCase {
         XCTAssertGreaterThan(rms(try samples(audio, start: 0.5, duration: 0.2)), 0.001)
     }
 
+    func testCompressionLevelsEncodeWithTheRealEncoder() throws {
+        let f = try Fixtures(); defer { f.remove() }
+        var options = OperationOptions(); options.compressionLevel = .smallest
+        let video = try output(.compress, input: f.video, options: options)
+        XCTAssertLessThanOrEqual(try size(video), try size(f.video))
+        XCTAssertEqual(try MediaEngine.inspect(video).duration, 3, accuracy: 0.15)
+        XCTAssertGreaterThan(try MediaEngine.compressionEstimate(f.video, options: options, token: .init()), 0)
+        let audio = try output(.compress, input: f.audio, options: options)
+        XCTAssertTrue(try MediaEngine.inspect(audio).hasAudio)
+    }
+
     func testRotatedVideosUseTheDisplayedCanvasForEditing() throws {
         let f = try Fixtures(); defer { f.remove() }
         let rotated = f.directory.appendingPathComponent("Phone portrait.mp4")

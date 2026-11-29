@@ -125,7 +125,8 @@ public enum PDFEngine {
                 if !(pdf.string ?? "").trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || pdf.isEncrypted || requiresPreservingWrite(pdf) {
                     try token.check()
                     var settings:[PDFDocumentWriteOption:Any]=[:]
-                    if #available(macOS 13.4,*) { settings=[.saveImagesAsJPEGOption:true,.optimizeImagesForScreenOption:true] }
+                    // High quality keeps image resolution; the other levels also scale images down to screen size.
+                    if #available(macOS 13.4,*) { settings=options.compressionLevel == .high ? [.saveImagesAsJPEGOption:true]:[.saveImagesAsJPEGOption:true,.optimizeImagesForScreenOption:true] }
                     guard pdf.write(to:output,withOptions:settings) else { throw NarError.failed("Could not compress PDF.") }
                     // The original may already meet the target even when PDFKit's rewrite is larger.
                     try OutputFiles.retainSmallerOriginal(input,output:output,target:target)
@@ -136,7 +137,7 @@ public enum PDFEngine {
                     }
                     outputs.append(output);continue
                 }
-                var dpi=144.0,quality=options.quality
+                var dpi=options.compressionLevel?.pdfRasterDPI ?? 144,quality=options.compressionLevel?.pdfRasterQuality ?? options.quality
                 var complete=false,wrote=false
                 defer { if wrote && !complete { try? FileManager.default.removeItem(at:output) } }
                 for attempt in 0..<14 {

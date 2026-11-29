@@ -14,7 +14,7 @@ struct ToolEditor:View {
         if tool == .compress {
             let image=state.inputs.first.map{FileCategory.detect($0) == .image} ?? false
             let strength=image ? FormatPreferences.shared.imageCompressionStrength:FormatPreferences.shared.videoCompressionStrength
-            _preset=State(initialValue:strength=="strong" ? "Strong":"Balanced")
+            _level=State(initialValue:CompressionLevel(stored:strength))
             _compressionSize=State(initialValue:image ? FormatPreferences.shared.imageCompressionSize:"original")
         }
     }
@@ -60,7 +60,10 @@ struct ToolEditor:View {
     @State private var targetEnabled=false
     @State private var targetMode="MB"
     @State private var targetValue=1.0
-    @State private var preset="Balanced"
+    @State private var level=CompressionLevel.smaller
+    @State private var compressionEstimate:Int64?
+    @State private var estimateNote:String?
+    @State private var estimating=false
     @State private var compressionSize="original"
     @State private var annotationKind:ImageAnnotationKind = .arrow
     @State private var selectingAnnotations=false
@@ -94,7 +97,9 @@ struct ToolEditor:View {
     var visual:Bool { [.editImage,.annotateImage,.cropImage,.frameImage,.redactImage,.createCollage].contains(tool) }
     var video:Bool { category == .video && ![.removeMetadata,.compress,.joinVideos].contains(tool) }
     var audio:Bool { category == .audio && tool != .removeMetadata && tool != .compress }
-    var sideBySide:Bool { visual || video || audio }
+    /// Compress shows the compressed image next to its options, so the quality loss is visible before saving.
+    var compressImage:Bool { tool == .compress && category == .image }
+    var sideBySide:Bool { visual || video || audio || compressImage }
     var body:some View {
         VStack(spacing:0) {
             HStack(spacing:14) {
@@ -114,8 +119,9 @@ struct ToolEditor:View {
                 if sideBySide {
                     ScrollView {
                         VStack(alignment:.leading,spacing:18) {
-                            HStack { Label("PREVIEW",systemImage:"viewfinder").font(.system(size:10,weight:.bold,design:.rounded)).tracking(1).foregroundStyle(.secondary);Spacer();if visual { Text("\(Int(imageSize.width)) × \(Int(imageSize.height))").font(.system(size:10,design:.monospaced)).foregroundStyle(.secondary) } }
-                            if visual { imagePreview.disabled(isLoading || !readyToApply) }
+                            HStack { Label("PREVIEW",systemImage:"viewfinder").font(.system(size:10,weight:.bold,design:.rounded)).tracking(1).foregroundStyle(.secondary);Spacer();if visual || compressImage { let shown=compressImage && !showOriginal ? (previewSize ?? imageSize):imageSize;Text("\(Int(shown.width)) × \(Int(shown.height))").font(.system(size:10,design:.monospaced)).foregroundStyle(.secondary) } }
+                            if compressImage { compressPreviewBar }
+                            if visual || compressImage { imagePreview.disabled(isLoading || !readyToApply) }
                             if video || audio { mediaPreview.disabled(isLoading || !readyToApply) }
                             HStack(spacing:6) { Image(systemName:"doc");Text(input?.lastPathComponent ?? "").lineLimit(1) }.font(.system(size:11)).foregroundStyle(.secondary)
                         }.padding(24)
@@ -152,6 +158,7 @@ struct ToolEditor:View {
             .narAnimation(value:state.working).task(id:loadRevision) { await load() }
             .task(id:previewKey) { await renderPreview() }
             .task(id:visualizationKey) { await renderVisualization() }
+            .task(id:compressionKey) { await estimateCompression() }
             .onChange(of:previewKey) { _ in if processedPlayback { playOriginal(play:false) } }
             .background(WindowIdentityReader { ownerWindowID=$0 })
             .background(EditorKeyboardShortcuts(enabled:!isLoading && readyToApply && !state.working,onCommand:handleShortcut))
@@ -272,9 +279,12 @@ struct ToolEditor:View {
         VStack(alignment:.leading,spacing:18) {
             // A symlink's own size is a few bytes; show the size of the file it points to.
             if let input,let size=try? input.resolvingSymlinksInPath().resourceValues(forKeys:[.fileSizeKey]).fileSize { LText("Original size: \(Int64(size).formatted(.byteCount(style:.file).locale(locale)))").fontWeight(.semibold) }
-            Text("Compression preset").font(.headline)
-            Picker("Preset",selection:$preset) { Text("Balanced").tag("Balanced");Text("Strong").tag("Strong") }.pickerStyle(.segmented).labelsHidden()
-            Text(preset=="Balanced" ? "Smaller files with less quality loss.":"Smaller files with stronger compression.").foregroundStyle(.secondary).font(.callout)
+            VStack(alignment:.leading,spacing:8) {
+                Text("Strength").font(.headline)
+                Picker("Strength",selection:$level) { ForEach(CompressionLevel.allCases,id:\.self) { LText($0.title).tag($0) } }.pickerStyle(.segmented).labelsHidden()
+                    .disabled(targetEnabled && (category == .audio || category == .video))
+                LText(level.summary).foregroundStyle(.secondary).font(.callout)
+            }
             if category == .image {
                 Picker("Image size",selection:$compressionSize) {
                     Text("Keep original dimensions").tag("original");Text("75%").tag("75");Text("50%").tag("50");Text("25%").tag("25");Text("Custom dimensions").tag("custom")
@@ -285,7 +295,82 @@ struct ToolEditor:View {
                 if compressionSize == "custom" { dimensionFields }
             }
             Divider();Toggle("Compress to target file size",isOn:$targetEnabled)
-            if targetEnabled { HStack { TextField("Target",value:$targetValue,format:.number);Picker("Unit",selection:$targetMode) { Text("MB").tag("MB");Text("KB").tag("KB");Text("% reduction").tag("percent") }.frame(width:150) } }
+            if targetEnabled {
+                HStack { TextField("Target",value:$targetValue,format:.number);Picker("Unit",selection:$targetMode) { Text("MB").tag("MB");Text("KB").tag("KB");Text("% reduction").tag("percent") }.frame(width:150) }
+                Text("Nar lowers the quality until the file fits.").font(.caption).foregroundStyle(.secondary)
+            }
+            compressionEstimateRow
+        }
+    }
+    var compressPreviewBar:some View {
+        HStack { Toggle("Show original",isOn:$showOriginal).toggleStyle(.button);Spacer();Button("−") { previewZoom=max(0.25,previewZoom/1.25) };Text(Int(previewZoom*100),format:.percent).font(.caption.monospacedDigit());Button("+") { previewZoom=min(4,previewZoom*1.25) };Button("Fit") { previewZoom=1 } }
+    }
+    /// Images get the exact size of the preview file. Audio and video get an estimate from a short sample;
+    /// a target size needs none. PDFs show their size only after saving.
+    @ViewBuilder var compressionEstimateRow:some View {
+        if category == .image || ((category == .audio || category == .video) && !targetEnabled) {
+            HStack(spacing:8) {
+                if estimating { ProgressView().controlSize(.small);LText(category == .image ? "Making preview…":"Estimating size…").foregroundStyle(.secondary) }
+                else if let estimateNote { LText(estimateNote).foregroundStyle(.orange) }
+                else if let compressionEstimateText { LText(compressionEstimateText).fontWeight(.semibold) }
+            }.font(.callout).fixedSize(horizontal:false,vertical:true)
+        }
+    }
+    var compressionEstimateText:String? {
+        guard let compressionEstimate,let input else { return nil }
+        let before=Int64((try? input.resolvingSymlinksInPath().resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0)
+        if before>0,compressionEstimate>=before { return "This file is already small. Nar keeps the original." }
+        var text=(category == .image ? "New size: ":"Estimated size: ")+compressionEstimate.formatted(.byteCount(style:.file).locale(locale))
+        if before>0 { text += " · "+(1-Double(compressionEstimate)/Double(before)).formatted(.percent.precision(.fractionLength(0)).locale(locale))+" smaller" }
+        if inputs.count>1 { text += " (first file)" }
+        return text
+    }
+    var compressionKey:String { "\(level.rawValue)|\(compressionSize)|\(width)x\(height)|\(targetEnabled)|\(targetMode)|\(targetValue)|\(readyToApply)|\(isLoading)|"+inputs.map(\.path).joined(separator:"\0") }
+    /// The Compress settings for the current controls, or a message that says what to fix.
+    func compressionOptions()->(options:OperationOptions?,error:String?) {
+        var applied=options
+        // The size fields hold the first file's dimensions; only Custom sends them. Presets scale each file from its own size.
+        if category == .image,compressionSize == "custom" { applied.width=width>0 ? width:nil;applied.height=height>0 ? height:nil } else { applied.width=nil;applied.height=nil }
+        if category == .image {
+            if let edge=["large":2560,"medium":1920,"small":1280][compressionSize] { applied.imageMaxEdge=edge } else if let percent=Double(compressionSize) { applied.imageScale=percent/100 }
+        }
+        applied.compressionLevel=level;applied.quality=level.imageQuality
+        if targetEnabled {
+            guard targetValue.isFinite,targetValue>0 else { return (nil,"Enter a positive, finite target size.") }
+            if targetMode=="percent" {
+                guard targetValue<100 else { return (nil,"Enter a reduction greater than 0% and less than 100%.") }
+                applied.percentage=targetValue
+            } else {
+                let bytes=targetValue*(targetMode=="MB" ? 1_000_000:1_000)
+                guard bytes.isFinite,bytes>=1,bytes<Double(Int64.max) else { return (nil,"Enter a target of at least one byte and less than \(Int64.max) bytes.") }
+                applied.targetBytes=Int64(bytes)
+            }
+        }
+        return (applied,nil)
+    }
+    func estimateCompression() async {
+        let isImage=category == .image
+        guard tool == .compress,readyToApply,!isLoading,let input,isImage || ((category == .audio || category == .video) && !targetEnabled) else { compressionEstimate=nil;estimateNote=nil;estimating=false;return }
+        let result=compressionOptions()
+        guard let settings=result.options else { compressionEstimate=nil;estimateNote=result.error;estimating=false;return }
+        let token=CancellationToken(),generation=editorGeneration
+        estimating=true
+        do {
+            // Wait for the controls to settle; a newer setting cancels this task.
+            try await Task.sleep(nanoseconds:isImage ? 250_000_000:500_000_000)
+            if isImage {
+                let preview=try await withTaskCancellationHandler { try await Task.detached { try ImageEngine.compressionPreview(input,options:settings,token:token) }.value } onCancel:{ token.cancel() }
+                guard generation==editorGeneration,!Task.isCancelled else { return }
+                image=NSImage(cgImage:preview.image,size:.zero);previewSize=CGSize(width:preview.image.width,height:preview.image.height);compressionEstimate=preview.bytes
+            } else {
+                let bytes=try await withTaskCancellationHandler { try await Task.detached { try MediaEngine.compressionEstimate(input,options:settings,token:token) }.value } onCancel:{ token.cancel() }
+                guard generation==editorGeneration,!Task.isCancelled else { return }
+                compressionEstimate=bytes
+            }
+            estimateNote=nil;estimating=false
+        } catch {
+            guard generation==editorGeneration,!Task.isCancelled,!(error is CancellationError) else { return }
+            compressionEstimate=nil;estimateNote=error.localizedDescription;estimating=false
         }
     }
     var cropControls:some View {
@@ -640,10 +725,10 @@ struct ToolEditor:View {
         waveform=[];leftWaveform=[];rightWaveform=[];processedWaveform=nil;playbackURL=nil;visualizationReady=false;processedPreviewBusy=false;visualizationBusy=false;previewError=nil
         metadata=[:];originalMetadata=[:];metadataSearch="";metadataRemoveAll=false;addingMetadataField=false;newMetadataKey="{XMP-dc}.Title";newMetadataValue="";qrResults=[]
         annotationKind = .arrow;selectingAnnotations=false;annotationText="Text";annotationColor = .red;annotationStroke=3;annotationFont=24;annotationFontFamily="system"
-        targetEnabled=false;targetMode="MB";targetValue=1;preset="Balanced";compressionSize="original"
+        targetEnabled=false;targetMode="MB";targetValue=1;level = .smaller;compressionSize="original";compressionEstimate=nil;estimateNote=nil
         if tool == .compress {
             let image=category == .image
-            preset=(image ? FormatPreferences.shared.imageCompressionStrength:FormatPreferences.shared.videoCompressionStrength)=="strong" ? "Strong":"Balanced"
+            level=CompressionLevel(stored:image ? FormatPreferences.shared.imageCompressionStrength:FormatPreferences.shared.videoCompressionStrength)
             compressionSize=image ? FormatPreferences.shared.imageCompressionSize:"original"
         }
         loadRevision=UUID()
@@ -655,30 +740,16 @@ struct ToolEditor:View {
     func apply(joinedSplit:Bool=false) {
         guard canApply else { return }
         if tool == .organizePDF { saveOrganizedPDF();return }
+        if tool == .compress {
+            let result=compressionOptions()
+            guard let settings=result.options else { previewError=result.error;return }
+            previewError=nil;state.execute(.tool(tool),options:settings,inputs:inputs);return
+        }
         var applied=options
         if tool == .splitVideo { applied.joinSplitClips=joinedSplit }
         if width>0 { applied.width=width };if height>0 { applied.height=height }
         if [.cropImage,.cropVideo].contains(tool),var crop=applied.crop { crop.width=Double(width);crop.height=Double(height);applied.crop=crop }
         if tool == .cropImage { applied.width=nil;applied.height=nil }
-        // The size fields hold the first file's dimensions; only Custom sends them. Presets scale each file from its own size.
-        if tool == .compress,category != .image || compressionSize != "custom" { applied.width=nil;applied.height=nil }
-        if tool == .compress,category == .image {
-            if let edge=["large":2560,"medium":1920,"small":1280][compressionSize] { applied.imageMaxEdge=edge } else if let percent=Double(compressionSize) { applied.imageScale=percent/100 }
-        }
-        if tool == .compress {
-            applied.quality=preset=="Balanced" ? 0.8:0.45
-            if targetEnabled {
-                guard targetValue.isFinite,targetValue>0 else { previewError="Enter a positive, finite target size.";return }
-                if targetMode=="percent" {
-                    guard targetValue<100 else { previewError="Enter a reduction greater than 0% and less than 100%.";return }
-                    applied.percentage=targetValue
-                } else {
-                    let bytes=targetValue*(targetMode=="MB" ? 1_000_000:1_000)
-                    guard bytes.isFinite,bytes>=1,bytes<Double(Int64.max) else { previewError="Enter a target of at least one byte and less than \(Int64.max) bytes.";return }
-                    applied.targetBytes=Int64(bytes)
-                }
-            }
-        }
         if tool == .redactImage { var redact=options.imageRedaction ?? ImageRedactionOptions();redact.style=options.redactionMode=="black" ? .solid:options.redactionMode=="pixelate" ? .pixelate:.blur;redact.color=options.backgroundColor;applied.imageRedaction=redact }
         if tool == .removeMetadata {
             applied.metadata=metadata

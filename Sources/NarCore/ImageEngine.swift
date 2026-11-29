@@ -580,6 +580,16 @@ public enum ImageEngine {
         guard let result=ctx.makeImage() else { throw NarError.failed("Could not create collage.") };return result
     }
 
+    /// Runs Compress into a private folder and returns the result and its size, for the editor preview.
+    /// It uses the same code as the export, so the preview shows the file that Compress will save.
+    public static func compressionPreview(_ input: URL, options: OperationOptions, token: CancellationToken) throws -> (image: CGImage, bytes: Int64) {
+        let folder=try OutputFiles.temporaryDirectory(); defer { try? FileManager.default.removeItem(at:folder) }
+        var settings=options;settings.outputDirectory=folder
+        guard let output=try compress(input,options:settings,token:token).first else { throw NarError.failed("Could not make a preview.") }
+        let bytes=((try FileManager.default.attributesOfItem(atPath:output.path))[.size] as? NSNumber)?.int64Value ?? 0
+        try token.check()
+        return (try load(output),bytes)
+    }
     public static func compress(_ input: URL, options: OperationOptions, token: CancellationToken) throws -> [URL] {
         try token.check()
         var image=try load(input)
@@ -602,7 +612,7 @@ public enum ImageEngine {
         // Attempts are encoded privately; a failed or cancelled pass leaves no partial output.
         let temporary=output.deletingLastPathComponent().appendingPathComponent(".nar-\(UUID().uuidString)").appendingPathExtension(output.pathExtension)
         defer { try? FileManager.default.removeItem(at:temporary) }
-        var quality=max(0.01,min(1,options.quality)),scale=1.0
+        var quality=max(0.01,min(1,options.compressionLevel?.imageQuality ?? options.quality)),scale=1.0
         let start=image
         for iteration in 0..<24 {
             try token.check();try? FileManager.default.removeItem(at:temporary)

@@ -571,6 +571,9 @@ public enum MediaEngine {
     private static func compress(_ input: URL, info: MediaInfo, options: OperationOptions, token: CancellationToken, progress: @escaping ProgressHandler = {_,_ in}) throws -> [URL] {
         guard info.duration.isFinite, info.duration > 0, info.hasVideo || info.hasAudio else { throw NarError.invalidInput("Cannot compress media without a known duration.") }
         try validateQuality(options.quality)
+        if let level = options.compressionLevel, options.targetBytes == nil, options.percentage == nil {
+            return try compress(input, info: info, level: level, options: options, token: token, progress: progress)
+        }
         let target: Int64
         if let bytes = options.targetBytes {
             guard bytes > 0 else { throw NarError.invalidInput("Target file size must be positive.") }; target = bytes
@@ -579,8 +582,7 @@ public enum MediaEngine {
             target = Int64(Double(info.size) * (1 - percent / 100))
         } else { target = Int64(Double(info.size) * (0.35 + options.quality * 0.4)) }
         guard target >= 2048 else { throw NarError.invalidInput("The requested size is too small for a media container. Choose at least 2 KB.") }
-        let video = info.hasVideo && !audioFormats.contains(input.pathExtension.lowercased())
-        let ext = video ? videoExtension(input) : (["mp3", "m4a", "ogg", "opus", "wma", "aac"].contains(input.pathExtension.lowercased()) ? input.pathExtension.lowercased() : "m4a")
+        let (video, ext) = compressionOutput(input, info: info)
         let out = try outputURL(input, ext: ext, suffix: " Compressed", options: options)
         let temp = try OutputFiles.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: temp) }
@@ -641,6 +643,70 @@ public enum MediaEngine {
             }
             throw NarError.failed("The requested size cannot be reached with this format. Choose a larger target size or a smaller video resolution.")
         } catch { if ownsOutput { try? FileManager.default.removeItem(at: out) }; throw error }
+    }
+
+    /// Compress keeps the container of a video and of a lossy audio file. Lossless audio becomes M4A.
+    private static func compressionOutput(_ input: URL, info: MediaInfo) -> (video: Bool, ext: String) {
+        let video = info.hasVideo && !audioFormats.contains(input.pathExtension.lowercased())
+        let ext = video ? videoExtension(input) : (["mp3", "m4a", "ogg", "opus", "wma", "aac"].contains(input.pathExtension.lowercased()) ? input.pathExtension.lowercased() : "m4a")
+        return (video, ext)
+    }
+
+    /// The encode for a strength level. Video uses constant quality, so the size follows the content:
+    /// a busy 4K clip shrinks a lot, and a file that is already small stays close to its size.
+    private static func levelCommand(_ input: URL, info: MediaInfo, level: CompressionLevel, video: Bool, ext: String, options: OperationOptions) throws -> [String] {
+        var arguments = ["-i", input.path, "-map_metadata", "-1", "-map_chapters", "-1"]
+        let channels = max(1, min(2, info.audio?.channels ?? 2))
+        let audioRate = level.audioBitrate * channels / 2
+        if video {
+            arguments += ["-map", "0:v:0", "-map", "0:a:0?"]
+            if let scale = try scalingFilter(options) { arguments += ["-vf", scale] }
+            switch ext {
+            case "webm": arguments += ["-c:v", "libvpx-vp9", "-crf", String(level.vp9CRF), "-b:v", "0", "-row-mt", "1"]
+            case "avi": arguments += ["-c:v", "mpeg4", "-q:v", String(level.mpeg4Quantizer)]
+            case "wmv": arguments += ["-c:v", "wmv2", "-q:v", String(level.mpeg4Quantizer)]
+            default:
+                arguments += ["-c:v", "libx264", "-preset", "medium", "-crf", String(level.x264CRF)]
+                // Never ask for more than the source's own rate: a file that is already small must not grow.
+                let sourceRate = Double(info.size) * 8 / info.duration
+                if sourceRate.isFinite, sourceRate >= 64000 { arguments += ["-maxrate", String(Int(sourceRate)), "-bufsize", String(Int(sourceRate * 2))] }
+            }
+            arguments += ["-pix_fmt", "yuv420p"]
+            if info.hasAudio { arguments += audioEncoding(ext == "webm" ? "opus" : ext == "wmv" ? "wma" : ext == "avi" ? "mp3" : "m4a", quality: options.quality, bitrate: audioRate, source: info.audio) }
+            if ["mp4", "mov", "m4v"].contains(ext) { arguments += ["-movflags", "+faststart"] }
+        } else {
+            arguments += ["-map", "0:a:0", "-vn"] + audioEncoding(ext, quality: options.quality, bitrate: audioRate, source: info.audio)
+        }
+        return arguments
+    }
+
+    private static func compress(_ input: URL, info: MediaInfo, level: CompressionLevel, options: OperationOptions, token: CancellationToken, progress: @escaping ProgressHandler) throws -> [URL] {
+        let (video, ext) = compressionOutput(input, info: info)
+        let out = try outputURL(input, ext: ext, suffix: " Compressed", options: options)
+        let arguments = try levelCommand(input, info: info, level: level, video: video, ext: ext, options: options)
+        progress(OperationProgress.indeterminate, "Compressing…")
+        try render(arguments, to: out, token: token, duration: info.duration, progress: { value, _ in progress(value, "Compressing…") })
+        // A source that is already smaller than this level stays as it is.
+        do { try OutputFiles.retainSmallerOriginal(input, output: out, target: nil) } catch { try? FileManager.default.removeItem(at: out); throw error }
+        return [out]
+    }
+
+    /// Estimates the size that Compress at a level will give. It encodes up to 6 seconds from the middle
+    /// of the file and scales the result to the full length. A target size needs no estimate.
+    public static func compressionEstimate(_ input: URL, options: OperationOptions, token: CancellationToken) throws -> Int64 {
+        let info = try inspect(input, token: token)
+        guard let level = options.compressionLevel, info.duration.isFinite, info.duration > 0, info.hasVideo || info.hasAudio else { throw NarError.invalidInput("Cannot estimate this file.") }
+        let (video, ext) = compressionOutput(input, info: info)
+        let length = min(info.duration, 6), start = max(0, info.duration / 2 - length / 2)
+        let folder = try OutputFiles.temporaryDirectory(); defer { try? FileManager.default.removeItem(at: folder) }
+        let sample = folder.appendingPathComponent("sample").appendingPathExtension(ext)
+        let arguments = ["-ss", String(format: "%.3f", start), "-t", String(format: "%.3f", length)] + (try levelCommand(input, info: info, level: level, video: video, ext: ext, options: options))
+        try ffmpeg(arguments + [sample.path], token: token)
+        let bytes = ((try FileManager.default.attributesOfItem(atPath: sample.path))[.size] as? NSNumber)?.int64Value ?? 0
+        let estimate = Int64(Double(bytes) * info.duration / length)
+        // Compress keeps the original when the encode is larger and the format is the same.
+        if ext == input.pathExtension.lowercased(), info.size > 0, estimate >= info.size { return info.size }
+        return estimate
     }
 
     @discardableResult private static func ffmpeg(_ arguments: [String], token: CancellationToken, verbosity: String = "error", overwrite: Bool = false, duration: Double? = nil, progress: @escaping ProgressHandler = {_,_ in}) throws -> ProcessResult {
