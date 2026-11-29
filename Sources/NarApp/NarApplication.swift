@@ -300,7 +300,7 @@ struct SettingsRoot:View {
         }
         let view=ToolEditor(state:state,tool:kind)
         let kind=ToolEditor.editorTool(for:kind,inputs:state.inputs).tool
-        let preview=[ToolKind.editImage,.annotateImage,.cropImage,.frameImage,.redactImage,.createCollage,.cropVideo,.trimVideo,.changeVideoSpeed,.splitVideo,.videoSnapshots,.redactVideo,.trimAudio,.normalizeAudio,.audioChannels,.redactAudio,.audioToVideo].contains(kind)
+        let preview=[ToolKind.editImage,.editVideo,.annotateImage,.cropImage,.frameImage,.redactImage,.createCollage,.cropVideo,.trimVideo,.changeVideoSpeed,.splitVideo,.videoSnapshots,.redactVideo,.trimAudio,.normalizeAudio,.audioChannels,.redactAudio,.audioToVideo].contains(kind)
         // Compress shows a preview pane for images only.
         let compressImage=kind == .compress && state.inputs.count == 1 && state.inputs.first.map{FileCategory.detect($0) == .image} == true
         let window=makeToolWindow(title:FeatureCatalog.toolNames[kind] ?? kind.title,size:NSSize(width:preview || compressImage ? 1000:kind == .organizePDF ? 780:600,height:kind == .compress && !compressImage ? 630:760),view:view)

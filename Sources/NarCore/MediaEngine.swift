@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 
 public struct MediaStream: Sendable, Equatable {
     public let index: Int
@@ -239,6 +240,7 @@ public enum MediaEngine {
                 case .audioToVideo: results += try visualization(input, info: info, options: options, token: token, progress: itemProgress)
                 case .audioChannels: results += try channels(input, info: info, options: options, token: token, progress: itemProgress)
                 case .redactVideo: results += try redactVideo(input, info: info, options: options, token: token, progress: itemProgress)
+                case .editVideo: results += try editVideo(input, info: info, options: options, token: token, progress: itemProgress)
                 case .redactAudio: results += try redactAudio(input, info: info, options: options, token: token, progress: itemProgress)
                 default: throw NarError.unsupported("\(kind.title) does not operate on audio or video files.")
                 }
@@ -579,6 +581,80 @@ public enum MediaEngine {
         let out = try outputURL(input, ext: videoExtension(input), suffix: " Redacted", options: options)
         graph.append("[\(previous)]\(evenSize(out.pathExtension))[even]")
         try render(["-i", input.path, "-filter_complex", graph.joined(separator: ";"), "-map", "[even]", "-map", "0:a:0?"] + videoEncoding(out.pathExtension, quality: options.quality, copyAudio: true), to: out, token: token, duration: info.duration, progress: progress)
+        return [out]
+    }
+
+    /// Edit Video: hidden areas and text first (in the source's times and pixels), then the trim,
+    /// crop, flip and turn, the fades and the speed, all in one pass.
+    private static func editVideo(_ input: URL, info: MediaInfo, options: OperationOptions, token: CancellationToken, progress: @escaping ProgressHandler = {_,_ in}) throws -> [URL] {
+        try requireVideo(info)
+        guard let video = info.video, let width = video.width, let height = video.height else { throw NarError.invalidInput("The video has no readable dimensions.") }
+        guard options.speed.isFinite, options.speed >= 0.05, options.speed <= 100 else { throw NarError.invalidInput("Playback speed must be between 0.05× and 100×.") }
+        let interval = try timeRange(options.start, options.end, duration: info.duration)
+        let length = interval.1 - interval.0
+        let ext = videoExtension(input)
+        let out = try outputURL(input, ext: ext, suffix: " Edited", options: options)
+        let folder = try OutputFiles.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var inputs = ["-i", input.path], graph: [String] = [], previous = "0:v:0", count = 0
+        func next() -> String { count += 1; return "edit\(count)" }
+        let mode = options.redactionMode.lowercased() == "black" ? "solid" : options.redactionMode.lowercased()
+        guard ["blur", "solid", "pixelate", "pixelated"].contains(mode) else { throw NarError.invalidInput("Choose Solid, Blur, or Pixelate redaction.") }
+        for selection in options.videoRedactions {
+            let rect = try redactionPixelRect(selection.rect, width: width, height: height)
+            let range = try timeRange(selection.start, selection.end, duration: info.duration)
+            let enable = "between(t,\(decimal(range.0)),\(decimal(range.1)))", label = next()
+            if mode == "solid" {
+                let opacity = RedactionStrength.opacity(options.redactionStrength)
+                let color = try ffmpegColor(options.backgroundColor, opaque: true) + (opacity < 1 ? "@" + decimal(opacity) : "")
+                graph.append("[\(previous)]drawbox=x=\(rect.x):y=\(rect.y):w=\(rect.w):h=\(rect.h):color=\(color):t=fill:enable='\(enable)'[\(label)]")
+            } else {
+                let x = rect.x / 2 * 2, y = rect.y / 2 * 2, w = rect.w + rect.x - x, h = rect.h + rect.y - y
+                let side = Double(min(w, h))
+                let effect = mode == "blur"
+                    ? "gblur=sigma=\(decimal(RedactionStrength.blurRadius(options.redactionStrength, side: side, fallback: 20))):steps=2"
+                    : { let block = RedactionStrength.blockSize(options.redactionStrength, side: side, fallback: 16); return "scale=\(max(1, Int(Double(w) / block))):\(max(1, Int(Double(h) / block))):flags=neighbor,scale=\(w):\(h):flags=neighbor" }()
+                graph.append("[\(previous)]split[base\(label)][crop\(label)];[crop\(label)]crop=\(w):\(h):\(x):\(y):exact=1,\(effect),format=yuv420p[effect\(label)];[base\(label)][effect\(label)]overlay=\(x):\(y):enable='\(enable)'[\(label)]")
+            }
+            previous = label
+        }
+        var stream = 1
+        for text in options.videoTexts {
+            guard let image = VideoTextRenderer.image(text, videoHeight: Double(height)) else { continue }
+            let png = folder.appendingPathComponent("text\(stream).png")
+            guard let destination = CGImageDestinationCreateWithURL(png as CFURL, "public.png" as CFString, 1, nil) else { throw NarError.failed("Could not prepare the text.") }
+            CGImageDestinationAddImage(destination, image, nil)
+            guard CGImageDestinationFinalize(destination) else { throw NarError.failed("Could not prepare the text.") }
+            inputs += ["-i", png.path]
+            let origin = VideoTextRenderer.origin(text, imageSize: CGSize(width: image.width, height: image.height), videoSize: CGSize(width: width, height: height))
+            let range = try timeRange(text.start, text.end, duration: info.duration), label = next()
+            graph.append("[\(previous)][\(stream):v]overlay=\(Int(origin.x)):\(Int(origin.y)):enable='between(t,\(decimal(range.0)),\(decimal(range.1)))'[\(label)]")
+            previous = label; stream += 1
+        }
+        var chain = ["trim=start=\(decimal(interval.0)):end=\(decimal(interval.1))", "setpts=PTS-STARTPTS"]
+        if let crop = options.crop {
+            let rect = try pixelRect(crop, width: width, height: height)
+            if !(rect.x == 0 && rect.y == 0 && rect.w == width && rect.h == height) { chain.append("crop=\(rect.w):\(rect.h):\(rect.x):\(rect.y):exact=1") }
+        }
+        if options.flipHorizontal { chain.append("hflip") }
+        switch ((options.rotation % 360) + 360) % 360 {
+        case 90: chain.append("transpose=1")
+        case 180: chain += ["hflip", "vflip"]
+        case 270: chain.append("transpose=2")
+        default: break
+        }
+        var sound: [String] = ["atrim=start=\(decimal(interval.0)):end=\(decimal(interval.1))", "asetpts=PTS-STARTPTS"]
+        if let fade = options.fadeIn, fade.isFinite, fade > 0 { let d = decimal(min(fade, length)); chain.append("fade=t=in:st=0:d=\(d)"); sound.append("afade=t=in:st=0:d=\(d)") }
+        if let fade = options.fadeOut, fade.isFinite, fade > 0 { let d = min(fade, length); chain.append("fade=t=out:st=\(decimal(length - d)):d=\(decimal(d))"); sound.append("afade=t=out:st=\(decimal(length - d)):d=\(decimal(d))") }
+        if abs(options.speed - 1) > 0.0001 { chain.append("setpts=PTS/\(decimal(options.speed))"); sound.append(tempoFilter(options.speed)) }
+        chain.append(evenSize(ext))
+        graph.append("[\(previous)]\(chain.joined(separator: ","))[vout]")
+        var maps = ["-map", "[vout]"]
+        let keepSound = info.hasAudio && options.removeAudio != true
+        if keepSound { graph.append("[0:a:0]\(sound.joined(separator: ","))[aout]"); maps += ["-map", "[aout]"] }
+        var arguments = inputs + ["-filter_complex", graph.joined(separator: ";")] + maps + videoEncoding(ext, quality: options.quality, sourceAudio: info.audio)
+        if !keepSound { arguments += ["-an"] }
+        try render(keepingQuickTimeKeys(arguments, info: info, ext: ext, options: options), to: out, token: token, duration: length / options.speed, progress: progress)
         return [out]
     }
 

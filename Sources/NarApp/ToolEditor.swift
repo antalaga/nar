@@ -9,6 +9,10 @@ struct ToolEditor:View {
     let tool:ToolKind
     private let originalInputs:[URL]
     let initialSection:PhotoSection?
+    let initialVideoSection:VideoSection?
+    @State var videoSection:VideoSection?
+    @State var selectedText:Int?
+    @State var textDragStart:CGPoint?
     @State var section:PhotoSection?
     @State var canvasSelection:CanvasSelection?
     @State var history:[OperationOptions]=[]
@@ -18,6 +22,7 @@ struct ToolEditor:View {
         let opened=Self.editorTool(for:tool,inputs:state.inputs)
         self.state=state;self.tool=opened.tool;originalInputs=state.inputs;_inputs=State(initialValue:state.inputs)
         initialSection=opened.section;_section=State(initialValue:opened.section)
+        initialVideoSection=opened.videoSection;_videoSection=State(initialValue:opened.videoSection)
         if tool == .compress {
             let image=state.inputs.first.map{FileCategory.detect($0) == .image} ?? false
             let strength=image ? FormatPreferences.shared.imageCompressionStrength:FormatPreferences.shared.videoCompressionStrength
@@ -186,6 +191,7 @@ struct ToolEditor:View {
             .narAnimation(value:state.working).task(id:loadRevision) { await load() }
             .task(id:renderKey) { await renderPreview() }
             .task(id:previewKey) { await recordHistory() }
+            .task(id:LivePreviewKey(settings:previewSettings,player:player.map(ObjectIdentifier.init),processed:processedPlayback,ready:readyToApply)) { await applyLivePreview() }
             .task(id:visualizationKey) { await renderVisualization() }
             .task(id:compressionKey) { await estimateCompression() }
             .onChange(of:previewKey) { _ in if processedPlayback { playOriginal(play:false) } }
@@ -212,6 +218,16 @@ struct ToolEditor:View {
     var toolHint:String {
         switch tool {
         case .cropImage:return "Drag to choose what to keep."
+        case .editVideo:
+            switch videoSection {
+            case .trim:return "Keep only the part you need."
+            case .crop:return "Drag to choose what to keep."
+            case .text:return "Add text. Drag it on the video to move it."
+            case .redact:return "Hide faces, text and areas in the video."
+            case .speed:return "Make the video faster or slower."
+            case .sound:return "Keep or remove the sound."
+            default:return "Open a part to edit the video."
+            }
         case .cropVideo:return "Crop, turn or flip the video."
         case .redactVideo:return "Hide faces, text and areas in the video."
         case .splitVideo:return "Cut the video into parts."
@@ -283,6 +299,7 @@ struct ToolEditor:View {
         case .videoSnapshots:return !options.snapshotTimes.isEmpty
         case .trimVideo:return options.start>0.001 || (options.end ?? duration)<duration-0.001 || (options.fadeIn ?? 0)>0 || (options.fadeOut ?? 0)>0
         case .annotateImage:return !options.imageAnnotations.isEmpty
+        case .editVideo:return videoEdited && !cropInteracting
         case .editImage:return (imageEdited || !fullCrop || !options.imageAnnotations.isEmpty || !options.redactions.isEmpty || options.imageFrame != nil) && !(options.imageFrame?.removeBackground == true && (previewError != nil || rendering))
         case .removeMetadata where inputs.count == 1 && usesImageMetadata:return metadataRemoveAll || removedCount>0 || metadata.contains { originalMetadata[$0.key] != $0.value }
         case .frameImage where options.imageFrame?.removeBackground == true:return previewError == nil && !rendering
@@ -297,6 +314,7 @@ struct ToolEditor:View {
         case .cropImage: cropControls
         case .cropVideo: cropVideoControls
         case .editImage: photoControls
+        case .editVideo: videoEditControls
         case .annotateImage: annotationControls
         case .frameImage: frameControls
         case .createCollage: collageControls
@@ -672,7 +690,7 @@ struct ToolEditor:View {
             if tool == .frameImage { options.imageFrame = .init() }
             if tool == .createCollage { options.collage = .init() }
             if tool == .audioToVideo { width=1920;height=1080;options.backgroundColor="#000000" }
-            if tool == .redactVideo || tool == .redactImage || tool == .editImage { options.backgroundColor="#000000";options.redactionMode="black" }
+            if tool == .redactVideo || tool == .redactImage || tool == .editImage || tool == .editVideo { options.backgroundColor="#000000";options.redactionMode="black" }
             if tool == .cropVideo { setCrop(EditRect(x:0,y:0,width:imageSize.width,height:imageSize.height)) }
             if tool == .editImage,section == .crop { setCrop(EditRect(x:0,y:0,width:workSize.width,height:workSize.height)) }
             try checkGeneration(generation,token:token);readyToApply=true
@@ -689,7 +707,7 @@ struct ToolEditor:View {
         duration=0;frameRate=30;playhead=0;playerReachedEnd=false;playingRange=false;processedPlayback=false;processedDuration=nil
         waveform=[];leftWaveform=[];rightWaveform=[];processedWaveform=nil;playbackURL=nil;visualizationReady=false;processedPreviewBusy=false;visualizationBusy=false;previewError=nil
         metadata=[:];originalMetadata=[:];metadataSearch="";metadataRemoveAll=false;addingMetadataField=false;newMetadataKey="{XMP-dc}.Title";newMetadataValue="";showAllFields=false
-        section=initialSection;canvasSelection=nil;history=[];stableOptions=nil;previewImage=nil
+        section=initialSection;videoSection=initialVideoSection;selectedText=nil;canvasSelection=nil;history=[];stableOptions=nil;previewImage=nil
         keepRatio=true;annotationKind = .arrow;annotationText="Text";annotationColor=Color(cgColor:ImageEngine.color("#FF3B30"));annotationStroke=3;annotationFont=24;annotationFontFamily="system"
         moreLight=false;moreColor=false;moreDetail=false;showResize=false;showExactCrop=false;detectionNote=nil;detecting=nil;detectProgress=nil;rendering=false
         targetEnabled=false;targetMode="MB";targetValue=1;level = .smaller;lossless=false;compressionSize="original";compressionEstimate=nil;estimateNote=nil
@@ -722,6 +740,7 @@ struct ToolEditor:View {
         if [.cropImage,.cropVideo].contains(tool),var crop=applied.crop { crop.width=Double(width);crop.height=Double(height);applied.crop=crop }
         if tool == .cropImage { applied.width=nil;applied.height=nil }
         if tool == .editImage,fullCrop { applied.crop=nil }
+        if tool == .editVideo { if fullCrop { applied.crop=nil };applied.width=nil;applied.height=nil }
         if tool == .redactImage || tool == .editImage { var redact=options.imageRedaction ?? ImageRedactionOptions();redact.style=options.redactionMode=="black" ? .solid:options.redactionMode=="pixelate" ? .pixelate:.blur;redact.color=options.backgroundColor;applied.imageRedaction=redact }
         if tool == .removeMetadata {
             applied.metadata=metadata
@@ -823,6 +842,7 @@ struct ToolEditor:View {
         guard !isLoading,readyToApply,!state.working else { return false }
         if command == .save { guard canApply else { return false };apply();return true }
         if command == .saveCopy { guard canApply else { return false };apply(copy:true);return true }
+        if command == .deleteSelection,videoEditor,let index=selectedTextIndex { options.videoTexts.remove(at:index);selectedText=nil;return true }
         if command == .deleteSelection { guard canvasSelection != nil else { return false };deleteSelection();return true }
         if command == .deselect { guard canvasSelection != nil else { return false };canvasSelection=nil;return true }
         if command == .undo {
@@ -840,12 +860,12 @@ struct ToolEditor:View {
         case .beginning: seek(0)
         case .end: seek(playbackDuration)
         case .playRange:
-            guard tool == .trimAudio || tool == .trimVideo else { return false };playSelectedRange()
+            guard tool == .trimAudio || tool == .trimVideo || videoEditor else { return false };playSelectedRange()
         case .markIn:
-            guard tool == .trimAudio || tool == .trimVideo else { return false }
+            guard tool == .trimAudio || tool == .trimVideo || videoEditor else { return false }
             markStart()
         case .markOut:
-            guard tool == .trimAudio || tool == .trimVideo else { return false }
+            guard tool == .trimAudio || tool == .trimVideo || videoEditor else { return false }
             markEnd()
         case .addMarker:
             guard !processedPlayback else { return false }

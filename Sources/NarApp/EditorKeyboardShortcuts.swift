@@ -35,7 +35,10 @@ enum EditorKeyboardCommand: Equatable {
     var acceptsRepeat: Bool { if case .nudge = self { return true }; return false }
 
     func route(_ event: NSEvent, responder: NSResponder?, perform: (Self) -> Bool) -> NSEvent? {
-        guard !Self.preservesControlInput(responder) else { return event }
+        // Space plays and pauses even after a click on a slider or button; only typing keeps it.
+        if self == .togglePlayback || self == .playRange {
+            if let text = responder as? NSTextView, text.isEditable { return event }
+        } else if Self.preservesControlInput(responder) { return event }
         if event.isARepeat, !acceptsRepeat { return nil }
         return perform(self) ? nil : event
     }

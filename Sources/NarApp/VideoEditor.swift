@@ -17,44 +17,42 @@ extension ToolEditor {
             previewCaption
         }.padding(20)
     }
-    var turnsVideo:Bool { tool == .cropVideo && ((options.rotation%360+360)%360 != 0 || options.flipHorizontal) }
+    var turnsVideo:Bool { (tool == .cropVideo || videoEditor) && ((options.rotation%360+360)%360 != 0 || options.flipHorizontal) }
+    var stageRotation:Int { (tool == .cropVideo || videoShowsTurn) && !processedPlayback ? (options.rotation%360+360)%360:0 }
+    var stageFlip:Bool { (tool == .cropVideo || videoShowsTurn) && !processedPlayback && options.flipHorizontal }
     var videoStage:some View {
         GeometryReader { geo in
-            // The result preview is already turned, so only the editing view turns.
-            let rotation=tool == .cropVideo && !processedPlayback ? (options.rotation%360+360)%360:0
-            let shown=CGSize(width:imageSize.width*pixelAspect,height:imageSize.height)
-            let fit=min(geo.size.width/max(1,shown.width),geo.size.height/max(1,shown.height))
-            let turned=rotation == 90 || rotation == 270
-            // A turned video must still fit: scale it so its new width and height stay inside the stage.
-            let scale=turned ? min(geo.size.width/max(1,shown.height*fit),geo.size.height/max(1,shown.width*fit)):1
-            ZStack {
+            let size=CGSize(width:imageSize.width*pixelAspect,height:imageSize.height)
+            let fit=min(geo.size.width/max(1,size.width),geo.size.height/max(1,size.height))
+            let origin=CGPoint(x:(geo.size.width-size.width*fit)/2,y:(geo.size.height-size.height*fit)/2)
+            ZStack(alignment:.topLeading) {
                 Color.black
                 if let player {
-                    ZStack {
-                        PlayerView(player:player,onTime:updatePlayhead,onPlayback:{isPlaying=$0},hiddenControls:true).id(ObjectIdentifier(player))
-                        if (tool == .cropVideo || tool == .redactVideo) && !processedPlayback { videoOverlay }
+                    VideoLayerView(player:player,rotation:stageRotation,flip:stageFlip,onTime:updatePlayhead,onPlayback:{isPlaying=$0}).id(ObjectIdentifier(player))
+                    if !processedPlayback,stageRotation == 0,!stageFlip {
+                        if overlayCrop || overlayAreas { videoOverlay }
+                        if videoEditor,videoSection == .text { textOverlay(fit:fit,origin:origin) }
                     }
-                    .scaleEffect(x:tool == .cropVideo && options.flipHorizontal && !processedPlayback ? -1:1,y:1)
-                    .rotationEffect(.degrees(Double(rotation)))
-                    .scaleEffect(scale)
-                } else { ProgressView().controlSize(.small).tint(.white) }
+                } else { ProgressView().controlSize(.small).tint(.white).frame(maxWidth:.infinity,maxHeight:.infinity) }
                 if processedPlayback {
-                    VStack { HStack { Spacer();Label { LText("Result") } icon:{ Image(systemName:"checkmark.circle.fill") }.font(.system(size:11,weight:.semibold)).padding(.horizontal,10).padding(.vertical,5).background(.regularMaterial,in:Capsule()).environment(\.colorScheme,.dark) };Spacer() }.padding(12)
+                    HStack { Spacer();Label { LText("Result") } icon:{ Image(systemName:"checkmark.circle.fill") }.font(.system(size:11,weight:.semibold)).padding(.horizontal,10).padding(.vertical,5).background(.regularMaterial,in:Capsule()).environment(\.colorScheme,.dark) }.padding(12)
                 }
             }.frame(width:geo.size.width,height:geo.size.height)
         }.clipShape(RoundedRectangle(cornerRadius:16,style:.continuous))
     }
-    /// The crop frame or the hidden areas, drawn over the video in video pixels.
+    var overlayCrop:Bool { tool == .cropVideo || (videoEditor && videoSection == .crop) }
+    var overlayAreas:Bool { tool == .redactVideo || (videoEditor && videoSection == .redact) }
+    /// The crop frame or the hidden areas, drawn over the video in video pixels. The live preview shows
+    /// the areas' real effect, so the frames here are outlines only.
     var videoOverlay:some View {
         ImageEditPreview(image:nil,imageSize:CGSize(width:imageSize.width*pixelAspect,height:imageSize.height),
-            crop:tool == .cropVideo ? options.crop.map(shown):nil,redactions:tool == .redactVideo ? options.redactions.map(shown):[],annotations:[],
-            redactionColor:Color(cgColor:ImageEngine.color(options.backgroundColor).copy(alpha:CGFloat(RedactionStrength.opacity(options.redactionStrength)))!),
-            activeRedactions:tool == .redactVideo ? activeVideoRegions:nil,
-            onMoveRedaction:tool == .redactVideo ? { i,r in let r=stored(r);guard options.redactions.indices.contains(i) else { return };options.redactions[i]=r;if options.videoRedactions.indices.contains(i) { options.videoRedactions[i].rect=r } }:nil,
-            onMoveCrop:tool == .cropVideo ? { setCrop(stored($0)) }:nil,cropEnabled:tool == .cropVideo,cropAspectRatio:cropAspectRatio,onCropInteraction:cropInteraction,
-            selection:$canvasSelection,catchesEvents:false) { rect in
+            crop:overlayCrop ? options.crop.map(shown):nil,redactions:overlayAreas ? options.redactions.map(shown):[],annotations:[],
+            redactionColor:.nar,activeRedactions:overlayAreas ? []:nil,
+            onMoveRedaction:overlayAreas ? { i,r in let r=stored(r);guard options.redactions.indices.contains(i) else { return };options.redactions[i]=r;if options.videoRedactions.indices.contains(i) { options.videoRedactions[i].rect=r } }:nil,
+            onMoveCrop:overlayCrop ? { setCrop(stored($0)) }:nil,cropEnabled:overlayCrop,cropAspectRatio:cropAspectRatio,onCropInteraction:cropInteraction,
+            selection:$canvasSelection,dimOutside:videoEditor && videoSection == .redact && !fullCrop ? options.crop.map(shown):nil,catchesEvents:false) { rect in
             let rect=stored(rect)
-            if tool == .cropVideo { setCrop(rect) } else { addVideoArea(rect) }
+            if overlayCrop { setCrop(rect) } else { addVideoArea(rect) }
         }
     }
 
@@ -71,6 +69,18 @@ extension ToolEditor {
         }
     }
     @ViewBuilder var transportActions:some View {
+        if videoEditor {
+            if processedPlayback { Button { playOriginal(play:false) } label:{ LText("Back to editing") } }
+            else {
+                if videoSection == .trim {
+                    Button { markStart() } label:{ Image(systemName:"arrow.right.to.line") }.help(L10n.text("Start here (I)")).accessibilityLabel(L10n.text("Start here"))
+                    Button { markEnd() } label:{ Image(systemName:"arrow.left.to.line") }.help(L10n.text("End here (O)")).accessibilityLabel(L10n.text("End here"))
+                    Button { playSelectedRange() } label:{ Image(systemName:"play.square") }.help(L10n.text("Play only the part you keep (⇧Space)")).accessibilityLabel(L10n.text("Play part"))
+                }
+                if videoSection == .text { Button { addText() } label:{ Label { LText("Add text") } icon:{ Image(systemName:"plus") } } }
+                Button { processedPreview() } label:{ Label { LText(previewBusy ? "Preparing…":"Preview result") } icon:{ Image(systemName:"eye") } }.disabled(previewBusy || !canApply)
+            }
+        } else {
         switch tool {
         case .trimVideo:
             Button { markStart() } label:{ Label { LText("Start here") } icon:{ Image(systemName:"arrow.right.to.line") } }.help(L10n.text("Start at the playhead (I)")).disabled(processedPlayback)
@@ -89,12 +99,14 @@ extension ToolEditor {
             else { Button { processedPreview() } label:{ Label { LText(previewBusy ? "Preparing…":"Preview result") } icon:{ Image(systemName:"eye") } }.disabled(previewBusy || !canApply) }
         default: EmptyView()
         }
+        }
     }
 
     // MARK: Timeline
 
     @ViewBuilder var videoTimeline:some View {
         if duration>0,let source=playbackURL ?? input {
+            if videoEditor { editVideoTimeline(source:source) } else {
             switch tool {
             case .trimVideo:
                 MediaTimeRangeLane(duration:duration,current:playhead,ranges:[TimeRange(start:options.start,end:options.end ?? duration)],label:"Keep",source:source,thumbnails:true,onSeek:seek,onChange:{_,range in setTrimRange(range)})
@@ -105,23 +117,48 @@ extension ToolEditor {
             case .redactVideo:
                 VStack(alignment:.leading,spacing:6) {
                     VideoPointTimeline(source:source,duration:duration,current:playhead,points:[],onSeek:seek,onChange:{_,_ in })
-                    if !options.videoRedactions.isEmpty {
-                        ScrollView {
-                            VStack(spacing:4) {
-                                ForEach(Array(options.videoRedactions.enumerated()),id:\.offset) { i,area in
-                                    HStack(spacing:8) {
-                                        Text(verbatim:"\(i+1)").font(.system(size:10,weight:.bold).monospacedDigit()).foregroundStyle(canvasSelection == .redaction(i) ? NarPalette.goldInk:Color.secondary).frame(width:18)
-                                        MediaTimeRangeLane(duration:duration,current:playhead,ranges:[TimeRange(start:area.start,end:area.end ?? duration)],label:"",onSeek:seek,onChange:{_,range in guard options.videoRedactions.indices.contains(i) else { return };options.videoRedactions[i].start=range.start;options.videoRedactions[i].end=range.end})
-                                    }.contentShape(Rectangle()).onTapGesture { canvasSelection = .redaction(i) }
-                                }
-                            }
-                        }.frame(maxHeight:120)
-                    }
+                    if !options.videoRedactions.isEmpty { areaLanes }
                 }
             default:
                 VideoPointTimeline(source:source,duration:duration,current:playhead,points:[],onSeek:seek,onChange:{_,_ in })
             }
+            }
         }
+    }
+    @ViewBuilder func editVideoTimeline(source:URL)->some View {
+        let end=options.end ?? duration
+        VStack(alignment:.leading,spacing:6) {
+            if videoSection == .trim || videoSection == nil || videoSection == .speed || videoSection == .sound || videoSection == .crop {
+                MediaTimeRangeLane(duration:duration,current:playhead,ranges:[TimeRange(start:options.start,end:end)],label:"Keep",source:source,thumbnails:true,onSeek:seek,onChange:{_,range in setTrimRange(range)})
+            } else {
+                VideoPointTimeline(source:source,duration:duration,current:playhead,points:[],onSeek:seek,onChange:{_,_ in })
+            }
+            if videoSection == .redact,!options.videoRedactions.isEmpty { areaLanes }
+            if videoSection == .text,!options.videoTexts.isEmpty {
+                ScrollView {
+                    VStack(spacing:4) {
+                        ForEach(Array(options.videoTexts.enumerated()),id:\.offset) { i,text in
+                            HStack(spacing:8) {
+                                Image(systemName:"textformat").font(.system(size:10)).foregroundStyle(selectedTextIndex == i ? NarPalette.goldInk:Color.secondary).frame(width:18)
+                                MediaTimeRangeLane(duration:duration,current:playhead,ranges:[TimeRange(start:text.start,end:text.end ?? duration)],label:text.text,onSeek:seek,onChange:{_,range in guard options.videoTexts.indices.contains(i) else { return };options.videoTexts[i].start=range.start;options.videoTexts[i].end=range.end})
+                            }.contentShape(Rectangle()).onTapGesture { selectedText=i }
+                        }
+                    }
+                }.frame(maxHeight:120)
+            }
+        }
+    }
+    var areaLanes:some View {
+        ScrollView {
+            VStack(spacing:4) {
+                ForEach(Array(options.videoRedactions.enumerated()),id:\.offset) { i,area in
+                    HStack(spacing:8) {
+                        Text(verbatim:"\(i+1)").font(.system(size:10,weight:.bold).monospacedDigit()).foregroundStyle(canvasSelection == .redaction(i) ? NarPalette.goldInk:Color.secondary).frame(width:18)
+                        MediaTimeRangeLane(duration:duration,current:playhead,ranges:[TimeRange(start:area.start,end:area.end ?? duration)],label:"",onSeek:seek,onChange:{_,range in guard options.videoRedactions.indices.contains(i) else { return };options.videoRedactions[i].start=range.start;options.videoRedactions[i].end=range.end})
+                    }.contentShape(Rectangle()).onTapGesture { canvasSelection = .redaction(i) }
+                }
+            }
+        }.frame(maxHeight:120)
     }
 
     // MARK: Areas

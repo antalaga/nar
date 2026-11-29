@@ -75,6 +75,7 @@ public enum FeatureCatalog {
         .createCollage: "rectangle.3.group",
         .redactImage: "eye.slash",
         .redactVideo: "eye.slash",
+        .editVideo: "film",
         .redactAudio: "waveform.badge.minus",
         .readQRCode: "text.viewfinder",
     ]
@@ -104,6 +105,7 @@ public enum FeatureCatalog {
         .createCollage: "Create Collage",
         .redactImage: "Redact Photo",
         .redactVideo: "Redact Video",
+        .editVideo: "Edit Video",
         .redactAudio: "Bleep Audio",
         .readQRCode: "Read Text",
     ]
@@ -124,9 +126,9 @@ public enum FeatureCatalog {
         "opus": [],
         "aiff": [],
         "wma": [],
-        "mp4": [.compress, .removeMetadata, .muteVideo, .trimVideo, .cropVideo, .changeVideoSpeed, .videoSnapshots, .splitVideo, .redactVideo],
-        "mov": [.compress, .removeMetadata, .muteVideo, .trimVideo, .cropVideo, .changeVideoSpeed, .videoSnapshots, .splitVideo, .redactVideo],
-        "mkv": [.compress, .removeMetadata, .muteVideo, .trimVideo, .cropVideo, .changeVideoSpeed, .videoSnapshots, .splitVideo, .redactVideo],
+        "mp4": [.compress, .removeMetadata, .editVideo, .muteVideo, .trimVideo, .cropVideo, .changeVideoSpeed, .videoSnapshots, .splitVideo, .redactVideo],
+        "mov": [.compress, .removeMetadata, .editVideo, .muteVideo, .trimVideo, .cropVideo, .changeVideoSpeed, .videoSnapshots, .splitVideo, .redactVideo],
+        "mkv": [.compress, .removeMetadata, .editVideo, .muteVideo, .trimVideo, .cropVideo, .changeVideoSpeed, .videoSnapshots, .splitVideo, .redactVideo],
         "webm": [],
         "avi": [],
         "wmv": [],

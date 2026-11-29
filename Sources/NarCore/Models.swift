@@ -38,7 +38,7 @@ public enum ToolKind: String, Codable, CaseIterable, Sendable {
     case normalizeAudio, muteVideo, trimVideo, splitPDF, organizePDF, extractArchive
     case createPDF, mergePDF, cropVideo, changeVideoSpeed, joinVideos, videoSnapshots
     case splitVideo, audioToVideo, trimAudio, audioChannels, createCollage
-    case redactImage, redactVideo, redactAudio, readQRCode
+    case redactImage, redactVideo, redactAudio, readQRCode, editVideo
     public var title: String {
         switch self {
         case .compress: return "Compress"
@@ -66,6 +66,7 @@ public enum ToolKind: String, Codable, CaseIterable, Sendable {
         case .createCollage: return "Create Collage"
         case .redactImage: return "Redact Image"
         case .redactVideo: return "Redact Video"
+        case .editVideo: return "Edit Video"
         case .redactAudio: return "Redact Audio"
         case .readQRCode: return "Read Text"
         }
@@ -88,6 +89,21 @@ public struct TimeRange: Codable, Sendable, Equatable {
     public var end: Double
     public init(start: Double, end: Double) { self.start=start; self.end=end }
 }
+/// Text shown over a video for a time. The position is the text's center, from 0 to 1 across and down the picture.
+public struct VideoText: Codable, Sendable, Equatable {
+    public var text: String
+    public var x: Double = 0.5
+    public var y: Double = 0.85
+    /// Letter height as a share of the picture's height.
+    public var size: Double = 0.06
+    public var color: String = "#FFFFFF"
+    /// A soft dark box behind the text, so it reads on any picture.
+    public var box: Bool = true
+    public var start: Double = 0
+    public var end: Double? = nil
+    public init(text: String, start: Double = 0, end: Double? = nil) { self.text = text; self.start = start; self.end = end }
+}
+
 public struct VideoRedaction: Codable, Sendable {
     public var rect: EditRect
     public var start: Double
@@ -204,6 +220,10 @@ public struct OperationOptions: Codable, Sendable {
     /// Trim Video: seconds of fade from and to black (with the sound) at the start and end.
     public var fadeIn: Double? = nil
     public var fadeOut: Double? = nil
+    /// Edit Video: leave the sound out.
+    public var removeAudio: Bool? = nil
+    /// Edit Video: text shown over the picture.
+    public var videoTexts: [VideoText] = []
     /// Video frames: "png" (default) or "jpg".
     public var snapshotFormat: String? = nil
     public var backgroundColor: String = "#FFFFFF"

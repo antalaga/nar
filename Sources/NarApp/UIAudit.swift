@@ -11,7 +11,7 @@ struct UIAuditOptions {
     /// Review scenes for the photo tools; run them with --scenes.
     static let photoScenes=["editor.edit-image","editor.redact-image","editor.compress-image","editor.metadata-image","reader.text"]
     /// Review scenes for the video tools. They need ffmpeg to make the sample video.
-    static let videoScenes=["trimVideo","cropVideo","redactVideo","splitVideo","videoSnapshots","changeVideoSpeed","compress","removeMetadata","muteVideo"].map { "editor.video-"+$0 }
+    static let videoScenes=["editVideo","trimVideo","cropVideo","redactVideo","splitVideo","videoSnapshots","changeVideoSpeed","compress","removeMetadata","muteVideo"].map { "editor.video-"+$0 }
     var scenes=Self.scenes
     var appearances=["light","dark"]
     var languages=["en"]

@@ -29,9 +29,11 @@ enum PhotoSection:String,CaseIterable,Identifiable {
 
 extension ToolEditor {
     /// Crop, Mark up, Redact and Add BG open Edit Photo at their section when one photo is selected.
-    static func editorTool(for tool:ToolKind,inputs:[URL])->(tool:ToolKind,section:PhotoSection?) {
-        if let section=PhotoSection.forTool(tool),inputs.count == 1,inputs.first.map({ FileCategory.detect($0) == .image }) == true { return (.editImage,section) }
-        return (tool,nil)
+    static func editorTool(for tool:ToolKind,inputs:[URL])->(tool:ToolKind,section:PhotoSection?,videoSection:VideoSection?) {
+        if let section=PhotoSection.forTool(tool),inputs.count == 1,inputs.first.map({ FileCategory.detect($0) == .image }) == true { return (.editImage,section,nil) }
+        // Trim, Crop, Redact and Speed open Edit Video at their part when one video is selected.
+        if let part=VideoSection.forTool(tool),inputs.count == 1,inputs.first.map({ FileCategory.detect($0) == .video }) == true { return (.editVideo,nil,part) }
+        return (tool,nil,nil)
     }
     var photoEditor:Bool { tool == .editImage }
     var activeSection:PhotoSection? { photoEditor ? section:nil }

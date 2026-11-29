@@ -5,9 +5,13 @@ import NarCore
 enum WheelMenus {
     /// Edit Photo has these as sections, so the wheel does not list them again for one photo.
     static let photoSections:Set<ToolKind>=[.annotateImage,.frameImage,.cropImage,.redactImage]
+    /// Edit Video has these as sections, so the wheel does not list them again for one video.
+    static let videoSections:Set<ToolKind>=[.trimVideo,.cropVideo,.changeVideoSpeed,.redactVideo]
     static func tools(for urls:[URL])->[ToolKind] {
-        let tools=FeatureCatalog.tools(for:urls)
-        return tools.contains(.editImage) ? tools.filter { !photoSections.contains($0) }:tools
+        var tools=FeatureCatalog.tools(for:urls)
+        if tools.contains(.editImage) { tools=tools.filter { !photoSections.contains($0) } }
+        if tools.contains(.editVideo) { tools=tools.filter { !videoSections.contains($0) } }
+        return tools
     }
     static let orderKey="wheelScrollOrder"
     /// The menus in scroll order. The first scroll step opens the first one.
