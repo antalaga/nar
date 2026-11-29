@@ -200,7 +200,8 @@ struct SettingsRoot:View {
     }
     func updateDockPresence() {
         let open=NSApp.windows.contains { window in
-            (window.isVisible || window.isMiniaturized) && window.styleMask.contains(.titled) && !(window is NSPanel) && window.canBecomeMain
+            // Settings and other titled windows, and the tool windows (borderless panels such as Metadata).
+            (window.isVisible || window.isMiniaturized) && window.canBecomeMain && (window is ToolPanel || (window.styleMask.contains(.titled) && !(window is NSPanel)))
         }
         let policy:NSApplication.ActivationPolicy=open ? .regular:.accessory
         guard NSApp.activationPolicy() != policy else { return }
@@ -321,6 +322,8 @@ struct SettingsRoot:View {
     }
     func makeToolWindow<V:View>(title:String,size:NSSize,view:V)->NSWindow {
         let window=ToolPanel(contentRect:NSRect(origin:.zero,size:size),styleMask:[.borderless,.closable,.resizable],backing:.buffered,defer:false)
+        // Listed in the Dock menu and the Window menu, so an open tool is easy to find.
+        window.isExcludedFromWindowsMenu=false
         L10n.windowTitle(window,source:title);window.isReleasedWhenClosed=false;window.isOpaque=false;window.backgroundColor = .clear;window.hasShadow=true;window.isMovableByWindowBackground=false;window.hidesOnDeactivate=false
         let hosting=NSHostingView(rootView:view.tint(Color.nar).narLanguage());hosting.wantsLayer=true;hosting.layer?.cornerRadius=24;hosting.layer?.masksToBounds=true;window.contentView=hosting;window.center();fitToScreen(window);return window
     }
