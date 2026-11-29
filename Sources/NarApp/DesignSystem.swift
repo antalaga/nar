@@ -5,7 +5,16 @@ import SwiftUI
 /// The one color the person chooses. The whole app and the wheel take their tones from it.
 enum NarAccent {
     static let key="accentColor"
-    static let presets:[(name:String,hex:String)]=[("Pomegranate","#ED665E"),("Ocean","#4085ED"),("Forest","#3DA86B"),("Violet","#8F66E6"),("Amber","#F59E2E"),("Graphite","#6B7079")]
+    static let presets:[(name:String,hex:String)]=[
+        ("Pomegranate","#ED665E"),("Rose","#E8607F"),("Amber","#F59E2E"),("Gold","#D4A72C"),("Lime","#8DBA3A"),("Forest","#3DA86B"),
+        ("Teal","#2BA5A0"),("Sky","#3AA3E0"),("Ocean","#4085ED"),("Indigo","#5B67E0"),("Violet","#8F66E6"),("Graphite","#6B7079")
+    ]
+    static var isPreset:Bool { presets.contains { $0.hex == hex.uppercased() } }
+    static func hex(of color:NSColor)->String {
+        let rgb=color.usingColorSpace(.sRGB) ?? color
+        func byte(_ v:CGFloat)->Int { Int((max(0,min(1,v))*255).rounded()) }
+        return String(format:"#%02X%02X%02X",byte(rgb.redComponent),byte(rgb.greenComponent),byte(rgb.blueComponent))
+    }
     static var hex:String { UserDefaults.standard.string(forKey:key) ?? presets[0].hex }
     /// Hue, saturation and brightness of the chosen color.
     static var hsb:(h:CGFloat,s:CGFloat,b:CGFloat) {

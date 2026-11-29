@@ -102,7 +102,9 @@ final class WebMediaDragPayloadTests:XCTestCase {
         let page=WebMediaDragPayload.parse(urls:["https://www.youtube.com/watch?v=BaW_jenozKc&list=PLbpi6ZahtOH6Blw3RGYpWkSByi_T7Rygb&index=2"])?.primaryURL
         XCTAssertEqual(page?.absoluteString,"https://www.youtube.com/watch?v=BaW_jenozKc&list=PLbpi6ZahtOH6Blw3RGYpWkSByi_T7Rygb")
         XCTAssertTrue(WebDownloadEngine.looksLikePlaylist(page!))
-        let mix=WebMediaDragPayload.parse(urls:["https://www.youtube.com/watch?v=BaW_jenozKc&list=RDBaW_jenozKc"])?.primaryURL
-        XCTAssertEqual(mix?.absoluteString,"https://www.youtube.com/watch?v=BaW_jenozKc","An endless mix is not a playlist.")
+        let mix=WebMediaDragPayload.parse(urls:["https://www.youtube.com/watch?v=yQNOCwhh5Z4&list=RDEMZNCGaNoz5CLkzdRWuOFPOg&start_radio=1"])?.primaryURL
+        XCTAssertEqual(mix?.absoluteString,"https://www.youtube.com/watch?v=yQNOCwhh5Z4&list=RDEMZNCGaNoz5CLkzdRWuOFPOg","A mix keeps its list.")
+        let feed=WebMediaDragPayload.parse(urls:["https://www.youtube.com/watch?v=BaW_jenozKc&list=feed"])?.primaryURL
+        XCTAssertEqual(feed?.absoluteString,"https://www.youtube.com/watch?v=BaW_jenozKc","A feed name is not a list.")
     }
 }

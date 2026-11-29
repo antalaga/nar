@@ -74,8 +74,8 @@ public struct WebMediaDragPayload:Equatable,Sendable {
     }
     private static func youtubePage(_ id:String,list:String?=nil)->URL {
         // A video inside a playlist keeps its list, so the download window can offer the whole playlist.
-        // Only real playlists: YouTube also puts feed names and endless mixes (RD…) in list=.
-        if let list=validID(list,length:13...64),["PL","OL","UU","FL"].contains(where:{ list.hasPrefix($0) }) { return URL(string:"https://www.youtube.com/watch?v=\(id)&list=\(list)")! }
+        // Playlists (PL…, OL…, UU…, FL…) and mixes (RD…). Short values such as list=feed are not lists.
+        if let list=validID(list,length:13...64),["PL","OL","UU","FL","RD"].contains(where:{ list.hasPrefix($0) }) { return URL(string:"https://www.youtube.com/watch?v=\(id)&list=\(list)")! }
         return URL(string:"https://www.youtube.com/watch?v=\(id)")!
     }
     private static func youtubePageFromThumbnail(_ url:URL)->URL? {

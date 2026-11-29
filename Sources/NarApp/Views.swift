@@ -17,8 +17,6 @@ struct SettingsView:View {
     @AppStorage("wheelScale") private var wheelScale=1.0
     @AppStorage("conversionFanTheme") private var fanTheme="glass"
     @AppStorage(NarAccent.key) private var accent=NarAccent.presets[0].hex
-    @State private var customAccent=Color(nsColor:NarAccent.color)
-    @State private var accentWrite:Task<Void,Never>?
     @AppStorage("soundsAndHapticsEnabled") private var feedback=true
     @AppStorage("floatWheelBehavior") private var floatBehavior="createNew"
     @AppStorage(DefaultApps.terminalKey) private var terminalApplication="com.apple.Terminal"
@@ -74,24 +72,21 @@ struct SettingsView:View {
             GroupBox("Appearance") {
                 VStack(spacing:16) {
                     HStack { Text("Theme");Spacer();Picker("Theme",selection:$appAppearance) { Text("System").tag("system");Text("Light").tag("light");Text("Dark").tag("dark") }.labelsHidden().pickerStyle(.segmented).frame(width:230) }
-                    HStack {
+                    HStack(alignment:.top) {
                         VStack(alignment:.leading,spacing:3) { LText("Color");LText("Used for the app and the wheel.").font(.caption).foregroundStyle(.secondary) }
                         Spacer()
-                        HStack(spacing:2) {
-                            ForEach(NarAccent.presets,id:\.hex) { preset in
-                                Swatch(label:preset.name,selected:accent.uppercased() == preset.hex,action:{ accent=preset.hex;customAccent=Color(nsColor:NarAccent.color) }) { Color(cgColor:NarAccent.parse(preset.hex)) }
-                            }
-                            ColorPicker("Custom color",selection:$customAccent,supportsOpacity:false).labelsHidden().padding(.leading,4).help(L10n.text("Choose any color"))
-                                .onChange(of:customAccent) { color in
-                                    // Apply after a short pause, so dragging in the color panel stays smooth.
-                                    accentWrite?.cancel()
-                                    accentWrite=Task { @MainActor in
-                                        try? await Task.sleep(nanoseconds:500_000_000)
-                                        guard !Task.isCancelled else { return }
-                                        let hex=ImageColorCodec.backgroundHex(NSColor(color)).prefix(7).uppercased()
-                                        if hex != accent.uppercased() { accent=String(hex) }
-                                    }
+                        VStack(alignment:.trailing,spacing:8) {
+                            LazyVGrid(columns:Array(repeating:GridItem(.fixed(32),spacing:4),count:6),spacing:6) {
+                                ForEach(NarAccent.presets,id:\.hex) { preset in
+                                    Swatch(label:preset.name,selected:accent.uppercased() == preset.hex,action:{ accent=preset.hex }) { Color(cgColor:NarAccent.parse(preset.hex)) }
                                 }
+                            }
+                            Button { AccentColorPanel.shared.show() } label:{
+                                HStack(spacing:6) {
+                                    if !NarAccent.isPreset { Circle().fill(Color(cgColor:NarAccent.parse(accent))).frame(width:12,height:12) }
+                                    LText("Other color…")
+                                }
+                            }.buttonStyle(NarButtonStyle(NarAccent.isPreset ? .quiet:.secondary,compact:true)).help(L10n.text("Choose any color"))
                         }
                     }
                 }.padding(10)
