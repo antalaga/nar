@@ -2,6 +2,17 @@ import SwiftUI
 import AppKit
 import NarCore
 
+/// Resumes a continuation once: whichever of the waiting tasks finishes first wins.
+final class ResumeOnce:@unchecked Sendable {
+    private let lock=NSLock()
+    private var continuation:CheckedContinuation<TextReadReport?,Never>?
+    init(_ continuation:CheckedContinuation<TextReadReport?,Never>) { self.continuation=continuation }
+    func resume(_ value:TextReadReport?) {
+        lock.lock();let waiting=continuation;continuation=nil;lock.unlock()
+        waiting?.resume(returning:value)
+    }
+}
+
 @MainActor final class TextReaderModel:ObservableObject {
     @Published var report=TextReadReport()
     @Published var busy=false
@@ -27,37 +38,44 @@ import NarCore
     var token=CancellationToken()
     init(inputs:[URL],onSuccess:@escaping(SuccessNotice)->Void) { self.inputs=inputs;self.onSuccess=onSuccess }
 
+    /// Reads with the accurate reader and shows its result directly. Only when it is slow (its first run
+    /// after Nar is updated) does the quick result show meanwhile, to be replaced when the accurate one is ready.
     func read() {
         guard !busy else { return }
         busy=true;refining=false;error=nil;needsPassword=false;copiedAll=false;page=0;token=CancellationToken()
-        let source=inputs,password=password,cancel=token,model=self
+        let source=inputs,password=password.isEmpty ? nil:password,cancel=token,model=self
+        let accurate=Task.detached(priority:.userInitiated) {
+            try TextReaderEngine.read(source,password:password,accurate:true,token:cancel) { _,message in Task { @MainActor in model.label=message } }
+        }
         Task {
+            if let result=await Self.first(accurate,within:3) { present(result,cancel:cancel);busy=false;return }
             do {
-                let result=try await Task.detached(priority:.userInitiated) {
-                    
-                    try TextReaderEngine.read(source,password:password.isEmpty ? nil:password,accurate:false,token:cancel) { _,message in Task { @MainActor in model.label=message } }
-                }.value
+                let quick=try await Task.detached(priority:.userInitiated) { try TextReaderEngine.read(source,password:password,accurate:false,token:cancel) }.value
                 try cancel.check()
-                report=result;generated=result.text(layout);text=generated
-                needsPassword=result.errors.contains { $0.hasSuffix("This PDF needs its password.") }
-                busy=false
-                if !needsPassword,!result.foundNothing { refine(quick:result,password:password,token:cancel) }
-            } catch { if !cancel.isCancelled { self.error=error.localizedDescription };busy=false }
+                present(quick,cancel:cancel);busy=false
+                guard !needsPassword,!quick.foundNothing else { return }
+                refining=true
+                let better=try await accurate.value
+                guard !cancel.isCancelled,token === cancel else { return }
+                let untouched=text == generated,pageIndex=page
+                report=better
+                if untouched { generated=better.text(layout);text=generated }
+                page=min(pageIndex,max(0,better.pages.count-1))
+                refining=false
+            } catch { if !cancel.isCancelled { self.error=error.localizedDescription };busy=false;refining=false }
         }
     }
-    /// The quick read shows at once. The accurate read replaces it when ready, unless the person already edited the text.
-    func refine(quick:TextReadReport,password:String,token cancel:CancellationToken) {
-        refining=true
-        let source=inputs
-        Task {
-            defer { if token === cancel { refining=false } }
-            guard let better=try? await Task.detached(priority:.utility) { try TextReaderEngine.read(source,password:password.isEmpty ? nil:password,accurate:true,token:cancel) }.value,
-                  !cancel.isCancelled,token === cancel else { return }
-            let untouched=text == generated
-            let pageIndex=page
-            report=better
-            if untouched { generated=better.text(layout);text=generated }
-            page=min(pageIndex,max(0,better.pages.count-1))
+    func present(_ result:TextReadReport,cancel:CancellationToken) {
+        guard !cancel.isCancelled else { return }
+        report=result;generated=result.text(layout);text=generated
+        needsPassword=result.errors.contains { $0.hasSuffix("This PDF needs its password.") }
+    }
+    /// The task's result if it finishes within the time, otherwise nil. The task keeps running.
+    static func first(_ task:Task<TextReadReport,Error>,within seconds:Double) async -> TextReadReport? {
+        await withCheckedContinuation { (continuation:CheckedContinuation<TextReadReport?,Never>) in
+            let once=ResumeOnce(continuation)
+            Task { once.resume(try? await task.value) }
+            Task { try? await Task.sleep(nanoseconds:UInt64(seconds*1_000_000_000));once.resume(nil) }
         }
     }
     func relayout() {

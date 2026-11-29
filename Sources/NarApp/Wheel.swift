@@ -3,7 +3,7 @@ import NarCore
 
 enum WheelMode:String,CaseIterable { case convert,tools,actions }
 final class WheelPanel:NSPanel { override var canBecomeKey:Bool { true } }
-enum WebWheelAction { case download,thumbnail,audio,subtitles,pagePDF }
+enum WebWheelAction { case download,thumbnail,audio,pagePDF }
 struct WheelItem {
     var title:String
     var symbol:String? = nil
@@ -39,7 +39,6 @@ struct WheelItem {
             items=[WheelItem(title:photos ? "Download photos…":video ? "Download video…":media?.imageURL != nil ? "Download image…":"Download…",symbol:photos ? "photo.on.rectangle":video ? "play.rectangle":"arrow.down.circle",webAction:.download)]
             if video,media?.imageURL != nil { items.append(WheelItem(title:"Download thumbnail…",symbol:"photo",webAction:.thumbnail)) }
             if !photos,(video || media?.imageURL == nil) { items.append(WheelItem(title:"Audio MP3…",symbol:"waveform",webAction:.audio)) }
-            if video { items.append(WheelItem(title:"Subtitles…",symbol:"captions.bubble",webAction:.subtitles)) }
             items.append(WheelItem(title:"Page as PDF",symbol:"doc.richtext",webAction:.pagePDF))
         } else { switch mode {
         case .convert: items=FeatureCatalog.formats(for:inputs).map{WheelItem(title:$0 == "gz" ? "GZIP":$0.uppercased(),operation:.convert($0))}
@@ -91,7 +90,6 @@ struct WheelItem {
             case .download:state.onWebDownload?(media.primaryURL,media.isInstagramPhotoPost || (media.videoURL == nil && media.imageURL != nil) ? .original:.video)
             case .thumbnail:if let image=media.imageURL { state.onWebDownload?(image,.original) }
             case .audio:state.onWebDownload?(media.videoURL ?? media.primaryURL,.audioMP3)
-            case .subtitles:state.downloadSubtitles(media.primaryURL)
             case .pagePDF:state.savePageAsPDF(inputs.first ?? media.primaryURL)
             };return
         }
@@ -134,15 +132,16 @@ final class WheelView:NSView {
     override func draw(_ dirtyRect:NSRect) {
         if labelBounds != bounds { labelLayouts.removeAll();labelBounds=bounds }
         let solid=UserDefaults.standard.string(forKey:"conversionFanTheme")=="metallic"
+        let palette=WheelColor.current
         let backdrop=NSBezierPath(ovalIn:bounds.insetBy(dx:bounds.width*0.035,dy:bounds.height*0.035));NSColor.windowBackgroundColor.withAlphaComponent(0.22).setFill();backdrop.fill()
         NSColor.gray.withAlphaComponent(0.17).setStroke();backdrop.lineWidth=0.7;backdrop.stroke()
         for (i,item) in items.enumerated() {
             let path=petal(i)
-            if solid,selected != i,let gradient=NSGradient(starting:NSColor(srgbRed:1.0,green:0.965,blue:0.955,alpha:1),ending:NSColor(srgbRed:0.99,green:0.90,blue:0.88,alpha:1)) { gradient.draw(in:path,angle:90) }
-            else if selected==i,let gradient=NSGradient(starting:NarPalette.gold,ending:NSColor(NarPalette.goldEnd)) { gradient.draw(in:path,angle:80) }
+            if solid,selected != i,let gradient=NSGradient(starting:palette.tint.start,ending:palette.tint.end) { gradient.draw(in:path,angle:90) }
+            else if selected==i,let gradient=NSGradient(starting:palette.highlight.start,ending:palette.highlight.end) { gradient.draw(in:path,angle:80) }
             else { NSColor.controlBackgroundColor.withAlphaComponent(0.88).setFill();path.fill() }
             NSColor.gray.withAlphaComponent(0.24).setStroke();path.lineWidth=0.7;path.stroke()
-            let foreground=selected==i ? NSColor(srgbRed:0.50,green:0.07,blue:0.09,alpha:1):solid ? NSColor(srgbRed:0.50,green:0.07,blue:0.09,alpha:1):NSColor.labelColor
+            let foreground=selected==i || solid ? palette.ink:NSColor.labelColor
             let scale=min(bounds.width,bounds.height)/320
             let source=item.symbol.flatMap { NSImage(systemSymbolName:$0,accessibilityDescription:item.title) }
             let baseFont=NSFont.systemFont(ofSize:(source == nil ? 13:9.5)*scale,weight:.semibold)

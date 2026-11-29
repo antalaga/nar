@@ -16,6 +16,7 @@ struct SettingsView:View {
     @AppStorage("reveal") private var reveal=true
     @AppStorage("wheelScale") private var wheelScale=1.0
     @AppStorage("conversionFanTheme") private var fanTheme="glass"
+    @AppStorage(WheelColor.key) private var wheelColor="nar"
     @AppStorage("soundsAndHapticsEnabled") private var feedback=true
     @AppStorage("floatWheelBehavior") private var floatBehavior="createNew"
     @AppStorage(DefaultApps.terminalKey) private var terminalApplication="com.apple.Terminal"
@@ -150,6 +151,16 @@ struct SettingsView:View {
                     }
                     Divider()
                     HStack { Text("Wheel style");Spacer();Picker("Wheel style",selection:$fanTheme) { Text("Glass").tag("glass");Text("Solid").tag("metallic") }.labelsHidden().pickerStyle(.segmented).frame(width:230) }
+                    HStack {
+                        Text("Wheel color");Spacer()
+                        HStack(spacing:2) {
+                            ForEach(WheelColor.all) { color in
+                                Swatch(label:color.name,selected:wheelColor == color.id,action:{ wheelColor=color.id }) {
+                                    LinearGradient(colors:[Color(nsColor:color.highlight.start),Color(nsColor:color.highlight.end)],startPoint:.topLeading,endPoint:.bottomTrailing)
+                                }
+                            }
+                        }
+                    }
                     HStack { Text("Wheel size");Spacer();Slider(value:$wheelScale,in:0.85...1.4).frame(width:180);Text(Int(wheelScale*100),format:.percent).monospacedDigit().frame(width:44,alignment:.trailing) }
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
             }.id(shortcutsRevision)

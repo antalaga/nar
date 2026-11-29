@@ -44,18 +44,4 @@ extension AppState {
             } catch { self.error=error.localizedDescription }
         }
     }
-    /// Saves the video's subtitles as SRT files, in the languages of this Mac.
-    func downloadSubtitles(_ url:URL) {
-        guard !working else { return }
-        beginJob("Finding the subtitles…")
-        let folder=webDestination,token=self.token
-        let languages=Array(Set(Locale.preferredLanguages.compactMap { Locale(identifier:$0).language.languageCode?.identifier }+["en"]))
-        Task { @MainActor [self] in
-            defer { finishJob() }
-            do {
-                let files=try await WebDownloadEngine.downloadSubtitles(url,languages:languages,destination:folder,token:token)
-                reportSuccess(.action(files.count == 1 ? "Subtitles saved.":"\(files.count) subtitle files saved.",files:files))
-            } catch { if !token.isCancelled { self.error=error.localizedDescription } }
-        }
-    }
 }

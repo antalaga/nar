@@ -36,26 +36,6 @@ public enum WebDownloadEngine {
         let text=url.absoluteString.lowercased()
         return text.contains("list=") || text.contains("/playlist") || text.contains("/sets/") || text.contains("/album/")
     }
-    /// Saves a video's captions as SRT files, in the given languages when the site has them,
-    /// otherwise its automatic captions. Nothing else is downloaded.
-    public static func downloadSubtitles(_ url:URL,languages:[String],destination:URL,token:CancellationToken = .init(),progress:@escaping ProgressHandler={_,_ in}) async throws -> [URL] {
-        _=try link(url.absoluteString)
-        let transaction=ExportTransaction();let area=try transaction.makeArea(destination:destination)
-        defer { transaction.cleanUp() }
-        let wanted=(languages.isEmpty ? ["en"]:languages).map { "\($0).*" }.joined(separator:",")
-        let args=try baseArguments()+["--skip-download","--write-subs","--write-auto-subs","--sub-langs",wanted,"--convert-subs","srt",
-            "--paths","home:\(area.directory.path)","--paths","temp:\(area.directory.path)",
-            "--output",area.directory.appendingPathComponent("%(title).120B [%(id).40B].%(ext)s").path,"--no-progress","--",url.absoluteString]
-        progress(OperationProgress.indeterminate,"Finding the subtitles…")
-        _=try await Task.detached { try WebDownloadProcess.run(Dependencies.executable("yt-dlp"),args,token:token,timeout:300) }.value
-        try token.check()
-        let files=try FileManager.default.contentsOfDirectory(at:area.directory,includingPropertiesForKeys:nil).filter { ["srt","vtt"].contains($0.pathExtension.lowercased()) }
-        guard !files.isEmpty else { throw NarError.unsupported("This video has no subtitles in your languages.") }
-        try transaction.record(files,in:area)
-        let output=try transaction.publish(token:token)
-        progress(1,"Saved to \(destination.lastPathComponent)")
-        return output
-    }
     /// Reads the playlist's title and size without downloading anything. Nil when the link has no playlist.
     public static func playlist(for url:URL,token:CancellationToken = .init()) async throws -> WebPlaylist? {
         let args=try baseArguments(playlist:true)+["--flat-playlist","--skip-download","--dump-single-json","--no-progress","--",url.absoluteString]

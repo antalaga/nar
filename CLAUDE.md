@@ -1,6 +1,6 @@
 # Nar: working rules for Claude
 
-Nar is a native macOS app. Work on branch `nar-custom`. Remote `origin` is the owner's repo.
+Nar is a native macOS app. Work on branch `main` (the only branch). Remote `origin` is the owner's repo.
 
 ## Tests: keep them small (token cost)
 
