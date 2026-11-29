@@ -15,6 +15,10 @@ import NarCore
     @Published var selectedPhotos=Set<Int>()
     @Published var shortcutAvailable=false
     @Published var destination:URL
+    /// The playlist the link belongs to, once Nar has read it.
+    @Published var playlist:WebPlaylist?
+    @Published var wholePlaylist=false
+    @Published var checkingPlaylist=false
     let state:AppState
     private var inspection:Task<Void,Never>?
     private var inspectionToken=CancellationToken()
@@ -31,6 +35,7 @@ import NarCore
     func editedLink() {
         guard !downloading else { return }
         inspection?.cancel();inspectionToken.cancel();revision=UUID();inspecting=false;info=nil;error=nil;completed=[];pendingMode=nil
+        playlist=nil;wholePlaylist=false;checkingPlaylist=false
     }
     func pasteLink() {
         guard !downloading else { return }
@@ -41,7 +46,7 @@ import NarCore
         guard !downloading else { return }
         inspection?.cancel();inspectionToken.cancel();inspectionToken=CancellationToken();revision=UUID()
         let current=revision,token=inspectionToken
-        info=nil;completed=[];error=nil;inspecting=false
+        info=nil;completed=[];error=nil;inspecting=false;playlist=nil;wholePlaylist=false;checkingPlaylist=false
         let url:URL
         do { url=try WebDownloadEngine.link(linkText) } catch { self.error=error.localizedDescription;return }
         inspecting=true
@@ -53,6 +58,12 @@ import NarCore
                 if found.kind == .image { self.linkText=found.url.absoluteString }
                 self.mode=found.modes.contains(self.pendingMode ?? .video) ? (self.pendingMode ?? .video):(found.modes.first ?? .original)
                 self.pendingMode=nil;self.error=nil;self.inspecting=false
+                if found.photos.isEmpty,!found.direct,WebDownloadEngine.looksLikePlaylist(url) {
+                    self.checkingPlaylist=true
+                    let list=try? await WebDownloadEngine.playlist(for:url,token:token)
+                    guard self.revision==current,!Task.isCancelled else { return }
+                    self.playlist=list;self.checkingPlaylist=false
+                }
             } catch {
                 guard let self,self.revision==current,!token.isCancelled,!Task.isCancelled else { return }
                 self.error=error.localizedDescription;self.errorDetails=(error as? WebDownloadFailure)?.details;self.inspecting=false
@@ -69,6 +80,14 @@ import NarCore
     }
     func download() {
         guard let info,!downloading,!state.working,state.termination.allowsNewWork,info.photos.isEmpty || !selectedPhotos.isEmpty else { return }
+        let whole=wholePlaylist && playlist != nil
+        if whole,let playlist {
+            // A playlist can hold far more than it seems, so Nar asks first.
+            let alert=NSAlert();alert.messageText=L10n.text("Download the whole playlist?")
+            alert.informativeText=L10n.text("“\(playlist.title)” has \(playlist.count) items. Nar saves all of them in a new folder named after the playlist. This can take a long time and use a lot of space.")
+            alert.addButton(withTitle:L10n.text("Download \(playlist.count) items"));alert.addButton(withTitle:L10n.text("Cancel"))
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
         let mode=mode,maximum=maximumHeight>0 ? maximumHeight:nil,folder=destination
         let selection=info.photos.isEmpty ? nil:selectedPhotos
         downloading=true;error=nil;completed=[]
@@ -77,7 +96,7 @@ import NarCore
         Task { [state] in
             defer { downloading=false;state.finishJob() }
             do {
-                let files=try await WebDownloadEngine.download(info,mode:mode,maximumHeight:maximum,destination:folder,selectedPhotos:selection,token:token) { [weak state] fraction,label in
+                let files=try await WebDownloadEngine.download(info,mode:mode,maximumHeight:maximum,destination:folder,selectedPhotos:selection,playlist:whole,token:token) { [weak state] fraction,label in
                     Task { @MainActor in state?.receiveProgress(fraction,label:label,token:token) }
                 }
                 state.stopProgressUpdates();state.outputs=files;state.inputs=files;state.progress=1;completed=files
@@ -120,7 +139,14 @@ struct WebDownloadView:View {
                     }
                     if let info=model.info {
                         HStack(spacing:16) {
-                            Image(systemName:info.kind == .image ? "photo":info.kind == .audio ? "waveform":"play.rectangle").font(.system(size:30)).foregroundStyle(Color.nar).frame(width:66,height:66).background(NarPalette.sand,in:RoundedRectangle(cornerRadius:17))
+                            Group {
+                                if let thumbnail=info.thumbnail {
+                                    AsyncImage(url:thumbnail) { image in image.resizable().scaledToFill() } placeholder:{ Image(systemName:"play.rectangle").font(.system(size:26)).foregroundStyle(Color.nar) }
+                                        .frame(width:118,height:66).clipShape(RoundedRectangle(cornerRadius:12,style:.continuous)).contentShape(Rectangle())
+                                } else {
+                                    Image(systemName:info.kind == .image ? "photo":info.kind == .audio ? "waveform":"play.rectangle").font(.system(size:30)).foregroundStyle(Color.nar).frame(width:66,height:66).background(NarPalette.sand,in:RoundedRectangle(cornerRadius:17))
+                                }
+                            }
                             VStack(alignment:.leading,spacing:6) {
                                 Text(info.title).font(.system(size:16,weight:.semibold,design:.rounded)).lineLimit(3).textSelection(.enabled)
                                 Text(details(info)).font(.caption).foregroundStyle(.secondary)
@@ -151,8 +177,25 @@ struct WebDownloadView:View {
                                 }
                             }.padding(17).narCard().disabled(model.downloading)
                         }
+                        if model.checkingPlaylist {
+                            HStack(spacing:8) { ProgressView().controlSize(.small);LText("Checking the playlist…").font(.caption).foregroundStyle(.secondary) }
+                        }
+                        if let playlist=model.playlist {
+                            HStack(alignment:.top,spacing:12) {
+                                Image(systemName:"list.bullet.rectangle").font(.system(size:20)).foregroundStyle(Color.nar).frame(width:28)
+                                VStack(alignment:.leading,spacing:4) {
+                                    Text(verbatim:playlist.title).font(.system(size:13,weight:.semibold)).lineLimit(2)
+                                    LText(playlist.count == 1 ? "1 item":"\(playlist.count) items").font(.caption).foregroundStyle(.secondary)
+                                    Toggle(isOn:$model.wholePlaylist) { LText("Download the whole playlist") }.toggleStyle(.checkbox).padding(.top,4)
+                                }
+                                Spacer(minLength:0)
+                            }.padding(15).narCard().disabled(model.downloading)
+                        }
                         if info.modes.count>1 {
-                            Picker("Save as",selection:$model.mode) { ForEach(info.modes,id:\.self) { LText($0.title).tag($0) } }.pickerStyle(.segmented).disabled(model.downloading)
+                            VStack(alignment:.leading,spacing:8) {
+                                LText("SAVE AS").font(.system(size:9,weight:.bold,design:.rounded)).foregroundStyle(.secondary)
+                                ChipRow(options:info.modes.map { ($0,$0.title) },selection:$model.mode,minimumWidth:140)
+                            }.disabled(model.downloading)
                         }
                         if model.mode == .video,(info.heights.max() ?? 0)>720 {
                             Picker("Video quality",selection:$model.maximumHeight) {
@@ -181,10 +224,7 @@ struct WebDownloadView:View {
                         } label:{ LText("Details").font(.caption) }
                     }
                     if state.working,!model.downloading { Text("Another task is running. Your link is ready when it finishes.").font(.caption).foregroundStyle(.secondary) }
-                    VStack(alignment:.leading,spacing:7) {
-                        LText(model.shortcutAvailable ? "Copy a link → ⌃⇧D, or drag it with ⌘.":"Drag a link with ⌘ to download it.").font(.caption)
-                        Text("Public links only. Nar cannot download items behind a login. For Instagram photos, paste the post link. For other photos, drag the image or copy its address.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-                    }
+                    LText(model.shortcutAvailable ? "Public links only. Copy a link and press ⌃⇧D, or drag it with ⌘.":"Public links only. Drag a link with ⌘ to download it.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                 }.padding(24)
             }
             Divider()
@@ -192,7 +232,7 @@ struct WebDownloadView:View {
                 if model.downloading { Button("Cancel download") { state.token.cancel() } }
                 Spacer()
                 if !model.completed.isEmpty { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(model.completed) }.buttonStyle(NarButtonStyle(.primary)) }
-                else if let info=model.info { Button(!info.photos.isEmpty ? photoDownloadTitle:model.mode == .audioMP3 ? "Download MP3":info.kind == .image ? "Download image":"Download") { model.download() }.buttonStyle(NarButtonStyle(.primary)).disabled(model.downloading || state.working || (!info.photos.isEmpty && model.selectedPhotos.isEmpty)) }
+                else if let info=model.info { Button(model.wholePlaylist && model.playlist != nil ? "Download \(model.playlist?.count ?? 0) items":!info.photos.isEmpty ? photoDownloadTitle:model.mode == .audioMP3 ? "Download MP3":info.kind == .image ? "Download image":"Download") { model.download() }.buttonStyle(NarButtonStyle(.primary)).disabled(model.downloading || state.working || (!info.photos.isEmpty && model.selectedPhotos.isEmpty)) }
                 else { Button("Check link") { model.inspect() }.buttonStyle(NarButtonStyle(.primary)).disabled(model.linkText.isEmpty || model.inspecting) }
             }.padding(20)
         }.onChange(of:model.mode) { _ in model.configurationChanged() }.onChange(of:model.maximumHeight) { _ in model.configurationChanged() }.frame(minWidth:620,minHeight:520).background(NarPalette.canvas).tint(.nar).buttonStyle(NarButtonStyle(.secondary,compact:true))

@@ -19,10 +19,51 @@ public struct WebMediaInfo:Sendable {
     public var imageHeight:Int? = nil
     public var photos:[WebPhoto] = []
     public var skippedVideoCount:Int = 0
+    /// A preview picture the site offers, if any.
+    public var thumbnail:URL? = nil
     public var modes:[WebDownloadMode] { kind == .image ? [.original]:direct || kind == .audio ? [.original,.audioMP3]:[.video,.audioMP3] }
 }
 
+/// A list of videos the link belongs to.
+public struct WebPlaylist:Sendable,Equatable {
+    public let title:String
+    public let count:Int
+}
+
 public enum WebDownloadEngine {
+    /// True when the link names a playlist or a video inside one (YouTube list=, SoundCloud sets, and so on).
+    public static func looksLikePlaylist(_ url:URL)->Bool {
+        let text=url.absoluteString.lowercased()
+        return text.contains("list=") || text.contains("/playlist") || text.contains("/sets/") || text.contains("/album/")
+    }
+    /// Saves a video's captions as SRT files, in the given languages when the site has them,
+    /// otherwise its automatic captions. Nothing else is downloaded.
+    public static func downloadSubtitles(_ url:URL,languages:[String],destination:URL,token:CancellationToken = .init(),progress:@escaping ProgressHandler={_,_ in}) async throws -> [URL] {
+        _=try link(url.absoluteString)
+        let transaction=ExportTransaction();let area=try transaction.makeArea(destination:destination)
+        defer { transaction.cleanUp() }
+        let wanted=(languages.isEmpty ? ["en"]:languages).map { "\($0).*" }.joined(separator:",")
+        let args=try baseArguments()+["--skip-download","--write-subs","--write-auto-subs","--sub-langs",wanted,"--convert-subs","srt",
+            "--paths","home:\(area.directory.path)","--paths","temp:\(area.directory.path)",
+            "--output",area.directory.appendingPathComponent("%(title).120B [%(id).40B].%(ext)s").path,"--no-progress","--",url.absoluteString]
+        progress(OperationProgress.indeterminate,"Finding the subtitles…")
+        _=try await Task.detached { try WebDownloadProcess.run(Dependencies.executable("yt-dlp"),args,token:token,timeout:300) }.value
+        try token.check()
+        let files=try FileManager.default.contentsOfDirectory(at:area.directory,includingPropertiesForKeys:nil).filter { ["srt","vtt"].contains($0.pathExtension.lowercased()) }
+        guard !files.isEmpty else { throw NarError.unsupported("This video has no subtitles in your languages.") }
+        try transaction.record(files,in:area)
+        let output=try transaction.publish(token:token)
+        progress(1,"Saved to \(destination.lastPathComponent)")
+        return output
+    }
+    /// Reads the playlist's title and size without downloading anything. Nil when the link has no playlist.
+    public static func playlist(for url:URL,token:CancellationToken = .init()) async throws -> WebPlaylist? {
+        let args=try baseArguments(playlist:true)+["--flat-playlist","--skip-download","--dump-single-json","--no-progress","--",url.absoluteString]
+        let data=try await Task.detached { try WebDownloadProcess.run(Dependencies.executable("yt-dlp"),args,token:token,timeout:100) }.value
+        guard let root=try JSONSerialization.jsonObject(with:data) as? [String:Any],root["_type"] as? String == "playlist",
+              let entries=root["entries"] as? [Any],entries.count>1 else { return nil }
+        return WebPlaylist(title:String((root["title"] as? String ?? "Playlist").prefix(200)),count:(root["playlist_count"] as? Int) ?? entries.count)
+    }
     public static func link(_ text:String) throws -> URL {
         let value=text.trimmingCharacters(in:.whitespacesAndNewlines)
         guard value.utf8.count<=16_384,!value.unicodeScalars.contains(where:{CharacterSet.whitespacesAndNewlines.contains($0) || CharacterSet.controlCharacters.contains($0)}),
@@ -85,10 +126,13 @@ public enum WebDownloadEngine {
         // Generic HTML5 videos often omit both height and codec metadata.
         let video = !heights.isEmpty || !audioOnly
         let duration=(item["duration"] as? Double).flatMap{$0.isFinite && $0>0 && $0<31_536_000 ? $0:nil}
-        return WebMediaInfo(url:url,title:String((item["title"] as? String ?? "Web media").prefix(300)),kind:video ? .video:.audio,site:item["extractor_key"] as? String ?? url.host ?? "Web",duration:duration,heights:heights,direct:false,filename:nil,byteCount:nil)
+        var info=WebMediaInfo(url:url,title:String((item["title"] as? String ?? "Web media").prefix(300)),kind:video ? .video:.audio,site:item["extractor_key"] as? String ?? url.host ?? "Web",duration:duration,heights:heights,direct:false,filename:nil,byteCount:nil)
+        info.thumbnail=(item["thumbnail"] as? String).flatMap(URL.init(string:)).flatMap { ["https","http"].contains($0.scheme?.lowercased() ?? "") ? $0:nil }
+        return info
     }
 
-    public static func download(_ info:WebMediaInfo,mode:WebDownloadMode,maximumHeight:Int?,destination:URL,selectedPhotos:Set<Int>? = nil,
+    /// `playlist` downloads every item of the link's playlist into a new folder named after it.
+    public static func download(_ info:WebMediaInfo,mode:WebDownloadMode,maximumHeight:Int?,destination:URL,selectedPhotos:Set<Int>? = nil,playlist:Bool=false,
                                 token:CancellationToken = .init(),progress:@escaping ProgressHandler) async throws -> [URL] {
         _=try link(info.url.absoluteString)
         guard destination.isFileURL,info.modes.contains(mode) else { throw NarError.invalidInput("Choose an available media type and a local destination folder.") }
@@ -102,8 +146,8 @@ public enum WebDownloadEngine {
         } else if info.direct {
             results=try await downloadDirect(info,mode:mode,directory:area.directory,token:token,progress:progress)
         } else {
-            let arguments=try downloadArguments(info,mode:mode,maximumHeight:maximumHeight,directory:area.directory)
-            let data=try await Task.detached { try WebDownloadProcess.run(Dependencies.executable("yt-dlp"),arguments,token:token,timeout:21_600,progress:progress) }.value
+            let arguments=try downloadArguments(info,mode:mode,maximumHeight:maximumHeight,directory:area.directory,playlist:playlist)
+            let data=try await Task.detached { try WebDownloadProcess.run(Dependencies.executable("yt-dlp"),arguments,token:token,timeout:playlist ? 172_800:21_600,progress:progress,keepPartial:playlist) }.value
             results=String(decoding:data,as:UTF8.self).split(separator:"\n").compactMap { line in
                 guard line.hasPrefix("NAR_FILE:"),let encoded=String(line.dropFirst("NAR_FILE:".count)).data(using:.utf8),
                       let path=(try? JSONSerialization.jsonObject(with:encoded,options:.fragmentsAllowed)) as? String else { return nil }
@@ -144,21 +188,23 @@ public enum WebDownloadEngine {
         }
     }
 
-    static func baseArguments(photoPost:Bool=false) throws -> [String] {
+    static func baseArguments(photoPost:Bool=false,playlist:Bool=false) throws -> [String] {
         ["--ignore-config","--no-plugin-dirs","--no-update","--no-cache-dir","--no-remote-components",
          "--no-js-runtimes","--js-runtimes","deno:\(try Dependencies.executable("deno").path)",
          "--ffmpeg-location",try Dependencies.executable("ffmpeg").deletingLastPathComponent().path,
          "--socket-timeout","20","--retries","2","--extractor-retries","1","--no-colors"] +
-        (photoPost ? ["--yes-playlist","--playlist-end","51"]:["--no-playlist","--playlist-items","1"])
+        (playlist ? ["--yes-playlist"]:photoPost ? ["--yes-playlist","--playlist-end","51"]:["--no-playlist","--playlist-items","1"])
     }
-    static func downloadArguments(_ info:WebMediaInfo,mode:WebDownloadMode,maximumHeight:Int?,directory:URL) throws -> [String] {
-        var args=try baseArguments()+["--no-simulate","--no-overwrites","--windows-filenames","--trim-filenames","180",
+    static func downloadArguments(_ info:WebMediaInfo,mode:WebDownloadMode,maximumHeight:Int?,directory:URL,playlist:Bool=false) throws -> [String] {
+        // A playlist goes in its own folder, its items numbered in playlist order.
+        let name=playlist ? "%(playlist_title).80B/%(playlist_index)03d - %(title).100B [%(id).40B].%(ext)s":"%(title).120B [%(id).40B].%(ext)s"
+        var args=try baseArguments(playlist:playlist)+(playlist ? ["--ignore-errors","--print","before_dl:NAR_STAGE:Item %(playlist_index)s of %(n_entries)s…"]:[])+["--no-simulate","--no-overwrites","--windows-filenames","--trim-filenames","180",
              "--downloader","native","--newline","--progress","--progress-template","download:NAR_PROGRESS:%(progress._percent_str)s",
              "--print","before_dl:NAR_STAGE:Preparing media…","--print","post_process:NAR_STAGE:Finishing media…",
              // yt-dlp tests formats in a temporary file under its home path, which defaults to the
              // working directory. Apps start in "/", which is read-only, so keep everything in the stage.
              "--paths","home:\(directory.path)","--paths","temp:\(directory.path)",
-             "--output",directory.appendingPathComponent("%(title).120B [%(id).40B].%(ext)s").path,
+             "--output",directory.appendingPathComponent(name).path,
              "--print","after_move:NAR_FILE:%(filepath)j"]
         switch mode {
         case .audioMP3:args += ["--format","bestaudio/best","--extract-audio","--audio-format","mp3","--audio-quality","0"]

@@ -190,6 +190,15 @@ struct SettingsRoot:View {
             if UserDefaults.standard.bool(forKey:"hasCompletedWelcome") { showSettings() } else { showWelcome() }
         }
         UserDefaults.standard.set(true,forKey:"hasOpened")
+        // Self-test for Save page as PDF: --page-pdf-smoke URL OUT.pdf
+        if let index=CommandLine.arguments.firstIndex(of:"--page-pdf-smoke"),index+2<CommandLine.arguments.count,let url=URL(string:CommandLine.arguments[index+1]) {
+            let output=URL(fileURLWithPath:CommandLine.arguments[index+2])
+            Task { @MainActor in
+                do { let page=try await PagePDFRenderer.render(url);try page.data.write(to:output) }
+                catch { try? Data("ERROR \(error)".utf8).write(to:output.appendingPathExtension("txt")) }
+                NSApp.terminate(nil)
+            }
+        }
         // For checking an editor by hand: --open-tool TOOL FILE...
         if let index=CommandLine.arguments.firstIndex(of:"--open-tool"),index+2<CommandLine.arguments.count,let kind=ToolKind(rawValue:CommandLine.arguments[index+1]) {
             let files=CommandLine.arguments[(index+2)...].prefix { !$0.hasPrefix("--") }

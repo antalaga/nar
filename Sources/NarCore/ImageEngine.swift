@@ -149,6 +149,15 @@ public enum ImageEngine {
     }
 
     public static func resized(_ image: CGImage, width: Int, height: Int) throws -> CGImage {
+        // Enlarging uses Lanczos sampling and a light sharpen, so edges stay crisp instead of soft.
+        if width>image.width || height>image.height, width<=32000, height<=32000 {
+            let source=CIImage(cgImage:image)
+            let scale=Double(height)/Double(image.height),aspect=(Double(width)/Double(image.width))/scale
+            let enlarged=source.applyingFilter("CILanczosScaleTransform",parameters:[kCIInputScaleKey:scale,kCIInputAspectRatioKey:aspect])
+            let sharpened=enlarged.applyingFilter("CIUnsharpMask",parameters:[kCIInputRadiusKey:1.2*min(4,max(1,scale)),kCIInputIntensityKey:0.45])
+            let target=CGRect(x:0,y:0,width:width,height:height)
+            if let result=imageContext.createCGImage(sharpened.cropped(to:target),from:target) { return result }
+        }
         guard width>0,height>0,width<=32000,height<=32000,let ctx=CGContext(data:nil,width:width,height:height,bitsPerComponent:8,bytesPerRow:0,space:imageColorSpace,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else { throw NarError.invalidInput("Image dimensions must be between 1 and 32,000 pixels.") }
         ctx.interpolationQuality = .high
         ctx.draw(image,in:CGRect(x:0,y:0,width:width,height:height))

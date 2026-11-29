@@ -245,7 +245,7 @@ public struct OperationOptions: Codable, Sendable {
     public var fadeOut: Double? = nil
     /// Edit Video: leave the sound out.
     public var removeAudio: Bool? = nil
-    /// Edit Video: sound level, where 1 is as recorded and 2 is twice as loud.
+    /// Edit Video: sound level, where 1 is as recorded and 2 sounds clearly louder (four times the signal, +12 dB).
     public var volume: Double? = nil
     /// Edit Video: text shown over the picture.
     public var videoTexts: [VideoText] = []

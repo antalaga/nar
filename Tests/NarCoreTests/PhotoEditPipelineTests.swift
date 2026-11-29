@@ -63,4 +63,12 @@ final class PhotoEditPipelineTests:XCTestCase {
         let full=try ImageEngine.photo(image(20,20),options:options)
         XCTAssertLessThan(Int(pixel(full,10,10).0),5)
     }
+
+    func testUpscaleKeepsTheShapeAndSize() throws {
+        let enlarged=try ImageEngine.resized(image(120,80),width:480,height:320)
+        XCTAssertEqual(enlarged.width,480);XCTAssertEqual(enlarged.height,320)
+        var options=OperationOptions();options.width=240;options.height=160
+        let saved=try ImageEngine.photo(image(120,80),options:options)
+        XCTAssertEqual(saved.width,240)
+    }
 }

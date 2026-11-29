@@ -5,7 +5,7 @@ import Darwin
 /// All arguments are argv entries; no shell or user configuration is involved.
 enum WebDownloadProcess {
     static func run(_ executable:URL,_ arguments:[String],token:CancellationToken,
-                    timeout:TimeInterval,progress:ProgressHandler?=nil) throws -> Data {
+                    timeout:TimeInterval,progress:ProgressHandler?=nil,keepPartial:Bool=false) throws -> Data {
         try token.check()
         let output=Pipe(),errors=Pipe(),capture=Capture(progress:progress)
         var actions:posix_spawn_file_actions_t?,attributes:posix_spawnattr_t?
@@ -60,6 +60,8 @@ enum WebDownloadProcess {
         try token.check()
         if timedOut { throw NarError.failed("The site took too long to respond. Try the link again.") }
         if capture.overflow { throw NarError.failed("The site returned too much metadata. Try an individual media link.") }
+        // A playlist with some private or removed items still ends with the items that did download.
+        if waitStatus != 0,keepPartial,String(decoding:capture.output,as:UTF8.self).contains("NAR_FILE:") { return capture.output }
         guard waitStatus==0 else {
             let diagnostic=capture.errorText
             throw WebDownloadFailure(message:WebDownloadEngine.friendlyError(diagnostic),details:WebDownloadEngine.diagnosticDetails(diagnostic))

@@ -3,7 +3,7 @@ import NarCore
 
 enum WheelMode:String,CaseIterable { case convert,tools,actions }
 final class WheelPanel:NSPanel { override var canBecomeKey:Bool { true } }
-enum WebWheelAction { case download,thumbnail,audio,copy,open }
+enum WebWheelAction { case download,thumbnail,audio,subtitles,pagePDF }
 struct WheelItem {
     var title:String
     var symbol:String? = nil
@@ -39,7 +39,8 @@ struct WheelItem {
             items=[WheelItem(title:photos ? "Download photos…":video ? "Download video…":media?.imageURL != nil ? "Download image…":"Download…",symbol:photos ? "photo.on.rectangle":video ? "play.rectangle":"arrow.down.circle",webAction:.download)]
             if video,media?.imageURL != nil { items.append(WheelItem(title:"Download thumbnail…",symbol:"photo",webAction:.thumbnail)) }
             if !photos,(video || media?.imageURL == nil) { items.append(WheelItem(title:"Audio MP3…",symbol:"waveform",webAction:.audio)) }
-            items += [WheelItem(title:"Copy link",symbol:"link",webAction:.copy),WheelItem(title:"Open link",symbol:"safari",webAction:.open)]
+            if video { items.append(WheelItem(title:"Subtitles…",symbol:"captions.bubble",webAction:.subtitles)) }
+            items.append(WheelItem(title:"Page as PDF",symbol:"doc.richtext",webAction:.pagePDF))
         } else { switch mode {
         case .convert: items=FeatureCatalog.formats(for:inputs).map{WheelItem(title:$0 == "gz" ? "GZIP":$0.uppercased(),operation:.convert($0))}
         case .tools: items=WheelMenus.tools(for:inputs).map{WheelItem(title:FeatureCatalog.toolNames[$0] ?? $0.title,symbol:FeatureCatalog.toolSymbols[$0],operation:.tool($0))}
@@ -90,8 +91,8 @@ struct WheelItem {
             case .download:state.onWebDownload?(media.primaryURL,media.isInstagramPhotoPost || (media.videoURL == nil && media.imageURL != nil) ? .original:.video)
             case .thumbnail:if let image=media.imageURL { state.onWebDownload?(image,.original) }
             case .audio:state.onWebDownload?(media.videoURL ?? media.primaryURL,.audioMP3)
-            case .copy:NSPasteboard.general.clearContents();NSPasteboard.general.writeObjects([media.primaryURL as NSURL])
-            case .open:NSWorkspace.shared.open(media.primaryURL)
+            case .subtitles:state.downloadSubtitles(media.primaryURL)
+            case .pagePDF:state.savePageAsPDF(inputs.first ?? media.primaryURL)
             };return
         }
         // A job may have started while the wheel was open; keep its selection.

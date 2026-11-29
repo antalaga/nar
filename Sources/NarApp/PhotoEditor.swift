@@ -224,8 +224,10 @@ extension ToolEditor {
             }
             Toggle(isOn:Binding(get:{ keepRatio },set:{ value in keepRatio=value;if value { height=max(1,Int((Double(width)*Double(naturalSize.height)/Double(max(1,naturalSize.width))).rounded())) } })) { LText("Keep ratio") }.toggleStyle(.checkbox)
             HStack {
-                ForEach([("50%",0.5),("25%",0.25)],id:\.0) { item in
+                ForEach([("4×",4.0),("2×",2.0),("50%",0.5),("25%",0.25)],id:\.0) { item in
                     Button { width=max(1,Int(Double(naturalSize.width)*item.1));height=max(1,Int(Double(naturalSize.height)*item.1)) } label:{ Text(verbatim:item.0) }
+                        // Very large results run out of memory, so an enlargement stops at 16,000 pixels.
+                        .disabled(Double(max(naturalSize.width,naturalSize.height))*item.1>16000).help(L10n.text(item.1>1 ? "Enlarge with sharp detail":"Make smaller"))
                 }
                 if resized { Button { width=naturalSize.width;height=naturalSize.height } label:{ LText("Original size") } }
             }

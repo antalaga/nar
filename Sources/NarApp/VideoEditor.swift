@@ -9,13 +9,19 @@ extension ToolEditor {
 
     // MARK: Stage
 
+    /// The video keeps the full height of the pane, less the play bar and the frame strip. Time lanes for
+    /// areas, text and marks go below and scroll, so adding them never makes the video smaller.
     var videoPane:some View {
-        VStack(alignment:.leading,spacing:12) {
-            videoStage.frame(maxWidth:.infinity,minHeight:220,maxHeight:.infinity)
-            transportBar
-            videoTimeline
-            previewCaption
-        }.padding(20)
+        GeometryReader { geo in
+            ScrollView(.vertical) {
+                VStack(alignment:.leading,spacing:12) {
+                    videoStage.frame(maxWidth:.infinity).frame(height:max(240,geo.size.height-40-52-68-24-26))
+                    transportBar
+                    videoTimeline
+                    previewCaption
+                }.padding(20)
+            }
+        }
     }
     var turnsVideo:Bool { (tool == .cropVideo || videoEditor) && ((options.rotation%360+360)%360 != 0 || options.flipHorizontal) }
     var stageRotation:Int { (tool == .cropVideo || videoShowsTurn) && !processedPlayback ? (options.rotation%360+360)%360:0 }
@@ -136,7 +142,6 @@ extension ToolEditor {
             }
             if videoSection == .redact,!options.videoRedactions.isEmpty { areaLanes }
             if videoSection == .markup,!options.videoMarks.isEmpty {
-                ScrollView {
                     VStack(spacing:4) {
                         ForEach(Array(options.videoMarks.enumerated()),id:\.offset) { i,mark in
                             HStack(spacing:8) {
@@ -145,10 +150,8 @@ extension ToolEditor {
                             }.contentShape(Rectangle()).onTapGesture { canvasSelection = .annotation(i) }
                         }
                     }
-                }.frame(maxHeight:120)
             }
             if videoSection == .text,!options.videoTexts.isEmpty {
-                ScrollView {
                     VStack(spacing:4) {
                         ForEach(Array(options.videoTexts.enumerated()),id:\.offset) { i,text in
                             HStack(spacing:8) {
@@ -157,12 +160,10 @@ extension ToolEditor {
                             }.contentShape(Rectangle()).onTapGesture { selectedText=i }
                         }
                     }
-                }.frame(maxHeight:120)
             }
         }
     }
     var areaLanes:some View {
-        ScrollView {
             VStack(spacing:4) {
                 ForEach(Array(options.videoRedactions.enumerated()),id:\.offset) { i,area in
                     HStack(spacing:8) {
@@ -171,7 +172,6 @@ extension ToolEditor {
                     }.contentShape(Rectangle()).onTapGesture { canvasSelection = .redaction(i) }
                 }
             }
-        }.frame(maxHeight:120)
     }
 
     // MARK: Areas

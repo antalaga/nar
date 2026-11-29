@@ -663,7 +663,12 @@ public enum MediaEngine {
         var sound: [String] = ["atrim=start=\(decimal(interval.0)):end=\(decimal(interval.1))", "asetpts=PTS-STARTPTS"]
         if let fade = options.fadeIn, fade.isFinite, fade > 0 { let d = decimal(min(fade, length)); chain.append("fade=t=in:st=0:d=\(d)"); sound.append("afade=t=in:st=0:d=\(d)") }
         if let fade = options.fadeOut, fade.isFinite, fade > 0 { let d = min(fade, length); chain.append("fade=t=out:st=\(decimal(length - d)):d=\(decimal(d))"); sound.append("afade=t=out:st=\(decimal(length - d)):d=\(decimal(d))") }
-        if let volume = options.volume, volume.isFinite, volume >= 0, abs(volume - 1) > 0.001 { sound.append("volume=\(decimal(min(4, volume)))") }
+        if let volume = options.volume, volume.isFinite, volume >= 0, abs(volume - 1) > 0.001 {
+            // Loudness is heard on a log scale, so the level is squared: 200% is four times the signal, +12 dB.
+            // A limiter keeps the louder peaks from clipping into crackle.
+            sound.append("volume=\(decimal(min(4, volume) * min(4, volume)))")
+            if volume > 1 { sound.append("alimiter=limit=0.95:level=false") }
+        }
         if abs(options.speed - 1) > 0.0001 { chain.append("setpts=PTS/\(decimal(options.speed))"); sound.append(tempoFilter(options.speed)) }
         chain.append(evenSize(ext))
         graph.append("[\(previous)]\(chain.joined(separator: ","))[vout]")
