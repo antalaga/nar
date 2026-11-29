@@ -12,20 +12,6 @@ struct WheelGeometry {
         let r = inner - 4 * scale
         return NSBezierPath(ovalIn: NSRect(x: center.x-r, y: center.y-r, width: 2*r, height: 2*r))
     }
-    /// The small label in the clear center of a drag wheel. It names the menu or the item under the pointer.
-    var titleChip: NSRect {
-        let width = inner * 1.7, height = 20 * scale
-        return NSRect(x: center.x - width/2, y: center.y - inner * 0.62 - height/2, width: width, height: height)
-    }
-    /// The ring of petals with a clear center, so the dragged files show through the middle.
-    func ring(hole: Bool) -> NSBezierPath {
-        let outer = NSBezierPath(ovalIn: bounds.insetBy(dx: bounds.width*0.035, dy: bounds.height*0.035))
-        guard hole else { return outer }
-        outer.append(disc)
-        outer.append(NSBezierPath(roundedRect: titleChip, xRadius: titleChip.height/2, yRadius: titleChip.height/2))
-        outer.windingRule = .evenOdd
-        return outer
-    }
     func labelCenters(_ index: Int) -> [NSPoint] {
         let angle = (startAngle - CGFloat(index) * 360 / CGFloat(max(1,count))) * .pi / 180
         // The area center moves inward as petals get wider. A fixed radius

@@ -51,8 +51,7 @@ struct WheelItem {
         if panel == nil {
             let size=CGFloat(320*UserDefaults.standard.double(forKey:"wheelScale"))
             let p=WheelPanel(contentRect:NSRect(x:0,y:0,width:size,height:size),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
-            // Above the drag image, so the files being dragged never hide the choices.
-            p.backgroundColor = .clear;p.isOpaque=false;p.hasShadow=false;p.level=NSWindow.Level(rawValue:Int(CGWindowLevelForKey(.draggingWindow))+1);p.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary];p.hidesOnDeactivate=false
+            p.backgroundColor = .clear;p.isOpaque=false;p.hasShadow=false;p.level = .statusBar;p.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary];p.hidesOnDeactivate=false
             let effect=NSVisualEffectView(frame:NSRect(x:0,y:0,width:size,height:size));effect.material = .popover;effect.blendingMode = .behindWindow;effect.state = .active;effect.wantsLayer=true;effect.layer?.cornerRadius=size/2;effect.layer?.masksToBounds=true
             let view=WheelView(frame:effect.bounds);view.autoresizingMask=[.width,.height];effect.addSubview(view);p.contentView=effect
             view.onSelect = { [weak self] item in self?.apply(item) };view.onCancel = { [weak self] in self?.hide() }
@@ -61,9 +60,6 @@ struct WheelItem {
             keyWindowObserver=NotificationCenter.default.addObserver(forName:NSWindow.didResignKeyNotification,object:p,queue:.main) { [weak self] _ in Task { @MainActor in if self?.keyboardMode == true { self?.hide() } } }
         }
         wheel?.centerTitle=inputs.first?.isFileURL == false ? "Web media":nil;wheel?.items=items;wheel?.inputs=inputs;wheel?.mode=mode;wheel?.selected=keyboard ? (items.isEmpty ? nil:0):nil
-        // A drag wheel has a clear center: the dragged files show through it, behind the petals.
-        wheel?.clearCenter = !keyboard && !items.isEmpty
-        if let effect=panel?.contentView as? NSVisualEffectView,let wheel { effect.maskImage=WheelView.mask(size:effect.bounds.size,geometry:wheel.geometry,hole:wheel.clearCenter) }
         if !exists,let p=panel {
             let screen=NSScreen.screens.first(where:{$0.frame.contains(point)}) ?? NSScreen.main
             let visible=screen?.visibleFrame ?? NSRect(x:0,y:0,width:1440,height:900)
@@ -114,10 +110,6 @@ final class WheelView:NSView {
     var inputs:[URL]=[]
     var mode:WheelMode = .convert
     var centerTitle:String?
-    var clearCenter=false { didSet { if oldValue != clearCenter { needsDisplay=true } } }
-    static func mask(size:NSSize,geometry:WheelGeometry,hole:Bool)->NSImage {
-        NSImage(size:size,flipped:false) { _ in NSColor.black.setFill();geometry.ring(hole:hole).fill();return true }
-    }
     var selected:Int? {
         didSet {
             guard oldValue != selected else { return }
@@ -141,7 +133,7 @@ final class WheelView:NSView {
     override func draw(_ dirtyRect:NSRect) {
         if labelBounds != bounds { labelLayouts.removeAll();labelBounds=bounds }
         let solid=UserDefaults.standard.string(forKey:"conversionFanTheme")=="metallic"
-        let backdrop=geometry.ring(hole:clearCenter);NSColor.windowBackgroundColor.withAlphaComponent(0.22).setFill();backdrop.fill()
+        let backdrop=NSBezierPath(ovalIn:bounds.insetBy(dx:bounds.width*0.035,dy:bounds.height*0.035));NSColor.windowBackgroundColor.withAlphaComponent(0.22).setFill();backdrop.fill()
         NSColor.gray.withAlphaComponent(0.17).setStroke();backdrop.lineWidth=0.7;backdrop.stroke()
         for (i,item) in items.enumerated() {
             let path=petal(i)
@@ -174,15 +166,13 @@ final class WheelView:NSView {
             }
             WheelLabelLayout.draw(layout,color:foreground)
         }
-        let disc=clearCenter ? NSBezierPath(roundedRect:geometry.titleChip,xRadius:geometry.titleChip.height/2,yRadius:geometry.titleChip.height/2):geometry.disc
-        NSColor.controlBackgroundColor.setFill();disc.fill()
+        let disc=geometry.disc;NSColor.controlBackgroundColor.setFill();disc.fill()
         func key(_ setting:String,_ fallback:String)->String { let name=UserDefaults.standard.string(forKey:setting) ?? fallback;return ModifierChord.legacy(name)?.symbols ?? name }
         let emptyTitle=mode == .tools ? "No file tools\n\(key("convertKey","shift")) Convert\n\(key("actionsKey","control")) Actions":"No formats\n\(key("toolsKey","command")) Tools\n\(key("actionsKey","control")) Actions"
         let title=selected.flatMap{items.indices.contains($0) ? items[$0].title:nil} ?? (items.isEmpty ? emptyTitle:(centerTitle ?? mode.rawValue.capitalized))
-        let chip=geometry.titleChip
-        let layout=WheelLabelLayout.fitted(L10n.text(title),font:NSFont.systemFont(ofSize:(items.isEmpty ? 10:clearCenter ? 9.5:11)*geometry.scale,weight:.semibold),
-                                           color:.labelColor,inside:disc,centers:[clearCenter ? NSPoint(x:chip.midX,y:chip.midY):center],
-                                           maximumWidth:clearCenter ? chip.width-12*geometry.scale:inner*2-16*geometry.scale,scale:geometry.scale)
+        let layout=WheelLabelLayout.fitted(L10n.text(title),font:NSFont.systemFont(ofSize:(items.isEmpty ? 10:11)*geometry.scale,weight:.semibold),
+                                           color:.labelColor,inside:disc,centers:[center],
+                                           maximumWidth:inner*2-16*geometry.scale,scale:geometry.scale)
         WheelLabelLayout.draw(layout)
     }
     /// Uses the same rendered label geometry; never substitutes a test-only layout.
