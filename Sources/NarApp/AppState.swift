@@ -160,7 +160,18 @@ import NarCore
             let directory=((try? urls[0].resourceValues(forKeys:[.isDirectoryKey]).isDirectory) ?? false) ? urls[0] : urls[0].deletingLastPathComponent()
             let bundleID=DefaultApps.terminal,name=DefaultApps.name(bundleID)
             guard let app=DefaultApps.url(bundleID) else { error="\(name) is not installed. Choose another terminal in Settings.";break }
-            // Some terminals, such as Termius, always start in the home folder. For them Nar copies a cd command to paste.
+            if bundleID == DefaultApps.termius {
+                Task { @MainActor [weak self] in
+                    if await DefaultApps.openTermius(at:directory,app:app) { self?.reportSuccess(.action("Opened in Termius.",files:[directory])) }
+                    else {
+                        let quoted="'"+directory.path.replacingOccurrences(of:"'",with:"'\\''")+"'"
+                        NSPasteboard.general.clearContents();NSPasteboard.general.setString("cd "+quoted,forType:.string)
+                        self?.reportSuccess(.action("Opened Termius. To open the folder by itself, allow Nar in Accessibility settings. For now, paste the copied cd command.",files:[directory]))
+                    }
+                }
+                break
+            }
+            // Some terminals always start in the home folder. For them Nar copies a cd command to paste.
             let opensFolder=DefaultApps.opensFolders(bundleID,at:app)
             if !opensFolder {
                 let quoted="'"+directory.path.replacingOccurrences(of:"'",with:"'\\''")+"'"

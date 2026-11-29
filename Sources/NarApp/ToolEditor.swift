@@ -98,10 +98,12 @@ struct ToolEditor:View {
     @State var moreColor=false
     @State var moreDetail=false
     @State var showResize=false
+    @State var keepRatio=true
     @State var showAllFields=false
     @State var showExactCrop=false
     @State var detectionNote:String?
     @State var detecting:ImageEngine.RedactionTarget?
+    @State var detectProgress:Double?
     @State var rendering=false
     /// Set by a save from this window, so the window can close once the job is done.
     @State var submitted=false
@@ -125,7 +127,7 @@ struct ToolEditor:View {
     var body:some View {
         VStack(spacing:0) {
             HStack(spacing:14) {
-                WindowCloseButton().frame(width:26,height:26)
+                WindowCloseButton().frame(width:34,height:34)
                 ZStack {
                     WindowDragRegion()
                     HStack(spacing:13) {
@@ -186,7 +188,7 @@ struct ToolEditor:View {
             .task(id:compressionKey) { await estimateCompression() }
             .onChange(of:previewKey) { _ in if processedPlayback { playOriginal(play:false) } }
             .background(WindowIdentityReader { ownerWindowID=$0 })
-            .background(EditorKeyboardShortcuts(enabled:!isLoading && readyToApply && !state.working,onCommand:handleShortcut))
+            .background(EditorKeyboardShortcuts(enabled:!isLoading && readyToApply && !state.working,closesOnEscape:true,onCommand:handleShortcut))
             .onReceive(NotificationCenter.default.publisher(for:NSWindow.willCloseNotification)) { notification in if let window=notification.object as? NSWindow,ownerWindowID==ObjectIdentifier(window) { disposeMedia() } }
             .onReceive(NotificationCenter.default.publisher(for:.AVPlayerItemDidPlayToEndTime).receive(on:DispatchQueue.main)) { notification in if let item=notification.object as? AVPlayerItem,item === player?.currentItem { playerReachedEnd=true } }
             .onChange(of:width) {
@@ -216,7 +218,7 @@ struct ToolEditor:View {
             case .redact:return "Hide faces and private details."
             case .background:return "Put the photo on a new background."
             case .size:return "Make the photo smaller or larger."
-            default:return "Fix the light and color. Open a part below for more."
+            default:return "Open a part to edit the photo."
             }
         case .annotateImage:return "Draw on the photo to point things out."
         case .frameImage:return "Put the photo on a new background."
@@ -551,7 +553,7 @@ struct ToolEditor:View {
         let size=showOriginal ? imageSize:editing ? workSize:(previewSize ?? imageSize)
         return ImageEditPreview(image:showOriginal ? baseImage.map{NSImage(cgImage:$0,size:.zero)}:image,imageSize:size,crop:showOriginal ? nil:crop,
             redactions:redacting && !showOriginal ? options.redactions:[],annotations:marking && !showOriginal ? options.imageAnnotations:[],
-            redactionColor:Color(cgColor:ImageEngine.color(options.backgroundColor).copy(alpha:1)!),activeRedactions:redacting && options.redactionMode != "black" ? []:nil,
+            redactionColor:Color(cgColor:ImageEngine.color(options.backgroundColor).copy(alpha:CGFloat(RedactionStrength.opacity(options.redactionStrength)))!),activeRedactions:redacting && options.redactionMode != "black" ? []:nil,
             zoom:$previewZoom,onStroke:marking ? addAnnotation:nil,onMoveAnnotation:{i,r,points in guard options.imageAnnotations.indices.contains(i) else { return };options.imageAnnotations[i].rect=r;options.imageAnnotations[i].points=points},
             onMoveRedaction:redacting ? {i,r in options.redactions[i]=r}:nil,onMoveCrop:cropping ? {r in setCrop(r)}:nil,cropEnabled:cropping && !showOriginal,cropAspectRatio:cropAspectRatio,onCropInteraction:cropInteraction,
             annotationStyle:marking && !showOriginal ? annotationStyle:nil,annotationSource:previewImage ?? baseImage,liveAnnotations:photoEditor,selection:$canvasSelection,
@@ -577,7 +579,7 @@ struct ToolEditor:View {
                 ZStack {
                     PlayerView(player:player,onTime:updatePlayhead,onPlayback:{isPlaying=$0},hiddenControls:true)
                         .id(ObjectIdentifier(player)).frame(height:audio && tool != .audioToVideo ? 0:330)
-                    if (tool == .cropVideo || tool == .redactVideo) && !processedPlayback { ImageEditPreview(image:nil,imageSize:CGSize(width:imageSize.width*pixelAspect,height:imageSize.height),crop:tool == .cropVideo ? options.crop.map(shown):nil,redactions:options.redactions.map(shown),annotations:[],redactionColor:Color(cgColor:ImageEngine.color(options.backgroundColor).copy(alpha:1)!),activeRedactions:tool == .redactVideo ? activeVideoRegions:nil,onMoveRedaction:{i,r in let r=stored(r);options.redactions[i]=r;if options.videoRedactions.indices.contains(i) { options.videoRedactions[i].rect=r }},onMoveCrop:{ setCrop(stored($0)) },cropEnabled:tool == .cropVideo,cropAspectRatio:cropAspectRatio,onCropInteraction:cropInteraction) { rect in let rect=stored(rect);if tool == .cropVideo { setCrop(rect) } else { options.redactions.append(rect);options.videoRedactions.append(VideoRedaction(rect:rect,start:options.start,end:options.end)) } }.frame(height:330) }
+                    if (tool == .cropVideo || tool == .redactVideo) && !processedPlayback { ImageEditPreview(image:nil,imageSize:CGSize(width:imageSize.width*pixelAspect,height:imageSize.height),crop:tool == .cropVideo ? options.crop.map(shown):nil,redactions:options.redactions.map(shown),annotations:[],redactionColor:Color(cgColor:ImageEngine.color(options.backgroundColor).copy(alpha:CGFloat(RedactionStrength.opacity(options.redactionStrength)))!),activeRedactions:tool == .redactVideo ? activeVideoRegions:nil,onMoveRedaction:{i,r in let r=stored(r);options.redactions[i]=r;if options.videoRedactions.indices.contains(i) { options.videoRedactions[i].rect=r }},onMoveCrop:{ setCrop(stored($0)) },cropEnabled:tool == .cropVideo,cropAspectRatio:cropAspectRatio,onCropInteraction:cropInteraction) { rect in let rect=stored(rect);if tool == .cropVideo { setCrop(rect) } else { options.redactions.append(rect);options.videoRedactions.append(VideoRedaction(rect:rect,start:options.start,end:options.end)) } }.frame(height:330) }
                 }.cornerRadius(10)
             }
             if tool == .audioToVideo {
@@ -687,8 +689,8 @@ struct ToolEditor:View {
         waveform=[];leftWaveform=[];rightWaveform=[];processedWaveform=nil;playbackURL=nil;visualizationReady=false;processedPreviewBusy=false;visualizationBusy=false;previewError=nil
         metadata=[:];originalMetadata=[:];metadataSearch="";metadataRemoveAll=false;addingMetadataField=false;newMetadataKey="{XMP-dc}.Title";newMetadataValue="";showAllFields=false
         section=initialSection;canvasSelection=nil;history=[];stableOptions=nil;previewImage=nil
-        annotationKind = .arrow;annotationText="Text";annotationColor=Color(cgColor:ImageEngine.color("#FF3B30"));annotationStroke=3;annotationFont=24;annotationFontFamily="system"
-        moreLight=false;moreColor=false;moreDetail=false;showResize=false;showExactCrop=false;detectionNote=nil;detecting=nil;rendering=false
+        keepRatio=true;annotationKind = .arrow;annotationText="Text";annotationColor=Color(cgColor:ImageEngine.color("#FF3B30"));annotationStroke=3;annotationFont=24;annotationFontFamily="system"
+        moreLight=false;moreColor=false;moreDetail=false;showResize=false;showExactCrop=false;detectionNote=nil;detecting=nil;detectProgress=nil;rendering=false
         targetEnabled=false;targetMode="MB";targetValue=1;level = .smaller;lossless=false;compressionSize="original";compressionEstimate=nil;estimateNote=nil
         if tool == .compress {
             let image=category == .image
@@ -955,7 +957,13 @@ struct ToolEditor:View {
 struct WindowCloseButton:NSViewRepresentable {
     final class Coordinator:NSObject { @objc func close(_ sender:NSButton) { sender.window?.close() } }
     func makeCoordinator()->Coordinator { Coordinator() }
-    func makeNSView(context:Context)->NSButton { let button=NSButton(image:NSImage(systemSymbolName:"xmark.circle.fill",accessibilityDescription:L10n.text("Close"))!,target:context.coordinator,action:#selector(Coordinator.close(_:)));button.isBordered=false;button.setAccessibilityLabel(L10n.text("Close"));return button }
+    func makeNSView(context:Context)->NSButton {
+        // Large enough to hit at once. Esc closes too.
+        let symbol=NSImage(systemSymbolName:"xmark.circle.fill",accessibilityDescription:L10n.text("Close"))!.withSymbolConfiguration(.init(pointSize:24,weight:.regular)) ?? NSImage()
+        let button=NSButton(image:symbol,target:context.coordinator,action:#selector(Coordinator.close(_:)))
+        button.isBordered=false;button.imageScaling = .scaleNone;button.contentTintColor = .secondaryLabelColor
+        button.setAccessibilityLabel(L10n.text("Close"));button.toolTip=L10n.text("Close (Esc)");return button
+    }
     func updateNSView(_ nsView:NSButton,context:Context) { }
 }
 struct WindowDragRegion:NSViewRepresentable {

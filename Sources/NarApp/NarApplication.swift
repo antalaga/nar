@@ -162,6 +162,12 @@ struct SettingsRoot:View {
                 DispatchQueue.main.async { self?.showProgress() }
             }.store(in:&updateObservations)
         }
+        // Nar shows in the Dock while one of its windows is open, so the windows are easy to find and close.
+        for name in [NSWindow.didBecomeKeyNotification,NSWindow.didBecomeMainNotification,NSWindow.willCloseNotification,NSWindow.didMiniaturizeNotification,NSWindow.didDeminiaturizeNotification] {
+            NotificationCenter.default.publisher(for:name).sink { [weak self] _ in
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.15) { self?.updateDockPresence() }
+            }.store(in:&updateObservations)
+        }
         updater.start()
         NotificationCenter.default.publisher(for:.showToolSetup).sink { [weak self] _ in self?.showToolSetup() }.store(in:&updateObservations)
         wheel=WheelController(state:state)
@@ -187,6 +193,15 @@ struct SettingsRoot:View {
         if let index=CommandLine.arguments.firstIndex(of:"--open"), index+1<CommandLine.arguments.count {
             state.inputs=CommandLine.arguments[(index+1)...].map{URL(fileURLWithPath:$0)};state.onOpenWheel?()
         }
+    }
+    func updateDockPresence() {
+        let open=NSApp.windows.contains { window in
+            (window.isVisible || window.isMiniaturized) && window.styleMask.contains(.titled) && !(window is NSPanel) && window.canBecomeMain
+        }
+        let policy:NSApplication.ActivationPolicy=open ? .regular:.accessory
+        guard NSApp.activationPolicy() != policy else { return }
+        NSApp.setActivationPolicy(policy)
+        if open { NSApp.activate(ignoringOtherApps:true) }
     }
     /// Settings is Nar's one window. Opening Nar.app while it runs brings it up.
     @objc func showSettings() {
@@ -275,7 +290,7 @@ struct SettingsRoot:View {
     func showTool(_ kind:ToolKind) {
         progressToast.dismiss()
         if kind == .readQRCode {
-            let window=makeToolWindow(title:kind.title,size:NSSize(width:980,height:660),view:TextReaderView(inputs:state.inputs,onSuccess:{ [weak self] in self?.state.reportSuccess($0) }))
+            let window=makeToolWindow(title:kind.title,size:NSSize(width:1120,height:740),view:TextReaderView(inputs:state.inputs,onSuccess:{ [weak self] in self?.state.reportSuccess($0) }))
             state.retainToolWindow(window);window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true);return
         }
         let view=ToolEditor(state:state,tool:kind)

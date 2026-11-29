@@ -63,10 +63,13 @@ enum EditorKeyboardCommand: Equatable {
 /// It neither installs a global hotkey nor asks for input-monitoring permission.
 struct EditorKeyboardShortcuts: NSViewRepresentable {
     let enabled: Bool
+    /// Esc closes the window without saving, unless the editor uses it first (to clear a selection).
+    var closesOnEscape = false
     let onCommand: (EditorKeyboardCommand) -> Bool
 
     final class MonitorView: NSView {
         var enabled = false
+        var closesOnEscape = false
         var onCommand: ((EditorKeyboardCommand) -> Bool)?
         private var monitor: Any?
         override func viewDidMoveToWindow() {
@@ -79,6 +82,14 @@ struct EditorKeyboardShortcuts: NSViewRepresentable {
             }
         }
         func handle(_ event: NSEvent) -> NSEvent? {
+            if closesOnEscape, let window, window.isKeyWindow, event.window === window, event.keyCode == 53,
+               event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+               window.attachedSheet == nil, NSApp.modalWindow == nil {
+                // A text field uses Esc to stop editing; a second Esc closes.
+                if let text = window.firstResponder as? NSTextView, text.isEditable { return event }
+                if enabled, onCommand?(.deselect) == true { return nil }
+                window.close(); return nil
+            }
             guard enabled, let window, window.isKeyWindow, NSApp.isActive,
                   event.window === window, window.attachedSheet == nil,
                   NSApp.modalWindow == nil,
@@ -103,11 +114,11 @@ struct EditorKeyboardShortcuts: NSViewRepresentable {
     func makeNSView(context: Context) -> MonitorView {
         let view = MonitorView()
         view.setAccessibilityElement(false)
-        view.enabled = enabled; view.onCommand = onCommand
+        view.enabled = enabled; view.closesOnEscape = closesOnEscape; view.onCommand = onCommand
         return view
     }
     func updateNSView(_ view: MonitorView, context: Context) {
-        view.enabled = enabled; view.onCommand = onCommand
+        view.enabled = enabled; view.closesOnEscape = closesOnEscape; view.onCommand = onCommand
     }
     static func dismantleNSView(_ view: MonitorView, coordinator: ()) { view.stop(); view.onCommand = nil }
 }

@@ -17,6 +17,11 @@ import NarCore
     @Published var copiedFinding:UUID?
     /// True while the accurate read runs after the quick one is on screen.
     @Published var refining=false
+    @Published var layout:TextLayout = .page { didSet { if oldValue != layout { relayout() } } }
+    @Published var search=""
+    @Published var zoom:CGFloat=1
+    /// The text as Nar made it. When the shown text still matches, a better read or a new layout may replace it.
+    var generated=""
     let inputs:[URL]
     let onSuccess:(SuccessNotice)->Void
     var token=CancellationToken()
@@ -33,7 +38,7 @@ import NarCore
                     try TextReaderEngine.read(source,password:password.isEmpty ? nil:password,accurate:false,token:cancel) { _,message in Task { @MainActor in model.label=message } }
                 }.value
                 try cancel.check()
-                report=result;text=result.text
+                report=result;generated=result.text(layout);text=generated
                 needsPassword=result.errors.contains { $0.hasSuffix("This PDF needs its password.") }
                 busy=false
                 if !needsPassword,!result.foundNothing { refine(quick:result,password:password,token:cancel) }
@@ -48,12 +53,28 @@ import NarCore
             defer { if token === cancel { refining=false } }
             guard let better=try? await Task.detached(priority:.utility) { try TextReaderEngine.read(source,password:password.isEmpty ? nil:password,accurate:true,token:cancel) }.value,
                   !cancel.isCancelled,token === cancel else { return }
-            let untouched=text == quick.text
+            let untouched=text == generated
             let pageIndex=page
             report=better
-            if untouched { text=better.text }
+            if untouched { generated=better.text(layout);text=generated }
             page=min(pageIndex,max(0,better.pages.count-1))
         }
+    }
+    func relayout() {
+        guard text == generated else { generated=report.text(layout);return }
+        generated=report.text(layout);text=generated
+    }
+    func matches(_ line:TextLine)->Bool { !search.isEmpty && line.text.localizedCaseInsensitiveContains(search) }
+    var matchCount:Int { search.isEmpty ? 0:report.pages.reduce(0) { $0+$1.lines.filter(matches).count } }
+    /// Shows the first page with a match when the current page has none.
+    func showFirstMatch() {
+        guard !search.isEmpty,report.pages.indices.contains(page),!report.pages[page].lines.contains(where:matches),
+              let first=report.pages.firstIndex(where:{ $0.lines.contains(where:matches) }) else { return }
+        page=first
+    }
+    func copyPage() {
+        guard report.pages.indices.contains(page),copy(report.pages[page].text(layout)) else { return }
+        onSuccess(SuccessNotice(title:"Page copied.",detail:"Ready to paste."))
     }
     func copy(_ string:String)->Bool {
         NSPasteboard.general.clearContents()
@@ -102,11 +123,12 @@ struct TextReaderView:View {
             Divider()
             footer
         }.frame(minWidth:820,minHeight:520).background(NarPalette.canvas).tint(.nar)
+            .background(EditorKeyboardShortcuts(enabled:false,closesOnEscape:true) { _ in false })
             .narAnimation(value:model.busy).onAppear { model.read() }.onDisappear { model.token.cancel() }
     }
     var header:some View {
         HStack(spacing:14) {
-            WindowCloseButton().frame(width:26,height:26)
+            WindowCloseButton().frame(width:34,height:34)
             ZStack {
                 WindowDragRegion()
                 HStack(spacing:13) {
@@ -143,36 +165,62 @@ struct TextReaderView:View {
     }
     var results:some View {
         HStack(spacing:0) {
-            VStack(spacing:10) {
-                if let current { PageWithLines(page:current,copiedLine:model.copiedLine) { model.copyLine($0) } }
+            VStack(spacing:0) {
                 HStack(spacing:10) {
                     if pages.count>1 {
-                        Button { model.page=max(0,model.page-1) } label:{ Image(systemName:"chevron.left") }.disabled(model.page == 0).buttonStyle(.plain)
-                        Text(verbatim:current.map { "\($0.sourceName)\($0.page.map { " · \(L10n.text("page")) \($0)" } ?? "")" } ?? "").lineLimit(1).truncationMode(.middle)
-                        Button { model.page=min(pages.count-1,model.page+1) } label:{ Image(systemName:"chevron.right") }.disabled(model.page >= pages.count-1).buttonStyle(.plain)
-                    } else if let current { Text(verbatim:current.sourceName).lineLimit(1).truncationMode(.middle) }
+                        Button { model.page=max(0,model.page-1) } label:{ Image(systemName:"chevron.left").frame(width:22,height:22) }.disabled(model.page == 0).help(L10n.text("Previous page"))
+                        Text(verbatim:current.map { page in
+                            let files=Set(pages.map(\.sourceName)).count
+                            return (files>1 ? page.sourceName+" · ":"")+L10n.text("Page \(model.page+1) of \(pages.count)")
+                        } ?? "").font(.system(size:12,weight:.medium)).lineLimit(1).truncationMode(.middle)
+                        Button { model.page=min(pages.count-1,model.page+1) } label:{ Image(systemName:"chevron.right").frame(width:22,height:22) }.disabled(model.page >= pages.count-1).help(L10n.text("Next page"))
+                    } else if let current { Text(verbatim:current.sourceName).font(.system(size:12,weight:.medium)).lineLimit(1).truncationMode(.middle) }
                     Spacer()
-                    LText(model.copiedLine == nil ? "Click a line to copy it.":"Line copied.").foregroundStyle(model.copiedLine == nil ? Color.secondary:NarPalette.goldInk)
-                }.font(.system(size:11)).foregroundStyle(.secondary)
-            }.padding(20).frame(minWidth:420,maxWidth:.infinity,maxHeight:.infinity).background(NarPalette.inset.opacity(0.55))
+                    LText(model.copiedLine == nil ? "Click a line to copy it.":"Line copied.").font(.system(size:11)).foregroundStyle(model.copiedLine == nil ? Color.secondary:NarPalette.goldInk)
+                }.buttonStyle(.plain).padding(.horizontal,20).padding(.vertical,12)
+                if let current {
+                    PageWithLines(page:current,copiedLine:model.copiedLine,zoom:$model.zoom,matches:model.matches) { model.copyLine($0) }
+                        .overlay(alignment:.bottomTrailing) {
+                            ZoomControl(zoom:$model.zoom).padding(.vertical,2).background(.regularMaterial,in:Capsule()).environment(\.colorScheme,.dark).padding(12)
+                        }
+                        .padding([.horizontal,.bottom],16)
+                }
+            }.frame(minWidth:400,maxWidth:.infinity,maxHeight:.infinity).background(NarPalette.inset.opacity(0.55))
             Divider()
-            VStack(alignment:.leading,spacing:22) {
+            VStack(alignment:.leading,spacing:18) {
+                HStack(spacing:8) {
+                    Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Find in text",text:$model.search).textFieldStyle(.plain).onChange(of:model.search) { _ in model.showFirstMatch() }
+                    if !model.search.isEmpty {
+                        LText(model.matchCount == 1 ? "1 line":"\(model.matchCount) lines").font(.system(size:11).monospacedDigit()).foregroundStyle(model.matchCount == 0 ? Color.secondary:NarPalette.goldInk)
+                        Button { model.search="" } label:{ Image(systemName:"xmark.circle.fill").foregroundStyle(.secondary) }.buttonStyle(.plain).accessibilityLabel(L10n.text("Clear search"))
+                    }
+                }.padding(.horizontal,10).padding(.vertical,8).background(NarPalette.surface,in:RoundedRectangle(cornerRadius:10,style:.continuous))
+                    .overlay(RoundedRectangle(cornerRadius:10,style:.continuous).strokeBorder(NarPalette.border,lineWidth:1))
                 if !model.report.findings.isEmpty {
-                    PanelSection(title:"Found") {
-                        ScrollView { VStack(spacing:8) { ForEach(model.report.findings) { finding in findingRow(finding) } } }.frame(maxHeight:200).fixedSize(horizontal:false,vertical:true)
+                    PanelSection(title:"Found",trailing:"\(model.report.findings.count)") {
+                        ScrollView { VStack(spacing:6) { ForEach(model.report.findings) { finding in findingRow(finding) } } }.frame(maxHeight:170).fixedSize(horizontal:false,vertical:true)
                     }
                 }
-                PanelSection(title:"Text",trailing:model.refining ? "Improving…":wordCount) {
+                VStack(alignment:.leading,spacing:10) {
+                    HStack {
+                        Text(verbatim:L10n.uppercase("Text")).font(.system(size:10,weight:.bold,design:.rounded)).tracking(0.9).foregroundStyle(.secondary)
+                        if model.refining { ProgressView().controlSize(.mini);LText("Improving…").font(.system(size:11)).foregroundStyle(.secondary) }
+                        else { LText(wordCount).font(.system(size:11)).foregroundStyle(.secondary) }
+                        Spacer()
+                        Picker("Layout",selection:$model.layout) { LText("Rows").tag(TextLayout.page);LText("Paragraphs").tag(TextLayout.paragraphs) }.pickerStyle(.segmented).labelsHidden().frame(width:170)
+                            .help(L10n.text("Rows keep the lines as on the page. Paragraphs join them into running text."))
+                    }
                     if model.text.isEmpty { LText("No words in this file. Only codes.").font(.system(size:12)).foregroundStyle(.secondary) }
                     else {
-                        TextEditor(text:$model.text).font(.system(size:13)).scrollContentBackground(.hidden).padding(8)
+                        TextEditor(text:$model.text).font(.system(size:14)).lineSpacing(4).scrollContentBackground(.hidden).padding(10)
                             .background(NarPalette.surface,in:RoundedRectangle(cornerRadius:12,style:.continuous))
                             .overlay(RoundedRectangle(cornerRadius:12,style:.continuous).strokeBorder(NarPalette.border,lineWidth:1))
                     }
                 }.frame(maxHeight:.infinity,alignment:.top)
                 ForEach(model.report.errors,id:\.self) { Text(verbatim:$0).font(.caption).foregroundStyle(.orange) }
                 if let error=model.error { LText(error).font(.caption).foregroundStyle(.orange) }
-            }.padding(22).frame(width:360).frame(maxHeight:.infinity,alignment:.top)
+            }.padding(20).frame(width:440).frame(maxHeight:.infinity,alignment:.top)
         }
     }
     var wordCount:String {
@@ -190,12 +238,13 @@ struct TextReaderView:View {
             Spacer(minLength:4)
             if let url=finding.url { Button { NSWorkspace.shared.open(url) } label:{ LText("Open") }.buttonStyle(NarButtonStyle(.quiet,compact:true)) }
             Button { model.copyFinding(finding) } label:{ Image(systemName:model.copiedFinding == finding.id ? "checkmark":"doc.on.doc") }.buttonStyle(NarButtonStyle(.secondary,compact:true)).help(L10n.text("Copy")).accessibilityLabel(L10n.text("Copy"))
-        }.padding(10).narCard(radius:12)
+        }.padding(.horizontal,10).padding(.vertical,8).narCard(radius:10)
     }
     var footer:some View {
         HStack(spacing:10) {
             Button { model.read() } label:{ Label("Read again",systemImage:"arrow.clockwise") }.buttonStyle(NarButtonStyle(.quiet)).disabled(model.busy)
             Spacer()
+            if pages.count>1 { Button { model.copyPage() } label:{ LText("Copy Page") }.buttonStyle(NarButtonStyle(.secondary)).disabled(model.busy) }
             Button { model.saveText() } label:{ LText("Save as Text…") }.buttonStyle(NarButtonStyle(.secondary)).disabled(model.busy || model.text.isEmpty)
             Button { model.copyAll() } label:{ LText(model.copiedAll ? "Copied":"Copy Text") }.buttonStyle(NarButtonStyle(.primary)).disabled(model.busy || model.text.isEmpty).keyboardShortcut("c",modifiers:[.command,.shift])
         }.padding(.horizontal,20).padding(.vertical,14)
@@ -203,33 +252,43 @@ struct TextReaderView:View {
 }
 
 /// The page with a soft box over each line Nar read. A click copies that line.
+/// Lines that match the search stand out. Zoom with the buttons or a pinch, then scroll.
 private struct PageWithLines:View {
     let page:TextPage
     let copiedLine:UUID?
+    @Binding var zoom:CGFloat
+    let matches:(TextLine)->Bool
     let onCopy:(TextLine)->Void
     @State private var hovered:UUID?
+    @State private var pinchStart:CGFloat?
     var body:some View {
         GeometryReader { geo in
             let w=CGFloat(page.image.width),h=CGFloat(page.image.height)
-            let scale=min(geo.size.width/max(1,w),geo.size.height/max(1,h))
-            let size=CGSize(width:w*scale,height:h*scale)
-            ZStack(alignment:.topLeading) {
-                Image(decorative:page.image,scale:1).resizable().interpolation(.high).frame(width:size.width,height:size.height)
-                ForEach(page.lines) { line in
-                    let r=CGRect(x:line.box.minX*size.width,y:line.box.minY*size.height,width:line.box.width*size.width,height:line.box.height*size.height).insetBy(dx:-3,dy:-2)
-                    let active=hovered == line.id || copiedLine == line.id
-                    RoundedRectangle(cornerRadius:3).fill(Color.nar.opacity(copiedLine == line.id ? 0.4:active ? 0.25:0.10))
-                        .overlay(RoundedRectangle(cornerRadius:3).strokeBorder(Color.nar.opacity(active ? 0.9:0.35),lineWidth:1))
-                        .frame(width:r.width,height:r.height).offset(x:r.minX,y:r.minY)
-                        .onHover { hovered=$0 ? line.id:(hovered == line.id ? nil:hovered) }
-                        .onTapGesture { onCopy(line) }
-                        .help(line.text)
-                        .accessibilityElement().accessibilityLabel(line.text).accessibilityAddTraits(.isButton).accessibilityHint(L10n.text("Copies this line"))
-                }
-            }.frame(width:size.width,height:size.height)
-                .clipShape(RoundedRectangle(cornerRadius:6))
-                .shadow(color:.black.opacity(0.12),radius:8,y:2)
-                .position(x:geo.size.width/2,y:geo.size.height/2)
+            let fit=min(geo.size.width/max(1,w),geo.size.height/max(1,h))
+            let size=CGSize(width:w*fit*zoom,height:h*fit*zoom)
+            ScrollView([.horizontal,.vertical],showsIndicators:zoom>1) {
+                ZStack(alignment:.topLeading) {
+                    Image(decorative:page.image,scale:1).resizable().interpolation(.high).frame(width:size.width,height:size.height)
+                    ForEach(page.lines) { line in
+                        let r=CGRect(x:line.box.minX*size.width,y:line.box.minY*size.height,width:line.box.width*size.width,height:line.box.height*size.height).insetBy(dx:-3,dy:-2)
+                        let found=matches(line),active=hovered == line.id || copiedLine == line.id
+                        RoundedRectangle(cornerRadius:3).fill((found ? Color.yellow:Color.nar).opacity(copiedLine == line.id ? 0.4:found ? 0.45:active ? 0.22:0.06))
+                            .overlay(RoundedRectangle(cornerRadius:3).strokeBorder((found ? Color.orange:Color.nar).opacity(found || active ? 0.9:0.22),lineWidth:found ? 1.5:1))
+                            .frame(width:r.width,height:r.height).offset(x:r.minX,y:r.minY)
+                            .onHover { hovered=$0 ? line.id:(hovered == line.id ? nil:hovered) }
+                            .onTapGesture { onCopy(line) }
+                            .help(line.text)
+                            .accessibilityElement().accessibilityLabel(line.text).accessibilityAddTraits(.isButton).accessibilityHint(L10n.text("Copies this line"))
+                    }
+                }.frame(width:size.width,height:size.height)
+                    .clipShape(RoundedRectangle(cornerRadius:6))
+                    .shadow(color:.black.opacity(0.12),radius:8,y:2)
+                    .frame(minWidth:geo.size.width,minHeight:geo.size.height)
+            }
+            .gesture(MagnificationGesture().onChanged { value in
+                if pinchStart == nil { pinchStart=zoom }
+                zoom=min(6,max(1,(pinchStart ?? 1)*value))
+            }.onEnded { _ in pinchStart=nil })
         }
     }
 }

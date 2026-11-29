@@ -52,4 +52,15 @@ final class PhotoEditPipelineTests:XCTestCase {
         let saved=try ImageEngine.load(try XCTUnwrap(outputs.first))
         XCTAssertEqual(saved.width,16);XCTAssertEqual(saved.height,16)
     }
+
+    func testSolidStrengthLetsSomeOfThePhotoShow() throws {
+        var options=OperationOptions()
+        options.redactions=[EditRect(x:0,y:0,width:20,height:20)];options.redactionMode="black";options.backgroundColor="#000000"
+        options.redactionStrength=0
+        let light=try ImageEngine.photo(image(20,20),options:options)
+        XCTAssertGreaterThan(Int(pixel(light,10,10).0),150,"At 0 most of the white photo shows through.")
+        options.redactionStrength=100
+        let full=try ImageEngine.photo(image(20,20),options:options)
+        XCTAssertLessThan(Int(pixel(full,10,10).0),5)
+    }
 }

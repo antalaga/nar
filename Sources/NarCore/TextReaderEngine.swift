@@ -30,6 +30,9 @@ public struct TextFinding:Sendable,Identifiable,Equatable {
     }
 }
 
+/// How the text is laid out: as rows on the page, or as running paragraphs for prose.
+public enum TextLayout:String,Sendable,CaseIterable { case page,paragraphs }
+
 /// What Nar read from one image or one PDF page.
 public struct TextPage:Sendable,Identifiable {
     public var id=UUID()
@@ -38,16 +41,58 @@ public struct TextPage:Sendable,Identifiable {
     public let image:CGImage
     public var lines:[TextLine]
     public var findings:[TextFinding]
-    public var text:String { lines.map(\.text).joined(separator:"\n") }
+    public var text:String { text(.page) }
+    /// Lines that sit side by side on the page, top to bottom. Each row reads left to right.
+    public var rows:[[TextLine]] {
+        var rows:[[TextLine]]=[]
+        for line in lines {
+            if let last=rows.last?.first,abs(last.box.midY-line.box.midY)<min(last.box.height,line.box.height)*0.6 { rows[rows.count-1].append(line) }
+            else { rows.append([line]) }
+        }
+        return rows.map { $0.sorted { $0.box.minX<$1.box.minX } }
+    }
+    /// Rows keep the words of one row together and leave a blank line where the page has a gap.
+    /// Paragraphs join the rows of one block into running text.
+    public func text(_ layout:TextLayout)->String {
+        let rows=self.rows
+        guard !rows.isEmpty else { return "" }
+        let heights=lines.map(\.box.height).sorted(),typical=heights[heights.count/2]
+        var blocks:[[String]]=[[]]
+        var previousBottom:CGFloat?
+        for row in rows {
+            let top=row.map(\.box.minY).min() ?? 0,bottom=row.map(\.box.maxY).max() ?? 0
+            if let previousBottom,top-previousBottom>typical*0.9,!(blocks.last?.isEmpty ?? true) { blocks.append([]) }
+            blocks[blocks.count-1].append(row.map(\.text).joined(separator:"   "))
+            previousBottom=bottom
+        }
+        switch layout {
+        case .page: return blocks.map { $0.joined(separator:"\n") }.joined(separator:"\n\n")
+        case .paragraphs:
+            return blocks.map { block in
+                block.reduce("") { text,row in
+                    guard !text.isEmpty else { return row }
+                    // A word broken at the end of a row joins without its hyphen.
+                    if text.hasSuffix("-"),let first=row.first,first.isLowercase { return String(text.dropLast())+row }
+                    return text+" "+row
+                }
+            }.joined(separator:"\n\n")
+        }
+    }
 }
 
 public struct TextReadReport:Sendable {
     public var pages:[TextPage]=[]
     public var errors:[String]=[]
-    public var text:String {
-        pages.count == 1 ? pages[0].text:pages.filter { !$0.lines.isEmpty }.map { page in
-            "— \(page.sourceName)\(page.page.map { ", page \($0)" } ?? "") —\n\(page.text)"
-        }.joined(separator:"\n\n")
+    public var text:String { text(.page) }
+    /// One file and one page: just the text. Otherwise each page starts with a short heading.
+    public func text(_ layout:TextLayout)->String {
+        let shown=pages.filter { !$0.lines.isEmpty }
+        if pages.count == 1 { return pages[0].text(layout) }
+        let files=Set(pages.map(\.sourceName)).count
+        return shown.map { page in
+            let heading=files>1 ? "\(page.sourceName)\(page.page.map { " · Page \($0)" } ?? "")":"Page \(page.page ?? 1)"
+            return "\(heading)\n\n\(page.text(layout))"
+        }.joined(separator:"\n\n\n")
     }
     public var findings:[TextFinding] { pages.flatMap(\.findings) }
     public var foundNothing:Bool { pages.allSatisfy { $0.lines.isEmpty && $0.findings.isEmpty } && errors.isEmpty }
@@ -91,6 +136,8 @@ public enum TextReaderEngine {
         let text=VNRecognizeTextRequest()
         text.recognitionLevel=accurate ? .accurate:.fast;text.usesLanguageCorrection=true
         if #available(macOS 13.0,*) { text.automaticallyDetectsLanguage=true }
+        // The quick read knows only a few languages. Allow all of them, so letters such as ü, ö and é stay.
+        if !accurate,let languages=try? text.supportedRecognitionLanguages(),!languages.isEmpty { text.recognitionLanguages=languages }
         let codes=VNDetectBarcodesRequest()
         // Vision reads transparent pixels as black, so read on white.
         try VNImageRequestHandler(cgImage:onWhite(image)).perform([text,codes]);try token.check()
@@ -119,7 +166,11 @@ public enum TextReaderEngine {
         return detector.matches(in:text,range:NSRange(text.startIndex...,in:text)).compactMap { match in
             guard let range=Range(match.range,in:text) else { return nil }
             let value=String(text[range])
-            if match.resultType == .phoneNumber { return TextFinding(kind:.phone,value:match.phoneNumber ?? value,detail:nil) }
+            if match.resultType == .phoneNumber {
+                // A bare run of digits is more often an ID or account number than a phone number.
+                guard value.contains(where:{ "+()- ./".contains($0) }) else { return nil }
+                return TextFinding(kind:.phone,value:match.phoneNumber ?? value,detail:nil)
+            }
             if match.url?.scheme == "mailto" { return TextFinding(kind:.email,value:value.replacingOccurrences(of:"mailto:",with:""),detail:nil) }
             return TextFinding(kind:.link,value:value,detail:nil)
         }

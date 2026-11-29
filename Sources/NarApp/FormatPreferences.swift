@@ -88,7 +88,7 @@ struct FormatPreferenceItem:Identifiable,Hashable {
     var title:String { switch id { case "gz":return "GZIP";case "md":return "Markdown";case "textclipping":return "Text Clipping";default:return id.uppercased() } }
     var isInputOnly:Bool { ["svg","ppt","xls","rtf","rtfd","textclipping","rar"].contains(id) }
     var isOutputOnly:Bool { FeatureCatalog.conversionMatrix[id] == nil }
-    var compatibilityLabel:String { isInputOnly ? "Nar opens this format. It does not save to it.":isOutputOnly ? "Nar saves to this format. It does not open it.":"Nar opens and saves this format. These defaults apply to every new copy." }
+    var compatibilityLabel:String { isInputOnly ? "Nar opens this format. It does not save to it.":isOutputOnly ? "Nar saves to this format. It does not open it.":"Nar uses these settings every time it converts a file to this format." }
     var symbol:String { switch group { case "Images":return "photo";case "Audio":return "waveform";case "Video":return "film";case "Archives":return "archivebox";case "Spreadsheets":return "tablecells";case "Subtitles":return "captions.bubble";default:return "doc.text" } }
     static let groups:[(String,[String])]=[
         ("Images",["jpg","png","webp","heic","tiff","svg","avif","bmp"]),

@@ -98,7 +98,7 @@ struct WebDownloadView:View {
     var body:some View {
         VStack(alignment:.leading,spacing:0) {
             HStack(spacing:14) {
-                WindowCloseButton().frame(width:24,height:24)
+                WindowCloseButton().frame(width:34,height:34)
                 ZStack {
                     WindowDragRegion()
                     HStack(spacing:12) {

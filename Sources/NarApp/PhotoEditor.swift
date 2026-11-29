@@ -4,10 +4,10 @@ import NarCore
 
 /// The parts of Edit Photo. One is open at a time, and it decides what a drag on the photo does.
 enum PhotoSection:String,CaseIterable,Identifiable {
-    case adjust,crop,markup,redact,background,size
+    case crop,size,adjust,markup,redact,background
     var id:String { rawValue }
     var title:String {
-        switch self { case .adjust:return "Adjust";case .crop:return "Crop";case .markup:return "Mark up";case .redact:return "Redact";case .background:return "Background";case .size:return "Size" }
+        switch self { case .adjust:return "Adjust";case .crop:return "Crop";case .markup:return "Mark up";case .redact:return "Redact";case .background:return "Background";case .size:return "Resize" }
     }
     var symbol:String {
         switch self { case .adjust:return "slider.horizontal.3";case .crop:return "crop";case .markup:return "pencil.tip.crop.circle";case .redact:return "eye.slash";case .background:return "photo.artframe";case .size:return "arrow.up.left.and.arrow.down.right" }
@@ -31,7 +31,7 @@ extension ToolEditor {
     /// Crop, Mark up, Redact and Add BG open Edit Photo at their section when one photo is selected.
     static func editorTool(for tool:ToolKind,inputs:[URL])->(tool:ToolKind,section:PhotoSection?) {
         if let section=PhotoSection.forTool(tool),inputs.count == 1,inputs.first.map({ FileCategory.detect($0) == .image }) == true { return (.editImage,section) }
-        return (tool,tool == .editImage ? .adjust:nil)
+        return (tool,nil)
     }
     var photoEditor:Bool { tool == .editImage }
     var activeSection:PhotoSection? { photoEditor ? section:nil }
@@ -214,14 +214,17 @@ extension ToolEditor {
     }
     var sizeControls:some View {
         VStack(alignment:.leading,spacing:12) {
-            HStack { number("W",value:resizeBinding(width:true));number("H",value:resizeBinding(width:false)) }
+            HStack(spacing:12) {
+                number("W",value:resizeBinding(width:true))
+                number("H",value:resizeBinding(width:false))
+            }
+            Toggle(isOn:Binding(get:{ keepRatio },set:{ value in keepRatio=value;if value { height=max(1,Int((Double(width)*Double(naturalSize.height)/Double(max(1,naturalSize.width))).rounded())) } })) { LText("Keep ratio") }.toggleStyle(.checkbox)
             HStack {
                 ForEach([("50%",0.5),("25%",0.25)],id:\.0) { item in
                     Button { width=max(1,Int(Double(naturalSize.width)*item.1));height=max(1,Int(Double(naturalSize.height)*item.1)) } label:{ Text(verbatim:item.0) }
                 }
                 if resized { Button { width=naturalSize.width;height=naturalSize.height } label:{ LText("Original size") } }
             }
-            LText("The photo keeps its shape.").font(.system(size:11)).foregroundStyle(.secondary)
         }
     }
 }

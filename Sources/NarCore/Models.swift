@@ -199,6 +199,8 @@ public struct OperationOptions: Codable, Sendable {
     public var imageMetadata: ImageMetadataOptions? = nil
     public var redactions: [EditRect] = []
     public var redactionMode: String = "blur"
+    /// 0 is the lightest redaction and 100 the harshest. Nil keeps the former fixed strength.
+    public var redactionStrength: Double? = nil
     public var backgroundColor: String = "#FFFFFF"
     public var padding: Int = 32
     public var cornerRadius: Int = 16

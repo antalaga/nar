@@ -444,12 +444,13 @@ public enum ImageEngine {
             let target=CGRect(x:pixels.minX,y:CGFloat(image.height)-pixels.maxY,width:pixels.width,height:pixels.height)
             // Solid redaction replaces the selected pixels; an editor color's
             // alpha must never blend the original content back into the result.
-            if settings.style == .solid { ctx.setFillColor(try validatedColor(settings.color).copy(alpha:1)!);ctx.fill(target) }
+            let side=Double(min(pixels.width,pixels.height))
+            if settings.style == .solid { ctx.setFillColor(try validatedColor(settings.color).copy(alpha:RedactionStrength.opacity(options.redactionStrength))!);ctx.fill(target) }
             else if let part=image.cropping(to:pixels) {
                 let original=CIImage(cgImage:part),bounds=original.extent
                 let filtered:CIImage
-                if settings.style == .blur { filtered=original.clampedToExtent().applyingFilter("CIGaussianBlur",parameters:[kCIInputRadiusKey:max(1,settings.blurRadius)]).cropped(to:bounds) }
-                else { filtered=original.clampedToExtent().applyingFilter("CIPixellate",parameters:[kCIInputScaleKey:max(2,settings.pixelSize),kCIInputCenterKey:CIVector(x:bounds.midX,y:bounds.midY)]).cropped(to:bounds) }
+                if settings.style == .blur { filtered=original.clampedToExtent().applyingFilter("CIGaussianBlur",parameters:[kCIInputRadiusKey:RedactionStrength.blurRadius(options.redactionStrength,side:side,fallback:max(1,settings.blurRadius))]).cropped(to:bounds) }
+                else { filtered=original.clampedToExtent().applyingFilter("CIPixellate",parameters:[kCIInputScaleKey:RedactionStrength.blockSize(options.redactionStrength,side:side,fallback:max(2,settings.pixelSize)),kCIInputCenterKey:CIVector(x:bounds.midX,y:bounds.midY)]).cropped(to:bounds) }
                 guard let cg=imageContext.createCGImage(filtered,from:bounds) else { throw NarError.failed("Could not render the redaction.") }
                 // Replace the area. Drawing over it would let the original show
                 // through every transparent or translucent filtered pixel.

@@ -99,7 +99,9 @@ struct SettingsView:View {
                             Text("Other app…").tag("choose")
                         }.labelsHidden().frame(maxWidth:240)
                     }
-                    if let app=DefaultApps.url(terminalApplication),!DefaultApps.opensFolders(terminalApplication,at:app) {
+                    if terminalApplication == DefaultApps.termius {
+                        LText("Nar opens a new local terminal in Termius and goes to the folder. This uses the \(WindowManagementController.permissionName) permission.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                    } else if let app=DefaultApps.url(terminalApplication),!DefaultApps.opensFolders(terminalApplication,at:app) {
                         LText("\(DefaultApps.name(terminalApplication)) always starts in your home folder. Nar opens it and copies a cd command: paste it to go to the folder.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                     }
                     HStack {
@@ -190,20 +192,45 @@ struct SettingsView:View {
             Button("Show the welcome tour") { NotificationCenter.default.post(name:.showWelcome,object:nil) }.buttonStyle(NarButtonStyle(.quiet,compact:true))
         }.padding(26).frame(maxWidth:680) }.frame(maxWidth:.infinity)
     }
+    /// Defaults for each file type Nar saves: the quality and options it uses every time you convert to it.
     private var formats:some View {
-        HStack(spacing:0) {
-            VStack(spacing:0) {
-                TextField("Search formats",text:$formatSearch).textFieldStyle(.roundedBorder).padding(12)
-                List(selection:$selectedFormat) {
-                    ForEach(FormatPreferenceItem.groups,id:\.0) { group in
-                        let entries=FormatPreferenceItem.all.filter{$0.group==group.0 && (formatSearch.isEmpty || $0.title.localizedCaseInsensitiveContains(formatSearch) || $0.id.localizedCaseInsensitiveContains(formatSearch))}
-                        if !entries.isEmpty { Section(LocalizedStringKey(group.0)) { ForEach(entries) { item in Text(item.id=="gz" ? "GZIP":item.id.uppercased()).tag(item.id) } } }
+        VStack(alignment:.leading,spacing:0) {
+            NarPageHeading(title:"Formats",subtitle:"Choose how Nar saves each file type when it converts. Pick a format on the left, then set its quality and options. Every later conversion to that format uses them.")
+                .padding(.horizontal,26).padding(.top,6).padding(.bottom,16)
+            HStack(spacing:0) {
+                VStack(spacing:0) {
+                    TextField("Search formats",text:$formatSearch).textFieldStyle(.roundedBorder).padding(12)
+                    ScrollView {
+                        VStack(alignment:.leading,spacing:2) {
+                            ForEach(FormatPreferenceItem.groups,id:\.0) { group in
+                                let entries=FormatPreferenceItem.all.filter{$0.group==group.0 && (formatSearch.isEmpty || $0.title.localizedCaseInsensitiveContains(formatSearch) || $0.id.localizedCaseInsensitiveContains(formatSearch))}
+                                if !entries.isEmpty {
+                                    Text(verbatim:L10n.uppercase(group.0)).font(.system(size:10,weight:.bold,design:.rounded)).tracking(0.9).foregroundStyle(.secondary).padding(.horizontal,10).padding(.top,12).padding(.bottom,4)
+                                    ForEach(entries) { item in formatRow(item) }
+                                }
+                            }
+                        }.padding(.horizontal,8).padding(.bottom,12)
                     }
-                }.listStyle(.sidebar)
-            }.frame(width:154).background(NarPalette.surface)
-            Divider()
-            FormatSettingsDetail(format:FormatPreferenceItem.all.first{$0.id==selectedFormat} ?? FormatPreferenceItem.all[0],preferences:preferences).frame(maxWidth:.infinity,maxHeight:.infinity)
+                }.frame(width:170)
+                Divider()
+                FormatSettingsDetail(format:FormatPreferenceItem.all.first{$0.id==selectedFormat} ?? FormatPreferenceItem.all[0],preferences:preferences).frame(maxWidth:.infinity,maxHeight:.infinity)
+            }.background(NarPalette.surface,in:RoundedRectangle(cornerRadius:14,style:.continuous))
+                .overlay(RoundedRectangle(cornerRadius:14,style:.continuous).strokeBorder(NarPalette.border,lineWidth:1))
+                .padding(.horizontal,26).padding(.bottom,22)
         }
+    }
+    private func formatRow(_ item:FormatPreferenceItem)->some View {
+        let selected=item.id == selectedFormat
+        return Button { selectedFormat=item.id } label:{
+            HStack {
+                Text(verbatim:item.id=="gz" ? "GZIP":item.id.uppercased()).font(.system(size:12,weight:selected ? .semibold:.medium,design:.rounded)).lineLimit(1).minimumScaleFactor(0.75)
+                Spacer()
+                if item.isInputOnly { LText("Opens only").font(.system(size:9)).foregroundStyle(.secondary) }
+            }.padding(.horizontal,10).padding(.vertical,6)
+                .foregroundStyle(selected ? NarPalette.goldInk:Color.primary)
+                .background(selected ? Color.nar.opacity(0.16):Color.clear,in:RoundedRectangle(cornerRadius:8,style:.continuous))
+                .contentShape(RoundedRectangle(cornerRadius:8))
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected:[])
     }
     private func moveWheel(_ index:Int,by step:Int) {
         let target=index+step
@@ -247,8 +274,10 @@ private struct FormatSettingsDetail:View {
     private var hasControls:Bool { hasQuality || hasMetadata || hasAudioBitrate || hasDepth || hasCompression || hasLayout || format.id=="gif" }
     var body:some View {
         ScrollView { VStack(alignment:.leading,spacing:20) {
-            NarPageHeading(title:"\(format.title) \(format.isInputOnly ? "input":"exports")")
-            LText(format.compatibilityLabel).font(.caption).foregroundStyle(.secondary)
+            VStack(alignment:.leading,spacing:6) {
+                LText(format.isInputOnly ? format.title:"Saving as \(format.title)").font(.system(size:20,weight:.bold,design:.rounded)).tracking(-0.4)
+                LText(format.compatibilityLabel).font(.caption).foregroundStyle(.secondary)
+            }
             if format.isInputOnly { Text("Choose an output format in the sidebar to set its defaults.").foregroundStyle(.secondary).padding(.vertical,14) }
             else if hasControls {
                 GroupBox { VStack(alignment:.leading,spacing:18) {

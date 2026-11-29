@@ -104,7 +104,7 @@ extension ToolEditor {
             if let crop=options.crop {
                 VStack(alignment:.leading,spacing:4) {
                     Text(verbatim:"\(Int(crop.width)) × \(Int(crop.height))").font(.system(size:26,weight:.bold,design:.rounded)).tracking(-0.5).monospacedDigit()
-                    LText((tool == .cropImage || photoEditor) && crop.width == workSize.width && crop.height == workSize.height ? "The whole photo. Drag a corner to start.":"Pixels kept").font(.system(size:12)).foregroundStyle(.secondary)
+                    if !photoEditor { LText(tool == .cropImage && crop.width == workSize.width && crop.height == workSize.height ? "The whole photo. Drag a corner to start.":"Pixels kept").font(.system(size:12)).foregroundStyle(.secondary) }
                 }
             }
             PanelSection(title:"Shape") {
@@ -122,7 +122,7 @@ extension ToolEditor {
                 }
             }
             if photoEditor,!fullCrop { Button { aspect="Free";setCrop(EditRect(x:0,y:0,width:workSize.width,height:workSize.height)) } label:{ LText("Keep the whole photo") } }
-            LText(photoEditor ? "Drag inside the frame to move it. Hold Shift to keep the shape.":"Drag inside the frame to move it. Hold Shift to keep the shape. Return saves.").font(.system(size:11)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            if !photoEditor { LText("Drag inside the frame to move it. Hold Shift to keep the shape. Return saves.").font(.system(size:11)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true) }
         }
     }
 
@@ -151,10 +151,11 @@ extension ToolEditor {
             options.imageAdjustments=a
         }
     }
-    /// Width and height that keep the photo's shape.
+    /// Width and height. With Keep ratio on, changing one changes the other.
     func resizeBinding(width isWidth:Bool)->Binding<Int> {
         Binding(get:{ isWidth ? width:height },set:{ value in
             guard value>0 else { return }
+            if !keepRatio { if isWidth { width=value } else { height=value };return }
             let natural=naturalSize,ratio=Double(natural.height)/Double(max(1,natural.width))
             if isWidth { width=value;height=max(1,Int((Double(value)*ratio).rounded())) }
             else { height=value;width=max(1,Int((Double(value)/ratio).rounded())) }
@@ -219,9 +220,8 @@ extension ToolEditor {
                         PaletteButton(label:item.label,symbol:item.symbol,selected:selectedMark == nil && annotationKind == item.kind) { annotationKind=item.kind;canvasSelection=nil }
                     }
                 }
-                LText(selectedMark != nil ? "Drag the mark to move it. Drag a handle to change it. Delete removes it.":[.text,.number,.callout].contains(annotationKind) ? "Click on the photo to add one. Click a mark to change it.":"Drag on the photo to draw. Click a mark to change it.").font(.system(size:11)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             }
-            PanelSection(title:"Color",trailing:selectedMark != nil ? "Selected mark":nil) {
+            PanelSection(title:"Color") {
                 HStack(spacing:2) {
                     ForEach(Self.markColors,id:\.self) { value in
                         Swatch(label:value,selected:hex(markColor.wrappedValue) == value,action:{ markColor.wrappedValue=Color(cgColor:ImageEngine.color(value)) }) { Color(cgColor:ImageEngine.color(value)) }
@@ -296,7 +296,7 @@ extension ToolEditor {
                         if options.imageFrame == nil { guard remove else { return };var f=ImageFrameOptions();f.backgroundColor="#FFFFFF00";f.padding=0;f.shadowRadius=0;f.removeBackground=true;options.imageFrame=f;return }
                         options.imageFrame?.removeBackground=remove
                     }),minimumWidth:100)
-                    if removing { LText(rendering ? "Finding the subject…":"Nar keeps the subject and removes the rest.").font(.system(size:11)).foregroundStyle(.secondary) }
+                    if removing,rendering { LText("Finding the subject…").font(.system(size:11)).foregroundStyle(.secondary) }
                 }
             }
             PanelSection(title:"New background") {
@@ -314,9 +314,6 @@ extension ToolEditor {
                     Button { chooseBackgroundImage() } label:{ Label { LText(options.imageFrame?.backdrop == .image ? "Change image…":"Image…") } icon:{ Image(systemName:"photo") } }
                 }
                 if options.imageFrame?.backdrop == .image { slider("Blur",value:frame(\.backgroundBlur),range:0...60) }
-                if ImageEngine.color(options.imageFrame?.backgroundColor ?? "#FFFFFF").alpha < 1,options.imageFrame?.backdrop == .solid {
-                    LText("Transparent saves as PNG.").font(.system(size:11)).foregroundStyle(.secondary)
-                }
             }
             if photoEditor,options.imageFrame != nil {
                 Button { options.imageFrame=nil;previewError=nil } label:{ Label { LText("No background") } icon:{ Image(systemName:"xmark.circle") } }
@@ -332,7 +329,26 @@ extension ToolEditor {
 
     // MARK: Redact
 
+    static let noneFound:[ImageEngine.RedactionTarget:String]=[.faces:"No faces found.",.sensitive:"No private details found.",.text:"No text found.",.codes:"No codes found."]
+    /// Video: reads frames across the whole video and hides each find for the time it is on screen.
+    func detectInVideo(_ target:ImageEngine.RedactionTarget) {
+        guard let input,readyToApply,!isLoading,detecting == nil,duration>0 else { return }
+        let generation=editorGeneration,token=previewToken,size=imageSize,length=duration
+        detecting=target;detectionNote=nil;previewError=nil;detectProgress=0
+        Task {
+            do {
+                let found=try await Task.detached(priority:.userInitiated) {
+                    try await MediaEngine.detectRedactions(input,target:target,videoSize:size,duration:length,token:token) { value in Task { @MainActor in detectProgress=value } }
+                }.value
+                try checkGeneration(generation,token:token)
+                options.videoRedactions += found;options.redactions += found.map(\.rect)
+                detectionNote=found.isEmpty ? Self.noneFound[target]:found.count == 1 ? "Hid 1 area.":"Hid \(found.count) areas."
+            } catch { if generation==editorGeneration,!token.isCancelled,!(error is CancellationError) { previewError=error.localizedDescription } }
+            if generation==editorGeneration { detecting=nil;detectProgress=nil }
+        }
+    }
     func detect(_ target:ImageEngine.RedactionTarget) {
+        if category == .video { detectInVideo(target);return }
         guard let baseImage,readyToApply,!isLoading,detecting == nil else { return }
         let generation=editorGeneration,token=previewToken,source=baseImage,settings=options,rotated=photoEditor
         detecting=target;detectionNote=nil;previewError=nil
@@ -343,8 +359,7 @@ extension ToolEditor {
                 try checkGeneration(generation,token:token)
                 let added=regions.map(\.rect).filter { !options.redactions.contains($0) }
                 options.redactions += added
-                let none:[ImageEngine.RedactionTarget:String]=[.faces:"No faces found.",.sensitive:"No private details found.",.text:"No text found.",.codes:"No codes found."]
-                detectionNote=added.isEmpty ? none[target]:added.count == 1 ? "Hid 1 area.":"Hid \(added.count) areas."
+                detectionNote=added.isEmpty ? Self.noneFound[target]:added.count == 1 ? "Hid 1 area.":"Hid \(added.count) areas."
             } catch { if generation==editorGeneration,!token.isCancelled { previewError=error.localizedDescription } }
             if generation==editorGeneration { detecting=nil }
         }
@@ -357,6 +372,8 @@ extension ToolEditor {
             }.frame(maxWidth:.infinity)
         }.disabled(detecting != nil)
     }
+    /// Solid starts fully opaque. Blur and pixelate start strong enough to hide text.
+    static func defaultStrength(_ mode:String)->Double { mode == "black" ? 100:70 }
     var redactionControls:some View {
         VStack(alignment:.leading,spacing:26) {
             PanelSection(title:"Find and hide") {
@@ -366,21 +383,23 @@ extension ToolEditor {
                     detectButton(.text,"All text","text.alignleft")
                     detectButton(.codes,"QR and barcodes","qrcode")
                 }
-                LText(detectionNote ?? "Private details are card numbers, emails, phone numbers, addresses and IBANs.").font(.system(size:11)).foregroundStyle(detectionNote == nil ? Color.secondary:NarPalette.goldInk).fixedSize(horizontal:false,vertical:true)
+                if let detectProgress { HStack { ProgressView(value:detectProgress).tint(.nar);Text(detectProgress,format:.percent.precision(.fractionLength(0))).font(.system(size:11).monospacedDigit()).foregroundStyle(.secondary) } }
+                else if let detectionNote { LText(detectionNote).font(.system(size:11)).foregroundStyle(NarPalette.goldInk).fixedSize(horizontal:false,vertical:true) }
             }
             PanelSection(title:"Style") {
-                ChipRow(options:[("black","Solid"),("pixelate","Pixelate"),("blur","Blur")],selection:$options.redactionMode)
+                ChipRow(options:[("black","Solid"),("pixelate","Pixelate"),("blur","Blur")],selection:Binding(get:{ options.redactionMode },set:{ mode in
+                    guard mode != options.redactionMode else { return }
+                    options.redactionMode=mode;options.redactionStrength=Self.defaultStrength(mode)
+                })).help(L10n.text("For text, Solid at full strength is safest. Blur and pixelate can sometimes be reversed."))
+                slider("Strength",value:Binding(get:{ options.redactionStrength ?? Self.defaultStrength(options.redactionMode) },set:{ options.redactionStrength=$0.rounded() }),range:0...100,reset:Self.defaultStrength(options.redactionMode))
                 if options.redactionMode == "black" {
                     HStack(spacing:2) {
                         Swatch(label:"Black",selected:options.backgroundColor.uppercased() != "#FFFFFF",action:{ options.backgroundColor="#000000" }) { Color.black }
                         Swatch(label:"White",selected:options.backgroundColor.uppercased() == "#FFFFFF",action:{ options.backgroundColor="#FFFFFF" }) { Color.white }
                     }
-                } else {
-                    Label { LText("For text, Solid is safest. Blur and pixelate can sometimes be reversed.") } icon:{ Image(systemName:"exclamationmark.shield") }.font(.system(size:11)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                 }
             }
             PanelSection(title:"Areas",trailing:options.redactions.isEmpty ? "None yet":"\(options.redactions.count)") {
-                LText("Drag on the photo to hide an area. Click an area to move or delete it.").font(.system(size:11)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                 HStack {
                     if selectedArea != nil { Button { deleteSelection() } label:{ Label { LText("Delete") } icon:{ Image(systemName:"trash") } }.help(L10n.text("Remove the selected area (Delete)")) }
                     if !photoEditor { Button { if !options.redactions.isEmpty { options.redactions.removeLast() } } label:{ Label { LText("Undo") } icon:{ Image(systemName:"arrow.uturn.backward") } }.help(L10n.text("Remove the last area (⌘Z)")) }
