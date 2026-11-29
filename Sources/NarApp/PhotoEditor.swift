@@ -136,6 +136,7 @@ extension ToolEditor {
     var markKind:ImageAnnotationKind { selectedMark.map { options.imageAnnotations[$0].kind } ?? annotationKind }
     func deleteSelection() {
         if category == .video,let i=selectedArea { removeArea(i);return }
+        if videoEditor,let i=selectedVideoMark { options.videoMarks.remove(at:i);canvasSelection=nil;return }
         if let i=selectedMark { options.imageAnnotations.remove(at:i) }
         else if let i=selectedArea { options.redactions.remove(at:i) }
         canvasSelection=nil

@@ -28,6 +28,8 @@ struct ImageEditPreview:View {
     var annotationSource:CGImage? = nil
     /// Draws the marks over the photo, so moving one follows the pointer at once.
     var liveAnnotations=false
+    /// Only these marks are drawn and can be picked; nil means all. Video marks show only at their times.
+    var visibleAnnotations:Set<Int>?=nil
     var selection:Binding<CanvasSelection?> = .constant(nil)
     /// Darkens the photo outside this area: the crop, while other parts are edited.
     var dimOutside:EditRect? = nil
@@ -88,8 +90,8 @@ struct ImageEditPreview:View {
                     rectangle(r,ratio:ratio,origin:origin,color:active ? redactionColor:.nar,fill:active,handles:true,emphasis:self.selection.wrappedValue == .redaction(i))
                 }
                 if liveAnnotations,let source=annotationSource {
-                    ForEach(Array(annotations.enumerated()),id:\.offset) { _,mark in
-                        AnnotationDraftOverlay(draft:mark,source:source,imageSize:imageSize,origin:origin,ratio:ratio)
+                    ForEach(Array(annotations.enumerated()),id:\.offset) { index,mark in
+                        if visibleAnnotations?.contains(index) ?? true { AnnotationDraftOverlay(draft:mark,source:source,imageSize:imageSize,origin:origin,ratio:ratio) }
                     }
                 }
                 if markingUp,case .annotation(let index)=selection.wrappedValue,annotations.indices.contains(index) { selectionOutline(annotations[index],ratio:ratio,origin:origin) }
@@ -254,7 +256,7 @@ struct ImageEditPreview:View {
             if case .annotation(let i)=selection.wrappedValue,annotations.indices.contains(i),onMoveAnnotation != nil,let grip=grip(annotations[i],point,tolerance:tolerance) {
                 target = .annotation(i,grip);startingRect=annotations[i].rect;startingPoints=annotations[i].points;return
             }
-            if onMoveAnnotation != nil,let i=annotations.indices.reversed().first(where:{ hits(annotations[$0],point,tolerance:tolerance) }) {
+            if onMoveAnnotation != nil,let i=annotations.indices.reversed().first(where:{ (visibleAnnotations?.contains($0) ?? true) && hits(annotations[$0],point,tolerance:tolerance) }) {
                 selection.wrappedValue = .annotation(i);target = .annotation(i,.move);startingRect=annotations[i].rect;startingPoints=annotations[i].points;return
             }
             selection.wrappedValue=nil;target = .new;return

@@ -56,7 +56,8 @@ extension ImageEngine {
     /// Areas to hide: faces, all text, private details in text, or codes.
     public enum RedactionTarget:String,Sendable { case faces,text,sensitive,codes }
 
-    public static func redactionRegions(_ image:CGImage,target:RedactionTarget,padding:Double=0.02) throws -> [DetectedImageRegion] {
+    /// `quick` reads text with the fast recognizer: less exact, but quick enough for many video frames.
+    public static func redactionRegions(_ image:CGImage,target:RedactionTarget,padding:Double=0.02,quick:Bool=false) throws -> [DetectedImageRegion] {
         let bounds=CGRect(x:0,y:0,width:image.width,height:image.height)
         func pixels(_ box:CGRect)->EditRect {
             let r=CGRect(x:box.minX*Double(image.width),y:(1-box.maxY)*Double(image.height),width:box.width*Double(image.width),height:box.height*Double(image.height))
@@ -65,13 +66,17 @@ extension ImageEngine {
         }
         switch target {
         case .faces: return try recognizedRegions(image,faces:true,text:false,padding:padding)
+        case .text where quick:
+            let request=VNRecognizeTextRequest();request.recognitionLevel = .fast;request.usesLanguageCorrection=false
+            try VNImageRequestHandler(cgImage:TextReaderEngine.onWhite(image)).perform([request])
+            return (request.results ?? []).map { DetectedImageRegion(kind:.text,rect:pixels($0.boundingBox),confidence:Double($0.confidence),text:$0.topCandidates(1).first?.string) }
         case .text: return try recognizedRegions(image,faces:false,text:true,padding:padding)
         case .codes:
             let request=VNDetectBarcodesRequest()
             try VNImageRequestHandler(cgImage:TextReaderEngine.onWhite(image)).perform([request])
             return (request.results ?? []).map { DetectedImageRegion(kind:.code,rect:pixels($0.boundingBox),confidence:Double($0.confidence),text:$0.payloadStringValue) }
         case .sensitive:
-            let request=VNRecognizeTextRequest();request.recognitionLevel = .accurate;request.usesLanguageCorrection=false
+            let request=VNRecognizeTextRequest();request.recognitionLevel=quick ? .fast:.accurate;request.usesLanguageCorrection=false
             try VNImageRequestHandler(cgImage:TextReaderEngine.onWhite(image)).perform([request])
             var regions:[DetectedImageRegion]=[]
             for observation in request.results ?? [] {

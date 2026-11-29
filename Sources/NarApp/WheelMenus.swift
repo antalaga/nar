@@ -6,7 +6,7 @@ enum WheelMenus {
     /// Edit Photo has these as sections, so the wheel does not list them again for one photo.
     static let photoSections:Set<ToolKind>=[.annotateImage,.frameImage,.cropImage,.redactImage]
     /// Edit Video has these as sections, so the wheel does not list them again for one video.
-    static let videoSections:Set<ToolKind>=[.trimVideo,.cropVideo,.changeVideoSpeed,.redactVideo]
+    static let videoSections:Set<ToolKind>=[.trimVideo,.cropVideo,.changeVideoSpeed,.redactVideo,.muteVideo]
     static func tools(for urls:[URL])->[ToolKind] {
         var tools=FeatureCatalog.tools(for:urls)
         if tools.contains(.editImage) { tools=tools.filter { !photoSections.contains($0) } }

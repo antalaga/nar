@@ -28,8 +28,8 @@ extension MediaEngine {
         generator.appliesPreferredTrackTransform=true
         // Nearby frames are fine and much faster to read than exact ones, which decode from the last key frame.
         generator.maximumSize=CGSize(width:1920,height:1920)
-        // About two frames a second for faces, one for text, and never more than 240 frames.
-        let step=max(target == .faces ? 0.5:1.0,duration/240)
+        // About two frames a second, and never more than 240 frames.
+        let step=max(0.5,duration/240)
         let times=Array(stride(from:0.0,to:duration,by:step))
         generator.requestedTimeToleranceBefore=CMTime(seconds:step/2,preferredTimescale:600)
         generator.requestedTimeToleranceAfter=CMTime(seconds:step/2,preferredTimescale:600)
@@ -39,7 +39,7 @@ extension MediaEngine {
             try token.check()
             guard let frame=try? generator.copyCGImage(at:CMTime(seconds:time,preferredTimescale:600),actualTime:nil) else { continue }
             let sx=videoSize.width/Double(frame.width),sy=videoSize.height/Double(frame.height)
-            let found=try ImageEngine.redactionRegions(frame,target:target,padding:target == .faces ? 0.18:0.04).map { region in
+            let found=try ImageEngine.redactionRegions(frame,target:target,padding:target == .faces ? 0.18:0.04,quick:true).map { region in
                 EditRect(x:region.rect.x*sx,y:region.rect.y*sy,width:region.rect.width*sx,height:region.rect.height*sy)
             }
             var used=Set<Int>()

@@ -61,4 +61,29 @@ final class EditVideoTests:XCTestCase {
         XCTAssertEqual(info.duration,1.5,accuracy:0.15,"Three seconds kept at twice the speed.")
         XCTAssertFalse(info.hasAudio,"The sound is removed.")
     }
+
+    func testLookMarksAndVolumeExport() throws {
+        var options=OperationOptions();options.outputDirectory=folder
+        var look=VideoLook();look.exposure=0.5;look.saturation=1.4;look.warmth=0.4;look.sharpen=0.5;look.vignette=0.5;options.videoLook=look
+        var arrow=ImageAnnotation(kind:.arrow,rect:EditRect(x:100,y:100,width:200,height:100));arrow.points=[ImagePoint(x:100,y:100),ImagePoint(x:300,y:200)];arrow.color="#FF0000";arrow.strokeWidth=8
+        options.videoMarks=[VideoMark(mark:arrow,start:0,end:4)]
+        options.volume=1.5
+        let out=try XCTUnwrap(MediaEngine.tool(.editVideo,inputs:[video],options:options,token:.init()).first)
+        let info=try MediaEngine.inspect(out)
+        XCTAssertEqual(info.video?.width,640);XCTAssertTrue(info.hasAudio)
+        let mark=try XCTUnwrap(VideoMarkRenderer.image(options.videoMarks[0],videoSize:CGSize(width:640,height:360)))
+        XCTAssertEqual(mark.width,640,"A mark is drawn on a clear picture the size of the video.")
+    }
+
+    func testLivePreviewDrawsAMark() async throws {
+        let asset=AVURLAsset(url:video)
+        var box=ImageAnnotation(kind:.rectangle,rect:EditRect(x:300,y:150,width:120,height:80));box.color="#00FF00";box.strokeWidth=10
+        let settings=VideoPreviewSettings(redactions:[],mode:"solid",strength:nil,color:"#000000",texts:[],videoSize:CGSize(width:640,height:360),marks:[VideoMark(mark:box,start:0,end:4)])
+        let edited=AVAssetImageGenerator(asset:asset),plain=AVAssetImageGenerator(asset:asset)
+        edited.videoComposition=try await VideoPreviewComposer.composition(for:asset,settings:settings)
+        for generator in [plain,edited] { generator.requestedTimeToleranceBefore = .zero;generator.requestedTimeToleranceAfter = .zero }
+        let time=CMTime(seconds:1,preferredTimescale:600)
+        let before=try await plain.image(at:time).image,after=try await edited.image(at:time).image
+        XCTAssertGreaterThan(difference(before,after,CGRect(x:296,y:146,width:128,height:10)),10,"The box edge shows in the preview.")
+    }
 }

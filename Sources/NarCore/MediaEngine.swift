@@ -600,6 +600,16 @@ public enum MediaEngine {
         func next() -> String { count += 1; return "edit\(count)" }
         let mode = options.redactionMode.lowercased() == "black" ? "solid" : options.redactionMode.lowercased()
         guard ["blur", "solid", "pixelate", "pixelated"].contains(mode) else { throw NarError.invalidInput("Choose Solid, Blur, or Pixelate redaction.") }
+        // Light and color first, so hidden areas, marks and text keep their own colors.
+        if let look = options.videoLook, !look.isNeutral {
+            var filters: [String] = []
+            if look.exposure != 0 { filters.append("exposure=exposure=\(decimal(max(-3, min(3, look.exposure))))") }
+            if look.contrast != 1 || look.saturation != 1 { filters.append("eq=contrast=\(decimal(max(0, min(2, look.contrast)))):saturation=\(decimal(max(0, min(3, look.saturation))))") }
+            if look.warmth != 0 { filters.append("colortemperature=temperature=\(Int(6500 - 3000 * max(-1, min(1, look.warmth))))") }
+            if look.sharpen > 0 { filters.append("unsharp=5:5:\(decimal(min(2, look.sharpen)))") }
+            if look.vignette > 0 { filters.append("vignette=angle=\(decimal(0.2 + min(2, look.vignette) * 0.55))") }
+            if !filters.isEmpty { let label = next(); graph.append("[\(previous)]\(filters.joined(separator: ","))[\(label)]"); previous = label }
+        }
         for selection in options.videoRedactions {
             let rect = try redactionPixelRect(selection.rect, width: width, height: height)
             let range = try timeRange(selection.start, selection.end, duration: info.duration)
@@ -619,17 +629,24 @@ public enum MediaEngine {
             previous = label
         }
         var stream = 1
+        func addPicture(_ image: CGImage, x: Int, y: Int, start: Double, end: Double?) throws {
+            let png = folder.appendingPathComponent("layer\(stream).png")
+            guard let destination = CGImageDestinationCreateWithURL(png as CFURL, "public.png" as CFString, 1, nil) else { throw NarError.failed("Could not prepare the overlay.") }
+            CGImageDestinationAddImage(destination, image, nil)
+            guard CGImageDestinationFinalize(destination) else { throw NarError.failed("Could not prepare the overlay.") }
+            inputs += ["-i", png.path]
+            let range = try timeRange(start, end, duration: info.duration), label = next()
+            graph.append("[\(previous)][\(stream):v]overlay=\(x):\(y):enable='between(t,\(decimal(range.0)),\(decimal(range.1)))'[\(label)]")
+            previous = label; stream += 1
+        }
+        for mark in options.videoMarks {
+            guard let image = try VideoMarkRenderer.image(mark, videoSize: CGSize(width: width, height: height)) else { continue }
+            try addPicture(image, x: 0, y: 0, start: mark.start, end: mark.end)
+        }
         for text in options.videoTexts {
             guard let image = VideoTextRenderer.image(text, videoHeight: Double(height)) else { continue }
-            let png = folder.appendingPathComponent("text\(stream).png")
-            guard let destination = CGImageDestinationCreateWithURL(png as CFURL, "public.png" as CFString, 1, nil) else { throw NarError.failed("Could not prepare the text.") }
-            CGImageDestinationAddImage(destination, image, nil)
-            guard CGImageDestinationFinalize(destination) else { throw NarError.failed("Could not prepare the text.") }
-            inputs += ["-i", png.path]
             let origin = VideoTextRenderer.origin(text, imageSize: CGSize(width: image.width, height: image.height), videoSize: CGSize(width: width, height: height))
-            let range = try timeRange(text.start, text.end, duration: info.duration), label = next()
-            graph.append("[\(previous)][\(stream):v]overlay=\(Int(origin.x)):\(Int(origin.y)):enable='between(t,\(decimal(range.0)),\(decimal(range.1)))'[\(label)]")
-            previous = label; stream += 1
+            try addPicture(image, x: Int(origin.x), y: Int(origin.y), start: text.start, end: text.end)
         }
         var chain = ["trim=start=\(decimal(interval.0)):end=\(decimal(interval.1))", "setpts=PTS-STARTPTS"]
         if let crop = options.crop {
@@ -646,6 +663,7 @@ public enum MediaEngine {
         var sound: [String] = ["atrim=start=\(decimal(interval.0)):end=\(decimal(interval.1))", "asetpts=PTS-STARTPTS"]
         if let fade = options.fadeIn, fade.isFinite, fade > 0 { let d = decimal(min(fade, length)); chain.append("fade=t=in:st=0:d=\(d)"); sound.append("afade=t=in:st=0:d=\(d)") }
         if let fade = options.fadeOut, fade.isFinite, fade > 0 { let d = min(fade, length); chain.append("fade=t=out:st=\(decimal(length - d)):d=\(decimal(d))"); sound.append("afade=t=out:st=\(decimal(length - d)):d=\(decimal(d))") }
+        if let volume = options.volume, volume.isFinite, volume >= 0, abs(volume - 1) > 0.001 { sound.append("volume=\(decimal(min(4, volume)))") }
         if abs(options.speed - 1) > 0.0001 { chain.append("setpts=PTS/\(decimal(options.speed))"); sound.append(tempoFilter(options.speed)) }
         chain.append(evenSize(ext))
         graph.append("[\(previous)]\(chain.joined(separator: ","))[vout]")

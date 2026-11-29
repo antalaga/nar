@@ -192,7 +192,12 @@ struct SettingsRoot:View {
         UserDefaults.standard.set(true,forKey:"hasOpened")
         // For checking an editor by hand: --open-tool TOOL FILE...
         if let index=CommandLine.arguments.firstIndex(of:"--open-tool"),index+2<CommandLine.arguments.count,let kind=ToolKind(rawValue:CommandLine.arguments[index+1]) {
-            state.inputs=CommandLine.arguments[(index+2)...].map{URL(fileURLWithPath:$0)};showTool(kind)
+            let files=CommandLine.arguments[(index+2)...].prefix { !$0.hasPrefix("--") }
+            state.inputs=files.map{URL(fileURLWithPath:$0)};showTool(kind)
+            if let smoke=CommandLine.arguments.firstIndex(of:"--video-smoke"),smoke+1<CommandLine.arguments.count {
+                let output=URL(fileURLWithPath:CommandLine.arguments[smoke+1])
+                Task { @MainActor in await VideoSmoke.run(output:output) }
+            }
         }
         if let index=CommandLine.arguments.firstIndex(of:"--open"), index+1<CommandLine.arguments.count {
             state.inputs=CommandLine.arguments[(index+1)...].map{URL(fileURLWithPath:$0)};state.onOpenWheel?()
@@ -315,7 +320,17 @@ struct SettingsRoot:View {
         // Never terminate a conversion before it has committed its results.
         (state.working || toolSetupWorking) ? .terminateCancel:.terminateNow
     }
-    func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool { showSettings();return true }
+    /// A Dock click brings Nar's open windows forward. Settings opens only when no Nar window is open.
+    func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool {
+        let open=NSApp.windows.filter { window in
+            (window.isVisible || window.isMiniaturized) && window.canBecomeMain && (window is ToolPanel || (window.styleMask.contains(.titled) && !(window is NSPanel)))
+        }
+        guard !open.isEmpty else { showSettings();return false }
+        for window in open { if window.isMiniaturized { window.deminiaturize(nil) } else { window.orderFront(nil) } }
+        (open.first { $0.isKeyWindow } ?? open.last)?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps:true)
+        return false
+    }
     func makeWindow<V:View>(title:String,size:NSSize,view:V)->NSWindow {
         let window=NSWindow(contentRect:NSRect(origin:.zero,size:size),styleMask:[.titled,.closable,.miniaturizable,.resizable,.fullSizeContentView],backing:.buffered,defer:false)
         L10n.windowTitle(window,source:title);window.titleVisibility = .hidden;window.titlebarAppearsTransparent=true;window.isReleasedWhenClosed=false;window.contentView=NSHostingView(rootView:view.tint(Color.nar).narLanguage());window.center();fitToScreen(window);return window

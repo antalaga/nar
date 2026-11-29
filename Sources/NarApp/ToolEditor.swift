@@ -191,6 +191,13 @@ struct ToolEditor:View {
             .narAnimation(value:state.working).task(id:loadRevision) { await load() }
             .task(id:renderKey) { await renderPreview() }
             .task(id:previewKey) { await recordHistory() }
+            .onChange(of:"\(options.removeAudio ?? false)\(options.volume ?? 1)\(player.map { "\(ObjectIdentifier($0))" } ?? "")") { _ in if videoEditor { applySoundToPlayer() } }
+            .onAppear {
+                guard EditorProbe.active else { return }
+                EditorProbe.playhead={ playhead }
+                EditorProbe.actions=["play":{ togglePlayback() },"split":{ addSplitPoint() },"frame":{ addSnapshot() }]
+                EditorProbe.values=["splitPoints":{ "\(options.splitPoints)" },"frames":{ "\(options.snapshotTimes)" },"seeking":{ "\(seeking)" },"ready":{ "\(readyToApply) loading \(isLoading)" }]
+            }
             .task(id:LivePreviewKey(settings:previewSettings,player:player.map(ObjectIdentifier.init),processed:processedPlayback,ready:readyToApply)) { await applyLivePreview() }
             .task(id:visualizationKey) { await renderVisualization() }
             .task(id:compressionKey) { await estimateCompression() }
@@ -223,6 +230,8 @@ struct ToolEditor:View {
             case .trim:return "Keep only the part you need."
             case .crop:return "Drag to choose what to keep."
             case .text:return "Add text. Drag it on the video to move it."
+            case .adjust:return "Fix the light and color."
+            case .markup:return "Draw on the video. Each mark shows for a time."
             case .redact:return "Hide faces, text and areas in the video."
             case .speed:return "Make the video faster or slower."
             case .sound:return "Keep or remove the sound."
@@ -667,6 +676,8 @@ struct ToolEditor:View {
                     let prepared=try await withTaskCancellationHandler(operation:{try await MediaPreviewEngine.prepare(input,token:token)},onCancel:{token.cancel()})
                     guard generation==editorGeneration,!token.isCancelled,!Task.isCancelled else { prepared.removeTemporaryFiles();return }
                     player?.pause();if let old=mediaPreviewFolder { try? FileManager.default.removeItem(at:old) };mediaPreviewFolder=prepared.ownedTemporaryDirectory;playbackURL=prepared.playbackURL;playerReachedEnd=false;player=AVPlayer(url:prepared.playbackURL)
+                    // Settle on the first frame, so the picture, the playhead and the controls start in step.
+                    player?.actionAtItemEnd = .pause;seek(0)
                     if category == .audio,tool != .audioToVideo {
                         let peaks=try await Task.detached { try MediaPreviewEngine.waveformPeaks(input,token:token) }.value
                         try checkGeneration(generation,token:token);waveform=peaks
@@ -692,6 +703,8 @@ struct ToolEditor:View {
             if tool == .audioToVideo { width=1920;height=1080;options.backgroundColor="#000000" }
             if tool == .redactVideo || tool == .redactImage || tool == .editImage || tool == .editVideo { options.backgroundColor="#000000";options.redactionMode="black" }
             if tool == .cropVideo { setCrop(EditRect(x:0,y:0,width:imageSize.width,height:imageSize.height)) }
+            // Frames start empty: Add frame puts in the frame at the playhead, the first one too.
+            if tool == .videoSnapshots { options.snapshotTimes=[] }
             if tool == .editImage,section == .crop { setCrop(EditRect(x:0,y:0,width:workSize.width,height:workSize.height)) }
             try checkGeneration(generation,token:token);readyToApply=true
             stableOptions=options;history=[]

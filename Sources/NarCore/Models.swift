@@ -89,6 +89,27 @@ public struct TimeRange: Codable, Sendable, Equatable {
     public var end: Double
     public init(start: Double, end: Double) { self.start=start; self.end=end }
 }
+/// The light and color of a video. Zero (and one for contrast and saturation) leaves the picture as it is.
+public struct VideoLook: Codable, Sendable, Equatable {
+    public var exposure: Double = 0
+    public var contrast: Double = 1
+    public var saturation: Double = 1
+    /// Positive is warmer, negative cooler, from -1 to 1.
+    public var warmth: Double = 0
+    public var sharpen: Double = 0
+    public var vignette: Double = 0
+    public init() {}
+    public var isNeutral: Bool { self == VideoLook() }
+}
+
+/// A drawn mark (arrow, box, circle, pen line…) shown over a video for a time. Its points are in video pixels.
+public struct VideoMark: Codable, Sendable, Equatable {
+    public var mark: ImageAnnotation
+    public var start: Double = 0
+    public var end: Double? = nil
+    public init(mark: ImageAnnotation, start: Double = 0, end: Double? = nil) { self.mark = mark; self.start = start; self.end = end }
+}
+
 /// Text shown over a video for a time. The position is the text's center, from 0 to 1 across and down the picture.
 public struct VideoText: Codable, Sendable, Equatable {
     public var text: String
@@ -222,8 +243,14 @@ public struct OperationOptions: Codable, Sendable {
     public var fadeOut: Double? = nil
     /// Edit Video: leave the sound out.
     public var removeAudio: Bool? = nil
+    /// Edit Video: sound level, where 1 is as recorded and 2 is twice as loud.
+    public var volume: Double? = nil
     /// Edit Video: text shown over the picture.
     public var videoTexts: [VideoText] = []
+    /// Edit Video: drawn marks shown over the picture.
+    public var videoMarks: [VideoMark] = []
+    /// Edit Video: light and color.
+    public var videoLook: VideoLook? = nil
     /// Video frames: "png" (default) or "jpg".
     public var snapshotFormat: String? = nil
     public var backgroundColor: String = "#FFFFFF"

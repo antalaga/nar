@@ -5,13 +5,13 @@ import NarCore
 
 /// The parts of Edit Video. One is open at a time, and it decides what a drag on the video does.
 enum VideoSection:String,CaseIterable,Identifiable {
-    case trim,crop,text,redact,speed,sound
+    case trim,crop,adjust,markup,text,redact,speed,sound
     var id:String { rawValue }
     var title:String {
-        switch self { case .trim:return "Trim";case .crop:return "Crop";case .text:return "Text";case .redact:return "Redact";case .speed:return "Speed";case .sound:return "Sound" }
+        switch self { case .trim:return "Trim";case .crop:return "Crop";case .adjust:return "Adjust";case .markup:return "Mark up";case .text:return "Text";case .redact:return "Redact";case .speed:return "Speed";case .sound:return "Sound" }
     }
     var symbol:String {
-        switch self { case .trim:return "scissors";case .crop:return "crop";case .text:return "textformat";case .redact:return "eye.slash";case .speed:return "speedometer";case .sound:return "speaker.wave.2" }
+        switch self { case .trim:return "scissors";case .crop:return "crop";case .adjust:return "slider.horizontal.3";case .markup:return "pencil.tip.crop.circle";case .text:return "textformat";case .redact:return "eye.slash";case .speed:return "speedometer";case .sound:return "speaker.wave.2" }
     }
     /// The section a single-video tool opens in Edit Video.
     static func forTool(_ tool:ToolKind)->VideoSection? {
@@ -22,17 +22,20 @@ enum VideoSection:String,CaseIterable,Identifiable {
 extension ToolEditor {
     var videoEditor:Bool { tool == .editVideo }
     /// Crop and Redact need the picture as recorded. The other parts show the video turned as it will be saved.
-    var videoShowsTurn:Bool { videoEditor && ![.crop,.redact,.text].contains(videoSection ?? .trim) }
+    var videoShowsTurn:Bool { videoEditor && ![.crop,.redact,.text,.markup].contains(videoSection ?? .trim) }
     var videoEdited:Bool {
         let end=options.end ?? duration
         return options.start>0.001 || end<duration-0.001 || (options.fadeIn ?? 0)>0 || (options.fadeOut ?? 0)>0
             || !fullCrop || options.rotation%360 != 0 || options.flipHorizontal || abs(options.speed-1)>0.0001
             || !options.videoRedactions.isEmpty || options.videoTexts.contains { !$0.text.trimmingCharacters(in:.whitespaces).isEmpty } || options.removeAudio == true
+            || abs((options.volume ?? 1)-1)>0.001 || !options.videoMarks.isEmpty || !(options.videoLook?.isNeutral ?? true)
     }
     var previewSettings:VideoPreviewSettings {
         VideoPreviewSettings(redactions:videoEditor || tool == .redactVideo ? options.videoRedactions:[],mode:options.redactionMode == "black" ? "solid":options.redactionMode,
                              strength:options.redactionStrength,color:options.backgroundColor,texts:videoEditor ? options.videoTexts:[],
-                             videoSize:CGSize(width:imageSize.width,height:imageSize.height))
+                             videoSize:CGSize(width:imageSize.width,height:imageSize.height),look:videoEditor ? options.videoLook:nil,
+                             // While marking up, the marks are drawn over the video, so the preview leaves them out.
+                             marks:videoEditor && videoSection != .markup ? options.videoMarks:[])
     }
     /// Shows hidden areas and text on the playing video, with their real look.
     func applyLivePreview() async {
@@ -40,7 +43,7 @@ extension ToolEditor {
         let settings=previewSettings,generation=editorGeneration
         try? await Task.sleep(nanoseconds:150_000_000)
         guard !Task.isCancelled else { return }
-        if settings.redactions.isEmpty && settings.texts.isEmpty { item.videoComposition=nil;refreshFrame();return }
+        if settings.isEmpty { item.videoComposition=nil;refreshFrame();return }
         guard let composition=try? await VideoPreviewComposer.composition(for:item.asset,settings:settings),!Task.isCancelled,generation==editorGeneration,player?.currentItem === item else { return }
         item.videoComposition=composition
         refreshFrame()
@@ -61,9 +64,11 @@ extension ToolEditor {
             return options.start>0.001 || end<duration-0.001 ? timeLabel(max(0,end-options.start)):""
         case .crop: return fullCrop ? "":"\(Int(options.crop?.width ?? 0)) × \(Int(options.crop?.height ?? 0))"
         case .text: let n=options.videoTexts.count;return n == 0 ? "":n == 1 ? "1 text":"\(n) texts"
+        case .adjust: return options.videoLook?.isNeutral ?? true ? "":"On"
+        case .markup: let n=options.videoMarks.count;return n == 0 ? "":n == 1 ? "1 mark":"\(n) marks"
         case .redact: let n=options.videoRedactions.count;return n == 0 ? "":n == 1 ? "1 area":"\(n) areas"
         case .speed: return abs(options.speed-1)<0.0001 ? "":"\(options.speed.formatted(.number.precision(.fractionLength(0...2))))×"
-        case .sound: return options.removeAudio == true ? "Off":""
+        case .sound: return options.removeAudio == true ? "Off":abs((options.volume ?? 1)-1)>0.001 ? "\(Int(((options.volume ?? 1)*100).rounded()))%":""
         }
     }
     func videoSectionHeader(_ part:VideoSection)->some View {
@@ -102,10 +107,130 @@ extension ToolEditor {
         case .trim: trimVideoControls
         case .crop: cropControls
         case .text: textControls
+        case .adjust: videoAdjustControls
+        case .markup: videoMarkControls
         case .redact: VStack(alignment:.leading,spacing:24) { redactionControls;videoAreaList }
         case .speed: speedControls
         case .sound:
-            ChipRow(options:[(false,"Keep the sound"),(true,"Remove the sound")],selection:Binding(get:{ options.removeAudio == true },set:{ options.removeAudio=$0 ? true:nil }),minimumWidth:120)
+            VStack(alignment:.leading,spacing:16) {
+                ChipRow(options:[(false,"Keep the sound"),(true,"Remove the sound")],selection:Binding(get:{ options.removeAudio == true },set:{ options.removeAudio=$0 ? true:nil }),minimumWidth:120)
+                if options.removeAudio != true {
+                    HStack(spacing:12) {
+                        LText("Volume").font(.system(size:12))
+                        Spacer()
+                        Button { setVolume((options.volume ?? 1)-0.1) } label:{ Image(systemName:"minus").frame(width:18) }.disabled((options.volume ?? 1) <= 0.001).help(L10n.text("Quieter")).accessibilityLabel(L10n.text("Quieter"))
+                        Text(Int(((options.volume ?? 1)*100).rounded()),format:.percent).font(.system(size:15,weight:.semibold).monospacedDigit()).frame(minWidth:54)
+                        Button { setVolume((options.volume ?? 1)+0.1) } label:{ Image(systemName:"plus").frame(width:18) }.disabled((options.volume ?? 1) >= 1.999).help(L10n.text("Louder")).accessibilityLabel(L10n.text("Louder"))
+                    }
+                    if (options.volume ?? 1)>1.001 { LText("The preview plays at 100%. The saved video is louder.").font(.system(size:11)).foregroundStyle(.secondary) }
+                }
+            }
+        }
+    }
+
+    /// Sets the sound level from 0% to 200% in steps of 10%. The player can only play up to 100%.
+    func setVolume(_ value:Double) {
+        let level=min(2,max(0,(value*10).rounded()/10))
+        options.volume=abs(level-1)<0.001 ? nil:level
+        player?.volume=Float(min(1,level))
+    }
+    func applySoundToPlayer() { player?.isMuted=videoEditor && options.removeAudio == true;player?.volume=Float(min(1,options.volume ?? 1)) }
+
+    // MARK: Adjust
+
+    func look<T>(_ key:WritableKeyPath<VideoLook,T>)->Binding<T> {
+        Binding(get:{ (options.videoLook ?? VideoLook())[keyPath:key] },set:{ var value=options.videoLook ?? VideoLook();value[keyPath:key]=$0;options.videoLook=value.isNeutral ? nil:value })
+    }
+    var videoAdjustControls:some View {
+        VStack(alignment:.leading,spacing:20) {
+            PanelSection(title:"Light") {
+                slider("Exposure",value:look(\.exposure),range:-2...2,unit:"EV")
+                slider("Contrast",value:relative(look(\.contrast)),range:-0.8...0.8)
+            }
+            PanelSection(title:"Color") {
+                slider("Saturation",value:relative(look(\.saturation)),range:-1...1)
+                slider("Warmth",value:look(\.warmth),range:-1...1)
+            }
+            PanelSection(title:"Detail") {
+                slider("Sharpen",value:look(\.sharpen),range:0...2)
+                slider("Vignette",value:look(\.vignette),range:0...2)
+            }
+        }
+    }
+
+    // MARK: Mark up
+
+    static let videoMarkTools:[(kind:ImageAnnotationKind,label:String,symbol:String)]=[
+        (.arrow,"Arrow","arrow.up.right"),(.line,"Line","line.diagonal"),(.rectangle,"Box","rectangle"),(.ellipse,"Circle","circle"),
+        (.freehand,"Pen","scribble"),(.highlight,"Highlighter","highlighter"),(.number,"Step number","1.circle")
+    ]
+    var selectedVideoMark:Int? { if case .annotation(let i)=canvasSelection,options.videoMarks.indices.contains(i) { return i };return nil }
+    var videoMarkStyle:ImageAnnotation {
+        var a=ImageAnnotation(kind:annotationKind,rect:.init(x:0,y:0,width:0,height:0));a.color=hex(annotationColor);a.number=options.videoMarks.count+1
+        // Lines scale with the video, so a mark looks the same on a phone video and on 4K.
+        a.strokeWidth=annotationStroke*max(1,min(imageSize.width,imageSize.height)/720);return a
+    }
+    var visibleMarks:Set<Int> { Set(options.videoMarks.indices.filter { i in let m=options.videoMarks[i];return (playhead >= m.start && playhead < (m.end ?? duration)) || selectedVideoMark == i }) }
+    func addVideoMark(_ rect:EditRect,_ points:[ImagePoint]) {
+        guard let draft=AnnotationDrawing.draft(style:videoMarkStyle,points:points) else { return }
+        options.videoMarks.append(VideoMark(mark:draft,start:max(0,min(playhead,duration-0.5)),end:min(duration,playhead+4)))
+        canvasSelection = .annotation(options.videoMarks.count-1)
+    }
+    func placeVideoMark(at point:CGPoint) {
+        guard annotationKind == .number else { return }
+        var mark=videoMarkStyle;let side=max(24,min(imageSize.width,imageSize.height)*0.06)
+        mark.rect=EditRect(x:max(0,min(imageSize.width-side,point.x-side/2)),y:max(0,min(imageSize.height-side,point.y-side/2)),width:side,height:side)
+        options.videoMarks.append(VideoMark(mark:mark,start:max(0,min(playhead,duration-0.5)),end:min(duration,playhead+4)))
+        canvasSelection = .annotation(options.videoMarks.count-1)
+    }
+    var videoMarkOverlay:some View {
+        ImageEditPreview(image:nil,imageSize:CGSize(width:imageSize.width*pixelAspect,height:imageSize.height),crop:nil,redactions:[],annotations:options.videoMarks.map(\.mark),
+            onStroke:addVideoMark,onMoveAnnotation:{ i,r,points in guard options.videoMarks.indices.contains(i) else { return };options.videoMarks[i].mark.rect=r;options.videoMarks[i].mark.points=points },
+            annotationStyle:videoMarkStyle,annotationSource:Self.blankSource,liveAnnotations:true,visibleAnnotations:visibleMarks,selection:$canvasSelection,
+            dimOutside:!fullCrop ? options.crop:nil,onPlace:placeVideoMark,catchesEvents:false) { _ in }
+    }
+    static let blankSource:CGImage={ CGContext(data:nil,width:2,height:2,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()! }()
+    var videoMarkColor:Binding<Color> {
+        Binding(get:{ selectedVideoMark.map { Color(cgColor:ImageEngine.color(options.videoMarks[$0].mark.color)) } ?? annotationColor },
+                set:{ annotationColor=$0;if let i=selectedVideoMark { options.videoMarks[i].mark.color=hex($0) } })
+    }
+    var videoMarkControls:some View {
+        VStack(alignment:.leading,spacing:20) {
+            PanelSection(title:"Tool") {
+                LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:6),count:4),spacing:6) {
+                    ForEach(Self.videoMarkTools,id:\.label) { item in
+                        PaletteButton(label:item.label,symbol:item.symbol,selected:selectedVideoMark == nil && annotationKind == item.kind) { annotationKind=item.kind;canvasSelection=nil }
+                    }
+                }
+            }
+            PanelSection(title:"Color") {
+                HStack(spacing:2) {
+                    ForEach(Self.markColors,id:\.self) { value in
+                        Swatch(label:value,selected:hex(videoMarkColor.wrappedValue) == value,action:{ videoMarkColor.wrappedValue=Color(cgColor:ImageEngine.color(value)) }) { Color(cgColor:ImageEngine.color(value)) }
+                    }
+                }
+            }
+            if annotationKind != .number || selectedVideoMark != nil {
+                PanelSection(title:"Size") { slider("Size",value:$annotationStroke,range:1...20,unit:"px",reset:3) }
+            }
+            if !options.videoMarks.isEmpty {
+                PanelSection(title:"Marks",trailing:"\(options.videoMarks.count)") {
+                    ForEach(Array(options.videoMarks.enumerated()),id:\.offset) { index,mark in
+                        let selected=selectedVideoMark == index
+                        HStack(spacing:6) {
+                            Image(systemName:Self.videoMarkTools.first { $0.kind == mark.mark.kind }?.symbol ?? "pencil").frame(width:18)
+                            Text(verbatim:"\(timeLabel(mark.start)) – \(timeLabel(mark.end ?? duration))").font(.system(size:11).monospacedDigit())
+                            Spacer(minLength:4)
+                            Button { options.videoMarks[index].start=min(playhead,(mark.end ?? duration)-0.1) } label:{ Image(systemName:"arrow.right.to.line") }.help(L10n.text("Start at the playhead"))
+                            Button { options.videoMarks[index].end=max(playhead,mark.start+0.1) } label:{ Image(systemName:"arrow.left.to.line") }.help(L10n.text("End at the playhead"))
+                            Button { options.videoMarks.remove(at:index);canvasSelection=nil } label:{ Image(systemName:"trash") }.help(L10n.text("Remove this mark"))
+                        }.buttonStyle(NarButtonStyle(.quiet,compact:true)).padding(.horizontal,8).padding(.vertical,4)
+                            .foregroundStyle(selected ? NarPalette.goldInk:Color.primary)
+                            .background(selected ? Color.nar.opacity(0.14):NarPalette.surface,in:RoundedRectangle(cornerRadius:9,style:.continuous))
+                            .contentShape(Rectangle()).onTapGesture { canvasSelection = .annotation(index);seek(mark.start) }
+                    }
+                }
+            }
         }
     }
 

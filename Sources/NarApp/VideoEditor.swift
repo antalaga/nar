@@ -29,9 +29,12 @@ extension ToolEditor {
                 Color.black
                 if let player {
                     VideoLayerView(player:player,rotation:stageRotation,flip:stageFlip,onTime:updatePlayhead,onPlayback:{isPlaying=$0}).id(ObjectIdentifier(player))
+                    // A click on the picture plays or pauses, where nothing else uses the click.
+                    Color.clear.contentShape(Rectangle()).onTapGesture { togglePlayback() }.accessibilityHidden(true)
                     if !processedPlayback,stageRotation == 0,!stageFlip {
                         if overlayCrop || overlayAreas { videoOverlay }
                         if videoEditor,videoSection == .text { textOverlay(fit:fit,origin:origin) }
+                        if videoEditor,videoSection == .markup { videoMarkOverlay }
                     }
                 } else { ProgressView().controlSize(.small).tint(.white).frame(maxWidth:.infinity,maxHeight:.infinity) }
                 if processedPlayback {
@@ -128,12 +131,24 @@ extension ToolEditor {
     @ViewBuilder func editVideoTimeline(source:URL)->some View {
         let end=options.end ?? duration
         VStack(alignment:.leading,spacing:6) {
-            if videoSection == .trim || videoSection == nil || videoSection == .speed || videoSection == .sound || videoSection == .crop {
+            if [.trim,.speed,.sound,.crop,.adjust].contains(videoSection ?? .trim) {
                 MediaTimeRangeLane(duration:duration,current:playhead,ranges:[TimeRange(start:options.start,end:end)],label:"Keep",source:source,thumbnails:true,onSeek:seek,onChange:{_,range in setTrimRange(range)})
             } else {
                 VideoPointTimeline(source:source,duration:duration,current:playhead,points:[],onSeek:seek,onChange:{_,_ in })
             }
             if videoSection == .redact,!options.videoRedactions.isEmpty { areaLanes }
+            if videoSection == .markup,!options.videoMarks.isEmpty {
+                ScrollView {
+                    VStack(spacing:4) {
+                        ForEach(Array(options.videoMarks.enumerated()),id:\.offset) { i,mark in
+                            HStack(spacing:8) {
+                                Image(systemName:"pencil.tip").font(.system(size:10)).foregroundStyle(selectedVideoMark == i ? NarPalette.goldInk:Color.secondary).frame(width:18)
+                                MediaTimeRangeLane(duration:duration,current:playhead,ranges:[TimeRange(start:mark.start,end:mark.end ?? duration)],label:"",onSeek:seek,onChange:{_,range in guard options.videoMarks.indices.contains(i) else { return };options.videoMarks[i].start=range.start;options.videoMarks[i].end=range.end})
+                            }.contentShape(Rectangle()).onTapGesture { canvasSelection = .annotation(i) }
+                        }
+                    }
+                }.frame(maxHeight:120)
+            }
             if videoSection == .text,!options.videoTexts.isEmpty {
                 ScrollView {
                     VStack(spacing:4) {
@@ -250,7 +265,6 @@ extension ToolEditor {
                 LText("New length \(timeLabel(duration/max(0.05,options.speed)))").font(.system(size:12)).foregroundStyle(.secondary)
             }
             PanelSection(title:"Speed") {
-                ChipRow(options:[(0.25,"0.25×"),(0.5,"0.5×"),(1.0,"1×"),(1.5,"1.5×"),(2.0,"2×"),(4.0,"4×")],selection:Binding(get:{ options.speed },set:{ setSpeed($0) }),minimumWidth:52)
                 slider("Playback speed",value:Binding(get:{ options.speed },set:{ setSpeed(($0*20).rounded()/20) }),range:0.25...4,unit:"×")
             }
         }
