@@ -218,7 +218,7 @@ struct ToolEditor:View {
             guard !cropInteracting,let crop=options.crop else { return false }
             let minSide=tool == .cropVideo ? MediaEngine.minimumVideoCropSide:1
             return crop.x>=0 && crop.y>=0 && crop.width>=minSide && crop.height>=minSide && crop.x+crop.width<=imageSize.width && crop.y+crop.height<=imageSize.height
-        case .removeMetadata where isGIFMetadata:return metadataRemoveAll
+        case .removeMetadata where isGIFMetadata && inputs.count == 1:return metadataRemoveAll
         case .splitVideo:return (!options.splitPoints.isEmpty || options.equalClips != nil) && options.discardedClips.count<splitIntervals.count
         case .videoSnapshots:return !options.snapshotTimes.isEmpty
         case .annotateImage:return !options.imageAnnotations.isEmpty
@@ -619,6 +619,47 @@ struct ToolEditor:View {
     }
     var metadataControls:some View {
         VStack(alignment:.leading,spacing:12) {
+            metadataSummary
+            if inputs.count>1 { batchMetadataControls } else { singleMetadataControls }
+        }
+    }
+    static let sizeFormatter:ByteCountFormatter = { let f=ByteCountFormatter();f.countStyle = .file;return f }()
+    func fileBytes(_ url:URL)->Int64 { Int64((try? url.resolvingSymlinksInPath().resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0) }
+    func sizeText(_ bytes:Int64)->String { Self.sizeFormatter.string(fromByteCount:bytes) }
+    var metadataSummary:some View {
+        let facts:[(String,String)]={
+            var rows:[(String,String)]=[(inputs.count>1 ? "Total size":"Size",sizeText(totalInputBytes))]
+            if inputs.count>1 { rows.append(("Files","\(inputs.count)")) }
+            else {
+                if let w=metadata["PixelWidth"] ?? metadata["{Exif}.PixelXDimension"],let h=metadata["PixelHeight"] ?? metadata["{Exif}.PixelYDimension"] { rows.append(("Dimensions","\(w) × \(h)")) }
+                rows.append(("Type",inputExtension.uppercased()))
+                if !metadata.isEmpty { rows.append(("Fields","\(metadata.count)")) }
+            }
+            return rows
+        }()
+        return HStack(alignment:.top,spacing:22) {
+            ForEach(facts,id:\.0) { fact in
+                VStack(alignment:.leading,spacing:3) {
+                    Text(verbatim:L10n.uppercase(fact.0)).font(.system(size:9,weight:.bold,design:.rounded)).tracking(0.8).foregroundStyle(.secondary)
+                    Text(verbatim:fact.1).font(.system(size:fact.0.hasSuffix("size") || fact.0 == "Size" ? 22:15,weight:.semibold,design:.rounded))
+                }
+            }
+            Spacer(minLength:0)
+        }.padding(16).frame(maxWidth:.infinity,alignment:.leading).background(NarPalette.sand.opacity(0.6),in:RoundedRectangle(cornerRadius:14)).accessibilityElement(children:.combine)
+    }
+    var batchMetadataControls:some View {
+        VStack(alignment:.leading,spacing:10) {
+            Text("Nar removes all metadata from every file and saves copies. The content stays the same.").font(.callout).foregroundStyle(.secondary)
+            LText("FILES").font(.system(size:10,weight:.bold,design:.rounded)).tracking(0.8).foregroundStyle(.secondary)
+            ForEach(inputs,id:\.self) { url in
+                HStack { Image(systemName:"doc").foregroundStyle(.secondary);Text(url.lastPathComponent).lineLimit(1).truncationMode(.middle);Spacer();Text(verbatim:sizeText(fileBytes(url))).font(.caption).foregroundStyle(.secondary) }.font(.system(size:12))
+            }
+        }
+    }
+    var singleMetadataControls:some View {
+        VStack(alignment:.leading,spacing:12) {
+            if metadata.isEmpty { Text("This file has no readable metadata.").font(.callout).foregroundStyle(.secondary) }
+            else { Text(metadataRemoveAll ? "All metadata will be removed.":removedCount>0 ? "\(removedCount) of \(originalMetadata.count) fields will be removed. Edit a value or tap the minus to remove a field.":"Edit a value or tap the minus to remove a field. Fields without a minus are file facts and stay.").font(.caption).foregroundStyle(.secondary) }
             TextField("Search metadata",text:$metadataSearch)
             ForEach(metadataGroups,id:\.self) { group in
                 VStack(alignment:.leading,spacing:8) {
@@ -639,6 +680,7 @@ struct ToolEditor:View {
             if category == .image { Button("Read QR Codes") { if let input { qrResults=(try? ImageEngine.qrCodes(input)) ?? [] } };ForEach(qrResults,id:\.self) { Text($0).textSelection(.enabled) } }
         }
     }
+    var removedCount:Int { originalMetadata.keys.filter{metadata[$0]==nil}.count }
     var visibleMetadata:[String] { metadata.keys.sorted().filter{metadataSearch.isEmpty || $0.localizedCaseInsensitiveContains(metadataSearch) || (metadata[$0] ?? "").localizedCaseInsensitiveContains(metadataSearch)} }
     var metadataGroups:[String] { Array(Set(visibleMetadata.map(metadataGroup))).sorted() }
     func metadataGroup(_ key:String)->String { if let separator=key.firstIndex(of:category == .image ? ".":":") { return String(key[..<separator]) };return category == .pdf ? "Document":"File" }
@@ -751,7 +793,7 @@ struct ToolEditor:View {
                     }
                 }
             }
-            if tool == .removeMetadata {
+            if tool == .removeMetadata,inputs.count == 1 {
                 let loaded:[String:String]
                 if usesImageMetadata { loaded=try await Task.detached { try ImageEngine.readMetadata(input,token:token) }.value }
                 else if category == .pdf { let pdf=try PDFEngine.open(input);var values:[String:String]=[:];for (key,value) in pdf.documentAttributes ?? [:] { values[String(describing:key)]=String(describing:value) };loaded=values }
@@ -807,7 +849,9 @@ struct ToolEditor:View {
             applied.metadata=metadata
             if !usesImageMetadata && (category == .audio || category == .video) { for key in originalMetadata.keys where metadata[key]==nil { applied.metadata[key]="" } }
             applied.metadataRemoveAll=metadataRemoveAll
-            if usesImageMetadata { var edit=ImageMetadataOptions();edit.removeAll=metadataRemoveAll;edit.updates=metadata.filter{originalMetadata[$0.key] != $0.value};edit.removals=metadataRemoveAll ? []:originalMetadata.keys.filter{metadata[$0]==nil};applied.imageMetadata=edit }
+            if inputs.count>1 { applied.metadata=[:];applied.metadataRemoveAll=true }
+            if inputs.count>1 { var edit=ImageMetadataOptions();edit.removeAll=true;applied.imageMetadata=edit }
+            else if usesImageMetadata { var edit=ImageMetadataOptions();edit.removeAll=metadataRemoveAll;edit.updates=metadata.filter{originalMetadata[$0.key] != $0.value};edit.removals=metadataRemoveAll ? []:originalMetadata.keys.filter{metadata[$0]==nil};applied.imageMetadata=edit }
         }
         previewError=nil;state.execute(.tool(tool),options:applied,inputs:inputs)
     }
