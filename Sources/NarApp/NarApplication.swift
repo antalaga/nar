@@ -143,6 +143,11 @@ struct SettingsRoot:View {
         UserDefaults.standard.register(defaults:["enabled":true,"reveal":true,"sound":true,"convertKey":"shift","toolsKey":"command","actionsKey":"control","wheelScale":1.0,"windowManagementEnabled":true])
         // Settings left behind by removed switches would otherwise apply with no way to change them.
         for key in ["reduceAnimations","hiddenStatusMenuItems","history"] { UserDefaults.standard.removeObject(forKey:key) }
+        // The wheel color setting became the app color. Keep a color picked before.
+        if UserDefaults.standard.string(forKey:NarAccent.key) == nil,let old=UserDefaults.standard.string(forKey:"wheelColor"),
+           let hex=["nar":"#ED665E","ocean":"#4085ED","forest":"#3DA86B","violet":"#8F66E6","amber":"#F59E2E","graphite":"#6B7079"][old] {
+            UserDefaults.standard.set(hex,forKey:NarAccent.key);UserDefaults.standard.removeObject(forKey:"wheelColor")
+        }
         let mainMenu=NSMenu();let appMenu=NSMenu()
         // Nar's only window is Settings; the wheel does the work.
         appMenu.addItem(withTitle:"Settings…",action:#selector(showSettings),keyEquivalent:",")
@@ -190,6 +195,17 @@ struct SettingsRoot:View {
             if UserDefaults.standard.bool(forKey:"hasCompletedWelcome") { showSettings() } else { showWelcome() }
         }
         UserDefaults.standard.set(true,forKey:"hasOpened")
+        // Self-test for the Settings window size: --settings-smoke OUT.txt
+        if let index=CommandLine.arguments.firstIndex(of:"--settings-smoke"),index+1<CommandLine.arguments.count {
+            let output=URL(fileURLWithPath:CommandLine.arguments[index+1])
+            showSettings();state.settingsSection = .formats
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds:1_500_000_000)
+                let frame=settings?.frame ?? .zero,screen=settings?.screen?.visibleFrame ?? .zero
+                try? Data("window \(Int(frame.width))x\(Int(frame.height)) screen \(Int(screen.width))x\(Int(screen.height)) fits \(screen.contains(frame))".utf8).write(to:output)
+                NSApp.terminate(nil)
+            }
+        }
         // Self-test for Save page as PDF: --page-pdf-smoke URL OUT.pdf
         if let index=CommandLine.arguments.firstIndex(of:"--page-pdf-smoke"),index+2<CommandLine.arguments.count,let url=URL(string:CommandLine.arguments[index+1]) {
             let output=URL(fileURLWithPath:CommandLine.arguments[index+2])
@@ -342,7 +358,10 @@ struct SettingsRoot:View {
     }
     func makeWindow<V:View>(title:String,size:NSSize,view:V)->NSWindow {
         let window=NSWindow(contentRect:NSRect(origin:.zero,size:size),styleMask:[.titled,.closable,.miniaturizable,.resizable,.fullSizeContentView],backing:.buffered,defer:false)
-        L10n.windowTitle(window,source:title);window.titleVisibility = .hidden;window.titlebarAppearsTransparent=true;window.isReleasedWhenClosed=false;window.contentView=NSHostingView(rootView:view.tint(Color.nar).narLanguage());window.center();fitToScreen(window);return window
+        L10n.windowTitle(window,source:title);window.titleVisibility = .hidden;window.titlebarAppearsTransparent=true;window.isReleasedWhenClosed=false
+        // The window keeps its own size; long content scrolls inside it instead of pushing the window off the screen.
+        let hosting=NSHostingView(rootView:view.tint(Color.nar).narLanguage());hosting.sizingOptions=[]
+        window.contentView=hosting;window.center();fitToScreen(window);return window
     }
     func makeToolWindow<V:View>(title:String,size:NSSize,view:V)->NSWindow {
         let window=ToolPanel(contentRect:NSRect(origin:.zero,size:size),styleMask:[.borderless,.closable,.resizable],backing:.buffered,defer:false)

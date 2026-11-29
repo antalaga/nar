@@ -97,4 +97,12 @@ final class WebMediaDragPayloadTests:XCTestCase {
         XCTAssertNil(WebMediaDragPayload.parse(urls:[],html:["<div title='<video src=https://evil.example/x.mp4 >'>t</div>"]))
         XCTAssertNil(WebMediaDragPayload.parse(urls:[],html:["<div title=\"<img src='https://evil.example/x.jpg'>"]))
     }
+
+    func testAVideoInAPlaylistKeepsItsList() {
+        let page=WebMediaDragPayload.parse(urls:["https://www.youtube.com/watch?v=BaW_jenozKc&list=PLbpi6ZahtOH6Blw3RGYpWkSByi_T7Rygb&index=2"])?.primaryURL
+        XCTAssertEqual(page?.absoluteString,"https://www.youtube.com/watch?v=BaW_jenozKc&list=PLbpi6ZahtOH6Blw3RGYpWkSByi_T7Rygb")
+        XCTAssertTrue(WebDownloadEngine.looksLikePlaylist(page!))
+        let mix=WebMediaDragPayload.parse(urls:["https://www.youtube.com/watch?v=BaW_jenozKc&list=RDBaW_jenozKc"])?.primaryURL
+        XCTAssertEqual(mix?.absoluteString,"https://www.youtube.com/watch?v=BaW_jenozKc","An endless mix is not a playlist.")
+    }
 }

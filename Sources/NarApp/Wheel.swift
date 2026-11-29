@@ -132,16 +132,16 @@ final class WheelView:NSView {
     override func draw(_ dirtyRect:NSRect) {
         if labelBounds != bounds { labelLayouts.removeAll();labelBounds=bounds }
         let solid=UserDefaults.standard.string(forKey:"conversionFanTheme")=="metallic"
-        let palette=WheelColor.current
+
         let backdrop=NSBezierPath(ovalIn:bounds.insetBy(dx:bounds.width*0.035,dy:bounds.height*0.035));NSColor.windowBackgroundColor.withAlphaComponent(0.22).setFill();backdrop.fill()
         NSColor.gray.withAlphaComponent(0.17).setStroke();backdrop.lineWidth=0.7;backdrop.stroke()
         for (i,item) in items.enumerated() {
             let path=petal(i)
-            if solid,selected != i,let gradient=NSGradient(starting:palette.tint.start,ending:palette.tint.end) { gradient.draw(in:path,angle:90) }
-            else if selected==i,let gradient=NSGradient(starting:palette.highlight.start,ending:palette.highlight.end) { gradient.draw(in:path,angle:80) }
+            if solid,selected != i,let gradient=NSGradient(starting:WheelColor.tint.start,ending:WheelColor.tint.end) { gradient.draw(in:path,angle:90) }
+            else if selected==i,let gradient=NSGradient(starting:WheelColor.highlight.start,ending:WheelColor.highlight.end) { gradient.draw(in:path,angle:80) }
             else { NSColor.controlBackgroundColor.withAlphaComponent(0.88).setFill();path.fill() }
             NSColor.gray.withAlphaComponent(0.24).setStroke();path.lineWidth=0.7;path.stroke()
-            let foreground=selected==i || solid ? palette.ink:NSColor.labelColor
+            let foreground=selected==i || solid ? WheelColor.ink:NSColor.labelColor
             let scale=min(bounds.width,bounds.height)/320
             let source=item.symbol.flatMap { NSImage(systemSymbolName:$0,accessibilityDescription:item.title) }
             let baseFont=NSFont.systemFont(ofSize:(source == nil ? 13:9.5)*scale,weight:.semibold)

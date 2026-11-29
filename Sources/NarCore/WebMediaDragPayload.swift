@@ -72,7 +72,12 @@ public struct WebMediaDragPayload:Equatable,Sendable {
     private static func validID(_ id:String?,length:ClosedRange<Int>)->String? {
         guard let id,length.contains(id.utf8.count),id.utf8.allSatisfy({(65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0==45 || $0==95}) else { return nil };return id
     }
-    private static func youtubePage(_ id:String)->URL { URL(string:"https://www.youtube.com/watch?v=\(id)")! }
+    private static func youtubePage(_ id:String,list:String?=nil)->URL {
+        // A video inside a playlist keeps its list, so the download window can offer the whole playlist.
+        // Only real playlists: YouTube also puts feed names and endless mixes (RD…) in list=.
+        if let list=validID(list,length:13...64),["PL","OL","UU","FL"].contains(where:{ list.hasPrefix($0) }) { return URL(string:"https://www.youtube.com/watch?v=\(id)&list=\(list)")! }
+        return URL(string:"https://www.youtube.com/watch?v=\(id)")!
+    }
     private static func youtubePageFromThumbnail(_ url:URL)->URL? {
         let host=url.host?.lowercased() ?? "",parts=url.path.split(separator:"/").map(String.init)
         guard host=="img.youtube.com" || host=="ytimg.com" || host.hasSuffix(".ytimg.com"),parts.count>=3,
@@ -84,7 +89,7 @@ public struct WebMediaDragPayload:Equatable,Sendable {
     }
     private static func videoPage(_ url:URL)->URL? {
         guard url.port==nil || url.port==443 || url.port==80 else { return nil }
-        if let id=youtubeID(url) { return youtubePage(id) }
+        if let id=youtubeID(url) { return youtubePage(id,list:URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems?.first { $0.name == "list" }?.value) }
         let host=url.host?.lowercased() ?? "",parts=url.path.split(separator:"/").map(String.init)
         guard ["instagram.com","www.instagram.com","m.instagram.com"].contains(host) else { return nil }
         // Profile grids include the username before /reel/; share URLs omit it.

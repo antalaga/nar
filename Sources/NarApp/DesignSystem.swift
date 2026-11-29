@@ -2,29 +2,54 @@ import AppKit
 import SwiftUI
 
 // One shared visual language, with native light/dark appearance and motion preferences.
-enum NarPalette {
-    /// Light, soft pomegranate tones for the light appearance; deep wine tones for dark mode.
-    static func adaptive(_ light:(Double,Double,Double),_ dark:(Double,Double,Double),alpha:Double=1)->NSColor {
+/// The one color the person chooses. The whole app and the wheel take their tones from it.
+enum NarAccent {
+    static let key="accentColor"
+    static let presets:[(name:String,hex:String)]=[("Pomegranate","#ED665E"),("Ocean","#4085ED"),("Forest","#3DA86B"),("Violet","#8F66E6"),("Amber","#F59E2E"),("Graphite","#6B7079")]
+    static var hex:String { UserDefaults.standard.string(forKey:key) ?? presets[0].hex }
+    /// Hue, saturation and brightness of the chosen color.
+    static var hsb:(h:CGFloat,s:CGFloat,b:CGFloat) {
+        let color=(NSColor(cgColor:parse(hex)) ?? .systemRed).usingColorSpace(.sRGB) ?? .systemRed
+        var h:CGFloat=0,s:CGFloat=0,b:CGFloat=0,a:CGFloat=0;color.getHue(&h,saturation:&s,brightness:&b,alpha:&a)
+        return (h,s,b)
+    }
+    static func parse(_ hex:String)->CGColor {
+        var value=hex.trimmingCharacters(in:.whitespaces);if value.hasPrefix("#") { value.removeFirst() }
+        guard value.count == 6,let n=UInt32(value,radix:16) else { return CGColor(srgbRed:0.93,green:0.40,blue:0.37,alpha:1) }
+        return CGColor(srgbRed:CGFloat((n>>16)&255)/255,green:CGFloat((n>>8)&255)/255,blue:CGFloat(n&255)/255,alpha:1)
+    }
+    /// A tone of the accent. Saturation follows the accent's own, so a gray accent gives gray tones.
+    static func tone(_ s:CGFloat,_ b:CGFloat,alpha:CGFloat=1)->NSColor {
+        let accent=hsb,factor=min(1,accent.s/0.6)
+        return NSColor(hue:accent.h,saturation:min(1,s*factor),brightness:b,alpha:alpha)
+    }
+    static func adaptive(_ light:(CGFloat,CGFloat),_ dark:(CGFloat,CGFloat),alpha:CGFloat=1)->NSColor {
         NSColor(name:nil) { appearance in
-            let rgb=appearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua ? dark:light
-            return NSColor(srgbRed:rgb.0,green:rgb.1,blue:rgb.2,alpha:alpha)
+            let pair=appearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua ? dark:light
+            return tone(pair.0,pair.1,alpha:alpha)
         }
     }
-    static let canvas=Color(nsColor:adaptive((1.0,0.985,0.982),(0.130,0.070,0.065)))
-    static let surface=Color(nsColor:adaptive((1.0,0.999,0.998),(0.200,0.100,0.095),alpha:0.92))
-    static let inset=Color(nsColor:adaptive((0.994,0.960,0.955),(0.165,0.085,0.080)))
-    static let forest=Color(nsColor:adaptive((0.72,0.14,0.15),(1.0,0.68,0.64)))
-    static let sand=Color(nsColor:adaptive((0.997,0.927,0.917),(0.310,0.140,0.130)))
-    static let sage=Color(nsColor:adaptive((0.996,0.918,0.908),(0.310,0.130,0.125),alpha:0.9))
-    static let border=Color(red:0.85,green:0.22,blue:0.20).opacity(0.11)
-    static let gold=NSColor(srgbRed:0.93,green:0.40,blue:0.37,alpha:1)
-    static let ink=NarArtwork.ink
-    static let goldInk=Color(nsColor:adaptive((0.68,0.12,0.13),(1.0,0.66,0.62)))
-    static let buttonInk=Color(red:0.50,green:0.07,blue:0.09)
-    static let goldStart=Color(red:1.0,green:0.77,blue:0.73)
-    static let goldEnd=Color(red:1.0,green:0.89,blue:0.87)
+    static var color:NSColor { NSColor(cgColor:parse(hex)) ?? .systemRed }
 }
-extension Color { static let nar=Color(nsColor:NarPalette.gold) }
+
+// One shared visual language, with native light/dark appearance and motion preferences.
+// Every tone comes from the chosen accent, so changing it recolors the app and the wheel together.
+enum NarPalette {
+    static var canvas:Color { Color(nsColor:NarAccent.adaptive((0.018,1.0),(0.5,0.13))) }
+    static var surface:Color { Color(nsColor:NarAccent.adaptive((0.002,1.0),(0.52,0.20),alpha:0.92)) }
+    static var inset:Color { Color(nsColor:NarAccent.adaptive((0.045,0.994),(0.52,0.165))) }
+    static var forest:Color { Color(nsColor:NarAccent.adaptive((0.80,0.72),(0.36,1.0))) }
+    static var sand:Color { Color(nsColor:NarAccent.adaptive((0.08,0.997),(0.58,0.31))) }
+    static var sage:Color { Color(nsColor:NarAccent.adaptive((0.09,0.996),(0.6,0.31),alpha:0.9)) }
+    static var border:Color { Color(nsColor:NarAccent.color).opacity(0.13) }
+    static var gold:NSColor { NarAccent.color }
+    static let ink=NarArtwork.ink
+    static var goldInk:Color { Color(nsColor:NarAccent.adaptive((0.82,0.68),(0.38,1.0))) }
+    static var buttonInk:Color { Color(nsColor:NarAccent.tone(0.86,0.50)) }
+    static var goldStart:Color { Color(nsColor:NarAccent.tone(0.27,1.0)) }
+    static var goldEnd:Color { Color(nsColor:NarAccent.tone(0.13,1.0)) }
+}
+extension Color { static var nar:Color { Color(nsColor:NarPalette.gold) } }
 
 enum NarMotion {
     static var enabled:Bool { !UserDefaults.standard.bool(forKey:"reduceAnimations") && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }

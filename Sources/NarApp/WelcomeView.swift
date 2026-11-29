@@ -53,10 +53,10 @@ struct WelcomeView:View {
     @ViewBuilder private var detail:some View {
         switch page {
         case 0:
-            Text("Nar works from Finder. While you drag files, hold a key or turn the scroll wheel, and a wheel shows what you can do.").font(.system(size:13)).foregroundStyle(.secondary)
+            Text("Nar works from Finder. While you drag files, hold a key or scroll, and a wheel shows what you can do. Keep scrolling to move to the next menu.").font(.system(size:13)).foregroundStyle(.secondary)
             Label("Your files stay on your Mac",systemImage:"lock.shield").font(.system(size:11,weight:.medium)).foregroundStyle(NarPalette.forest)
         case 1,2,3:
-            Text(page==1 ? "While dragging files in Finder, hold Shift and drop them on the format you want.":page==2 ? "While dragging, hold Command to crop, compress, annotate, and more.":"While dragging, hold Control to copy, move, share, or collect files in a floating shelf.").font(.system(size:13)).foregroundStyle(.secondary)
+            Text(page==1 ? "While dragging files in Finder, hold Shift and drop them on the format you want. A converted photo takes the original’s place; the original goes to the Trash, and Undo brings it back.":page==2 ? "While dragging, hold Command for Edit Photo, Edit Video, Read Text, Compress and more. Save replaces the original; Save as Copy keeps it.":"While dragging, hold Control to copy, move, share, or open a terminal. Drag a web link to download its video or sound, or save the page as a PDF.").font(.system(size:13)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
             HStack(spacing:9) { Text(page==1 ? "⇧":page==2 ? "⌘":"⌃").font(.system(size:22,weight:.semibold));Text(page==1 ? "Shift: convert":page==2 ? "Command: tools":"Control: file actions").font(.system(size:12,weight:.semibold,design:.rounded)) }.padding(13).background(NarPalette.surface,in:RoundedRectangle(cornerRadius:13))
         case 4:
             Text("Choose a folder you work in. Nar saves results next to the original files.").font(.system(size:13)).foregroundStyle(.secondary)
@@ -68,7 +68,7 @@ struct WelcomeView:View {
             Toggle("Launch at login",isOn:Binding(get:{launchAtLogin},set:updateLaunch)).toggleStyle(.switch).font(.system(size:12))
             if launchNeedsApproval { Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }.buttonStyle(NarButtonStyle(.secondary,compact:true)) }
             if let launchError { Text(launchError).font(.caption).foregroundStyle(.orange).lineLimit(2) }
-            Text("Nar runs in the background, with no menu bar icon. Open Nar again to change settings.").font(.system(size:11)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            Text("Nar runs in the background, with no menu bar icon. Open Nar again to choose your color, the scroll order of the wheel, and your default apps.").font(.system(size:11)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
         }
     }
     private var converterItems: [WheelItem] {
@@ -77,11 +77,8 @@ struct WelcomeView:View {
     private var toolItems: [WheelItem] {
         [WheelItem(title: "COMPRESS", symbol: "arrow.down.right.and.arrow.up.left"),
          WheelItem(title: "METADATA", symbol: "tag"),
-         WheelItem(title: "EDIT", symbol: "slider.horizontal.3"),
-         WheelItem(title: "ANNOTATE", symbol: "pencil.and.outline"),
-         WheelItem(title: "ADD BG", symbol: "photo.artframe"),
-         WheelItem(title: "CROP", symbol: "crop"),
-         WheelItem(title: "REDACT", symbol: "eye.slash")]
+         WheelItem(title: "EDIT PHOTO", symbol: "slider.horizontal.3"),
+         WheelItem(title: "READ TEXT", symbol: "text.viewfinder")]
     }
     private var actionItems: [WheelItem] {
         [WheelItem(title: "AIRDROP", symbol: "dot.radiowaves.left.and.right"),

@@ -16,7 +16,9 @@ struct SettingsView:View {
     @AppStorage("reveal") private var reveal=true
     @AppStorage("wheelScale") private var wheelScale=1.0
     @AppStorage("conversionFanTheme") private var fanTheme="glass"
-    @AppStorage(WheelColor.key) private var wheelColor="nar"
+    @AppStorage(NarAccent.key) private var accent=NarAccent.presets[0].hex
+    @State private var customAccent=Color(nsColor:NarAccent.color)
+    @State private var accentWrite:Task<Void,Never>?
     @AppStorage("soundsAndHapticsEnabled") private var feedback=true
     @AppStorage("floatWheelBehavior") private var floatBehavior="createNew"
     @AppStorage(DefaultApps.terminalKey) private var terminalApplication="com.apple.Terminal"
@@ -48,7 +50,7 @@ struct SettingsView:View {
                 }
             }
             .frame(maxWidth:.infinity,maxHeight:.infinity).id(section).transition(.opacity)
-        }.background(NarPalette.canvas).tint(.nar)
+        }.id(accent).background(NarPalette.canvas).tint(.nar)
         .buttonStyle(NarButtonStyle()).toggleStyle(.switch).groupBoxStyle(NarGroupBoxStyle()).narAnimation(value:section)
         .onAppear { readLaunchStatus();if terminalApplication == "com.termius-dmg.mac" { terminalApplication="com.apple.Terminal" } }
         .onReceive(NotificationCenter.default.publisher(for:.toolSetupChanged)) { _ in toolsReady=ExternalToolSetup.status.ready }
@@ -72,6 +74,26 @@ struct SettingsView:View {
             GroupBox("Appearance") {
                 VStack(spacing:16) {
                     HStack { Text("Theme");Spacer();Picker("Theme",selection:$appAppearance) { Text("System").tag("system");Text("Light").tag("light");Text("Dark").tag("dark") }.labelsHidden().pickerStyle(.segmented).frame(width:230) }
+                    HStack {
+                        VStack(alignment:.leading,spacing:3) { LText("Color");LText("Used for the app and the wheel.").font(.caption).foregroundStyle(.secondary) }
+                        Spacer()
+                        HStack(spacing:2) {
+                            ForEach(NarAccent.presets,id:\.hex) { preset in
+                                Swatch(label:preset.name,selected:accent.uppercased() == preset.hex,action:{ accent=preset.hex;customAccent=Color(nsColor:NarAccent.color) }) { Color(cgColor:NarAccent.parse(preset.hex)) }
+                            }
+                            ColorPicker("Custom color",selection:$customAccent,supportsOpacity:false).labelsHidden().padding(.leading,4).help(L10n.text("Choose any color"))
+                                .onChange(of:customAccent) { color in
+                                    // Apply after a short pause, so dragging in the color panel stays smooth.
+                                    accentWrite?.cancel()
+                                    accentWrite=Task { @MainActor in
+                                        try? await Task.sleep(nanoseconds:500_000_000)
+                                        guard !Task.isCancelled else { return }
+                                        let hex=ImageColorCodec.backgroundHex(NSColor(color)).prefix(7).uppercased()
+                                        if hex != accent.uppercased() { accent=String(hex) }
+                                    }
+                                }
+                        }
+                    }
                 }.padding(10)
             }
             GroupBox("Behavior") {
@@ -151,16 +173,6 @@ struct SettingsView:View {
                     }
                     Divider()
                     HStack { Text("Wheel style");Spacer();Picker("Wheel style",selection:$fanTheme) { Text("Glass").tag("glass");Text("Solid").tag("metallic") }.labelsHidden().pickerStyle(.segmented).frame(width:230) }
-                    HStack {
-                        Text("Wheel color");Spacer()
-                        HStack(spacing:2) {
-                            ForEach(WheelColor.all) { color in
-                                Swatch(label:color.name,selected:wheelColor == color.id,action:{ wheelColor=color.id }) {
-                                    LinearGradient(colors:[Color(nsColor:color.highlight.start),Color(nsColor:color.highlight.end)],startPoint:.topLeading,endPoint:.bottomTrailing)
-                                }
-                            }
-                        }
-                    }
                     HStack { Text("Wheel size");Spacer();Slider(value:$wheelScale,in:0.85...1.4).frame(width:180);Text(Int(wheelScale*100),format:.percent).monospacedDigit().frame(width:44,alignment:.trailing) }
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
             }.id(shortcutsRevision)
@@ -223,10 +235,10 @@ struct SettingsView:View {
                 }.frame(width:170)
                 Divider()
                 FormatSettingsDetail(format:FormatPreferenceItem.all.first{$0.id==selectedFormat} ?? FormatPreferenceItem.all[0],preferences:preferences).frame(maxWidth:.infinity,maxHeight:.infinity)
-            }.background(NarPalette.surface,in:RoundedRectangle(cornerRadius:14,style:.continuous))
+            }.frame(maxHeight:.infinity).background(NarPalette.surface,in:RoundedRectangle(cornerRadius:14,style:.continuous))
                 .overlay(RoundedRectangle(cornerRadius:14,style:.continuous).strokeBorder(NarPalette.border,lineWidth:1))
                 .padding(.horizontal,26).padding(.bottom,22)
-        }
+        }.frame(maxHeight:.infinity,alignment:.top)
     }
     private func formatRow(_ item:FormatPreferenceItem)->some View {
         let selected=item.id == selectedFormat
