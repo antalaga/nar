@@ -275,7 +275,7 @@ struct SettingsRoot:View {
     func showTool(_ kind:ToolKind) {
         progressToast.dismiss()
         if kind == .readQRCode {
-            let window=makeToolWindow(title:kind.title,size:NSSize(width:590,height:620),view:QRCodeReaderView(inputs:state.inputs,onSuccess:{ [weak self] in self?.state.reportSuccess($0) }))
+            let window=makeToolWindow(title:kind.title,size:NSSize(width:980,height:660),view:TextReaderView(inputs:state.inputs,onSuccess:{ [weak self] in self?.state.reportSuccess($0) }))
             state.retainToolWindow(window);window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true);return
         }
         let view=ToolEditor(state:state,tool:kind)

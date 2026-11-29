@@ -76,7 +76,7 @@ public enum FeatureCatalog {
         .redactImage: "eye.slash",
         .redactVideo: "eye.slash",
         .redactAudio: "waveform.badge.minus",
-        .readQRCode: "qrcode.viewfinder",
+        .readQRCode: "text.viewfinder",
     ]
     public static let toolNames: [ToolKind: String] = [
         .compress: "Compress",
@@ -105,7 +105,7 @@ public enum FeatureCatalog {
         .redactImage: "Redact Photo",
         .redactVideo: "Redact Video",
         .redactAudio: "Bleep Audio",
-        .readQRCode: "Read QR Codes",
+        .readQRCode: "Read Text",
     ]
     public static let singleTools: [String: [ToolKind]] = [
         "jpg": [.compress, .removeMetadata, .editImage, .annotateImage, .frameImage, .cropImage, .redactImage],

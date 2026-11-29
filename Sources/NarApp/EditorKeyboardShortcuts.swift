@@ -3,7 +3,7 @@ import SwiftUI
 
 enum EditorKeyboardCommand: Equatable {
     case togglePlayback, nudge(direction: Int, fine: Bool), beginning, end
-    case playRange, markIn, markOut, addMarker, save, confirmCrop
+    case playRange, markIn, markOut, addMarker, save, saveCopy, confirmCrop, undo
 
     static func decode(_ event: NSEvent) -> Self? {
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
@@ -13,6 +13,8 @@ enum EditorKeyboardCommand: Equatable {
             .replacingOccurrences(of: "ı", with: "i").replacingOccurrences(of: "i\u{307}", with: "i")
         let command: Self?
         if modifiers == .command, key == "s" { command = .save }
+        else if modifiers == [.command, .shift], key == "s" { command = .saveCopy }
+        else if modifiers == .command, key == "z" { command = .undo }
         else if modifiers.isEmpty || modifiers == .shift {
             switch event.keyCode {
             case 36 where modifiers.isEmpty,76 where modifiers.isEmpty: command = .confirmCrop
@@ -80,14 +82,14 @@ struct EditorKeyboardShortcuts: NSViewRepresentable {
                   NSApp.modalWindow == nil,
                   !(window.childWindows ?? []).contains(where: { $0.isVisible }),
                   let command = EditorKeyboardCommand.decode(event) else { return event }
-            if command == .save {
+            if command == .save || command == .saveCopy {
                 if event.isARepeat { return nil }
                 // Commit a numeric/text field before saving, just like clicking Save.
                 guard window.makeFirstResponder(nil) else { return event }
                 DispatchQueue.main.async { [weak self, weak window] in
                     guard let self, self.enabled, let window, self.window === window,
                           window.isKeyWindow, window.attachedSheet == nil else { return }
-                    _ = self.onCommand?(.save)
+                    _ = self.onCommand?(command)
                 }
                 return nil
             }

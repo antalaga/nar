@@ -67,7 +67,7 @@ public enum ToolKind: String, Codable, CaseIterable, Sendable {
         case .redactImage: return "Redact Image"
         case .redactVideo: return "Redact Video"
         case .redactAudio: return "Redact Audio"
-        case .readQRCode: return "Read QR Codes"
+        case .readQRCode: return "Read Text"
         }
     }
 }
@@ -206,6 +206,8 @@ public struct OperationOptions: Codable, Sendable {
     public var audioMode: String = "bleep"
     public var outputDirectory: URL? = nil
     public var revealInFinder: Bool = true
+    /// Save over each original: the original goes to the Trash and the result takes its place.
+    public var replaceOriginals: Bool = false
     public init() {}
 }
 

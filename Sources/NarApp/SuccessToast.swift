@@ -7,6 +7,8 @@ struct SuccessNotice {
     var files:[URL]=[]
     /// File names stay verbatim; counts and result copy in the detail line are UI copy.
     var detailIsFileName=false
+    /// Shows an Undo button and keeps the toast up longer.
+    var undo:(@MainActor ()->Void)?=nil
 
     static func filesReady(_ files:[URL])->SuccessNotice {
         SuccessNotice(title:files.isEmpty ? "Done.":"Done. \(files.count) file\(files.count == 1 ? " is":"s are") ready.",
@@ -21,6 +23,8 @@ struct SuccessNotice {
     private(set) var panel:NSPanel?
     private var dismissal:Task<Void,Never>?
     static let visibleDuration:TimeInterval=3
+    /// Long enough to read the line and reach Undo.
+    static let undoDuration:TimeInterval=7
     static let fadeDuration:TimeInterval=0.28
 
     func show(_ notice:SuccessNotice) {
@@ -40,13 +44,14 @@ struct SuccessNotice {
         toast.hidesOnDeactivate=false
         toast.animationBehavior = .none
         toast.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary,.transient,.ignoresCycle]
-        toast.contentView=NSHostingView(rootView:SuccessToastView(notice:notice).tint(Color.nar).narLanguage())
+        toast.contentView=NSHostingView(rootView:SuccessToastView(notice:notice,dismiss:{ [weak self] in self?.dismiss() }).tint(Color.nar).narLanguage())
         panel=toast
         let shownAt=ProcessInfo.processInfo.systemUptime
         toast.orderFrontRegardless()
         NSAccessibility.post(element:toast,notification:.announcementRequested,userInfo:[.announcement:notice.title,.priority:NSAccessibilityPriorityLevel.medium.rawValue])
+        let duration=notice.undo == nil ? Self.visibleDuration:Self.undoDuration
         dismissal=Task { @MainActor [weak self,weak toast] in
-            let remaining=max(0,Self.visibleDuration-(ProcessInfo.processInfo.systemUptime-shownAt))
+            let remaining=max(0,duration-(ProcessInfo.processInfo.systemUptime-shownAt))
             do { try await Task.sleep(nanoseconds:UInt64(remaining*1_000_000_000)) }
             catch { return }
             guard !Task.isCancelled,let self,let toast,self.panel === toast else { return }
@@ -81,6 +86,7 @@ private final class SuccessToastPanel:NSPanel {
 
 private struct SuccessToastView:View {
     let notice:SuccessNotice
+    var dismiss:()->Void = {}
     var body:some View {
         HStack(spacing:13) {
             NarCheck()
@@ -88,6 +94,9 @@ private struct SuccessToastView:View {
                 LText(notice.title).font(.system(size:13,weight:.semibold,design:.rounded)).lineLimit(2)
                 Group { if notice.detailIsFileName { Text(notice.detail) } else { LText(notice.detail) } }.font(.system(size:11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }.frame(maxWidth:.infinity,alignment:.leading)
+            if let undo=notice.undo {
+                Button("Undo") { dismiss();undo() }.buttonStyle(NarButtonStyle(.quiet,compact:true))
+            }
             if !notice.files.isEmpty {
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(notice.files) }
                     .buttonStyle(NarButtonStyle(.secondary,compact:true))

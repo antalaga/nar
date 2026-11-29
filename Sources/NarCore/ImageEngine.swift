@@ -7,8 +7,8 @@ import CoreText
 import Vision
 
 public enum ImageEngine {
-    private static let imageColorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
-    private static let imageContext = CIContext(options: [.cacheIntermediates: false])
+    static let imageColorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+    static let imageContext = CIContext(options: [.cacheIntermediates: false])
     private static func rasterize(_ image:NSImage) throws -> CGImage? {
         guard image.size.width.isFinite,image.size.height.isFinite,image.size.width<=32000,image.size.height<=32000,image.size.width*image.size.height<=100_000_000 else { throw NarError.invalidInput("This image is too large to convert.") }
         let width=Int(image.size.width.rounded()),height=Int(image.size.height.rounded())
@@ -458,6 +458,8 @@ public enum ImageEngine {
         var settings=options.imageFrame ?? ImageFrameOptions()
         if options.imageFrame == nil { settings.padding=options.padding;settings.cornerRadius=Double(options.cornerRadius);settings.backgroundColor=options.backgroundColor;settings.shadowRadius=0 }
         guard [settings.position.x,settings.position.y,settings.imageScale,settings.cornerRadius,settings.backgroundBlur,settings.shadowRadius,settings.shadowOpacity,settings.gradientAngle].allSatisfy(\.isFinite),settings.imageScale > 0 else { throw NarError.invalidInput("Frame settings must be finite, and image scale must be positive.") }
+        var image=image
+        if settings.removeBackground { image=try liftedSubject(image);settings.cornerRadius=0 }
         let padding=max(0,settings.padding)
         guard padding<=32000,settings.imageScale<=100 else { throw NarError.invalidInput("Frame padding or image scale is too large.") }
         for value in [settings.width,settings.height].compactMap({$0}) { guard value>0,value<=32000 else { throw NarError.invalidInput("Canvas dimensions must be between 1 and 32,000 pixels.") } }

@@ -7,7 +7,9 @@ import NarUpdates
 struct UIAuditOptions {
     static let scenes=["download","settings.general","settings.shortcuts","settings.formats","wheel.pdf-multiple","editor.crop-image","editor.annotate-image","editor.frame-image"]
     var output:URL
-    static let supportedScenes=scenes+["pdf.password"]
+    static let supportedScenes=scenes+["pdf.password"]+photoScenes
+    /// Review scenes for the photo tools; run them with --scenes.
+    static let photoScenes=["editor.edit-image","editor.redact-image","editor.compress-image","editor.metadata-image","reader.text"]
     var scenes=Self.scenes
     var appearances=["light","dark"]
     var languages=["en"]
@@ -89,6 +91,15 @@ struct UIAuditError:LocalizedError { let message:String;init(_ message:String){s
         NSColor(calibratedRed:0.16,green:0.30,blue:0.21,alpha:1).setFill();NSBezierPath(rect:NSRect(x:0,y:0,width:640,height:400)).fill()
         NSColor(calibratedRed:0.89,green:0.72,blue:0.35,alpha:1).setFill();NSBezierPath(roundedRect:NSRect(x:40,y:50,width:300,height:230),xRadius:24,yRadius:24).fill();NSGraphicsContext.restoreGraphicsState()
         guard let data=bitmap.representation(using:.png,properties:[:])else{throw UIAuditError("Image fixture could not be generated")};try data.write(to:imageURL)
+        // A receipt-like image with words, a link and an email, for Read Text and Redact.
+        let note=NSImage(size:NSSize(width:720,height:480),flipped:true) { rect in
+            NSColor.white.setFill();rect.fill()
+            let lines=[("Nar Coffee Roasters",30.0,NSFont.Weight.bold),("Receipt 2026-11-29 · Table 4",18,.regular),("2 × Flat white   9.00",20,.regular),("1 × Pear tart   6.50",20,.regular),("Total   15.50",24,.semibold),("Questions? hello@example.com",18,.regular),("Order again at https://example.com",18,.regular)]
+            var y=40.0
+            for (text,size,weight) in lines { (text as NSString).draw(at:NSPoint(x:48,y:y),withAttributes:[.font:NSFont.systemFont(ofSize:size,weight:weight),.foregroundColor:NSColor.black]);y += size*2 }
+            return true
+        }
+        if let tiff=note.tiffRepresentation,let rep=NSBitmapImageRep(data:tiff),let png=rep.representation(using:.png,properties:[:]) { let url=directory.appendingPathComponent("Receipt.png");try png.write(to:url);fixtures["text-image"]=url }
         let textURL=directory.appendingPathComponent("Türkçe notlar – kaynak dosya.txt");try "Nar audit fixture · ıİşğü 🍐\nOriginal files stay intact.".write(to:textURL,atomically:true,encoding:.utf8)
         for number in 1...2 {
             let pdf=PDFDocument();for _ in 0..<2 {guard let page=PDFPage(image:NSImage(data:data)!)else{throw UIAuditError("PDF fixture could not be generated")};pdf.insert(page,at:pdf.pageCount)}
@@ -142,6 +153,12 @@ struct UIAuditError:LocalizedError { let message:String;init(_ message:String){s
         case "editor.crop-image","editor.annotate-image","editor.frame-image":
             let tool:ToolKind=scene=="editor.crop-image" ? .cropImage:scene=="editor.annotate-image" ? .annotateImage:.frameImage
             view=AnyView(ToolEditor(state:state,tool:tool));size=NSSize(width:900,height:420)
+        case "editor.edit-image","editor.redact-image","editor.compress-image","editor.metadata-image":
+            let tool:ToolKind=["editor.edit-image":.editImage,"editor.redact-image":.redactImage,"editor.compress-image":.compress,"editor.metadata-image":.removeMetadata][scene]!
+            if tool == .redactImage,let receipt=fixtures["text-image"] { state.inputs=[receipt] }
+            view=AnyView(ToolEditor(state:state,tool:tool));size=NSSize(width:1000,height:720)
+        case "reader.text":
+            view=AnyView(TextReaderView(inputs:[fixtures["text-image"] ?? image],onSuccess:{ _ in }));size=NSSize(width:980,height:660)
         case "wheel.pdf-multiple":
             let wheel=WheelView(frame:NSRect(x:0,y:0,width:320,height:320));let inputs=[fixtures["pdf1"]!,fixtures["pdf2"]!]
             wheel.mode = .tools;wheel.inputs=inputs
@@ -159,10 +176,13 @@ struct UIAuditError:LocalizedError { let message:String;init(_ message:String){s
         if isEditor {host=ToolPanel(contentRect:NSRect(origin:.zero,size:size),styleMask:[.borderless,.closable],backing:.buffered,defer:false)}
         else {host=NSWindow(contentRect:NSRect(origin:.zero,size:size),styleMask:[.titled,.closable],backing:.buffered,defer:false)}
         host.isReleasedWhenClosed=false;host.title="Nar UI Audit · "+scene;host.contentView=NSHostingView(rootView:root);host.center();window=host;host.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
+        // Read Text reads on open; give Vision a moment so the proof shows the result.
+        if scene == "reader.text" { try await Task.sleep(nanoseconds:4_000_000_000) }
         try await settle(recorder:isEditor ? recorder:nil)
         guard let content=host.contentView else{throw UIAuditError("Scene has no content view")}
         observedPreferences=try await verifyPreferences(scene:scene,appearance:appearance,language:language,defaults:defaults,view:content)
-        let issues=recorder.issues(in:content.bounds,editor:isEditor)
+        // Metadata has no preview pane, so it has no preview probe.
+        let issues=recorder.issues(in:content.bounds,editor:isEditor && scene != "editor.metadata-image")
         try save(scene:scene,appearance:appearance,language:language,view:content,recorder:recorder,issues:issues)
     }
     private func settle(recorder:UIAuditLayout?)async throws {

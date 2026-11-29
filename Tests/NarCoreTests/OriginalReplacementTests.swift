@@ -1,0 +1,107 @@
+import XCTest
+import ImageIO
+import UniformTypeIdentifiers
+@testable import NarCore
+
+final class OriginalReplacementTests:XCTestCase {
+    var folder:URL!
+    var trash:URL!
+    override func setUpWithError() throws {
+        folder=FileManager.default.temporaryDirectory.appendingPathComponent("NarReplace-\(UUID().uuidString)")
+        trash=folder.appendingPathComponent(".FakeTrash")
+        try FileManager.default.createDirectory(at:trash,withIntermediateDirectories:true)
+    }
+    override func tearDownWithError() throws { try? FileManager.default.removeItem(at:folder) }
+    /// Moves into a private folder instead of the real Trash.
+    func fakeTrash(_ url:URL) throws -> URL {
+        let target=trash.appendingPathComponent(UUID().uuidString+"-"+url.lastPathComponent)
+        try FileManager.default.moveItem(at:url,to:target);return target
+    }
+    func write(_ name:String,_ text:String)throws->URL { let url=folder.appendingPathComponent(name);try Data(text.utf8).write(to:url);return url }
+
+    func testSameFormatTakesTheOriginalName() throws {
+        let original=try write("photo.jpg","old"),output=try write("photo - Edited.jpg","new")
+        let replacement=try XCTUnwrap(OriginalReplacement.replace(original,with:output,trash:fakeTrash))
+        XCTAssertEqual(replacement.output.lastPathComponent,"photo.jpg")
+        XCTAssertEqual(try String(contentsOf:original),"new")
+        XCTAssertEqual(try String(contentsOf:replacement.trashed),"old")
+        XCTAssertFalse(FileManager.default.fileExists(atPath:output.path))
+    }
+
+    func testUndoBringsTheOriginalBack() throws {
+        let original=try write("photo.png","old"),output=try write("photo - Framed.png","new")
+        let replacement=try XCTUnwrap(OriginalReplacement.replace(original,with:output,trash:fakeTrash))
+        try OriginalReplacement.undo(replacement,trash:fakeTrash)
+        XCTAssertEqual(try String(contentsOf:original),"old")
+    }
+
+    func testIdenticalResultKeepsTheOriginal() throws {
+        let original=try write("small.jpg","same"),output=try write("small - Compressed.jpg","same")
+        XCTAssertNil(try OriginalReplacement.replace(original,with:output,trash:fakeTrash))
+        XCTAssertTrue(FileManager.default.fileExists(atPath:original.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath:output.path))
+    }
+
+    func testNewFormatWithoutDateKeepsTheName() throws {
+        let original=try write("scan.jpg","old"),output=try write("scan - Framed.png","new")
+        let replacement=try XCTUnwrap(OriginalReplacement.replace(original,with:output,trash:fakeTrash))
+        XCTAssertEqual(replacement.output.lastPathComponent,"scan.png")
+    }
+
+    func testNewFormatWithCaptureDateUsesTheDate() throws {
+        let original=folder.appendingPathComponent("IMG_0001.jpg")
+        let context=CGContext(data:nil,width:4,height:4,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpace(name:CGColorSpace.sRGB)!,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let destination=try XCTUnwrap(CGImageDestinationCreateWithURL(original as CFURL,UTType.jpeg.identifier as CFString,1,nil))
+        CGImageDestinationAddImage(destination,context.makeImage()!,[kCGImagePropertyExifDictionary:[kCGImagePropertyExifDateTimeOriginal:"2024:05:12 14:30:05"]] as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        XCTAssertEqual(OriginalReplacement.datedStem(for:original),"20240512_143005")
+        let output=try write("IMG_0001 - Framed.png","new")
+        let replacement=try XCTUnwrap(OriginalReplacement.replace(original,with:output,trash:fakeTrash))
+        XCTAssertEqual(replacement.output.lastPathComponent,"20240512_143005.png")
+    }
+
+    func testConversionAlreadyNamedRightStaysPut() throws {
+        let original=try write("scan.jpg","old"),output=try write("scan.png","new")
+        let replacement=try XCTUnwrap(OriginalReplacement.replace(original,with:output,trash:fakeTrash))
+        XCTAssertEqual(replacement.output.lastPathComponent,"scan.png")
+        XCTAssertFalse(FileManager.default.fileExists(atPath:original.path))
+    }
+
+    func testTakenNameGetsTheNextFreeNumber() throws {
+        // Another scan.png was already there, so the conversion was published as "scan 2.png".
+        _=try write("scan.png","someone else")
+        let original=try write("scan.jpg","old"),output=try write("scan 2.png","new")
+        let replacement=try XCTUnwrap(OriginalReplacement.replace(original,with:output,trash:fakeTrash))
+        XCTAssertEqual(replacement.output.lastPathComponent,"scan 2.png")
+        XCTAssertEqual(try String(contentsOf:folder.appendingPathComponent("scan.png")),"someone else")
+    }
+
+    func testConvertingAPhotoReplacesItAndUsesTheCaptureDate() throws {
+        let original=folder.appendingPathComponent("IMG_0002.jpg")
+        let context=CGContext(data:nil,width:8,height:8,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpace(name:CGColorSpace.sRGB)!,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let destination=try XCTUnwrap(CGImageDestinationCreateWithURL(original as CFURL,UTType.jpeg.identifier as CFString,1,nil))
+        CGImageDestinationAddImage(destination,context.makeImage()!,[kCGImagePropertyExifDictionary:[kCGImagePropertyExifDateTimeOriginal:"2025:01:02 03:04:05"]] as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        var options=OperationOptions();options.replaceOriginals=true
+        let result=try ConversionEngine.runWithResult(.init(inputs:[original],operation:.convert("png"),options:options),trash:fakeTrash)
+        XCTAssertEqual(result.outputs.map(\.lastPathComponent),["20250102_030405.png"])
+        XCTAssertEqual(result.replacements.count,1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath:original.path))
+        let leftovers=try FileManager.default.contentsOfDirectory(atPath:folder.path).filter { !$0.hasPrefix(".FakeTrash") }
+        XCTAssertEqual(leftovers,["20250102_030405.png"],"No staging or parked files stay behind.")
+    }
+
+    func testSensitiveRangesFindCardsAndEmailsButNotPlainNumbers() {
+        let text="Card 4111 1111 1111 1111 · mail ana@example.com · order 12"
+        let found=ImageEngine.sensitiveRanges(in:text).map { String(text[$0]) }
+        XCTAssertTrue(found.contains { $0.contains("4111 1111 1111 1111") },"\(found)")
+        XCTAssertTrue(found.contains { $0.contains("ana@example.com") },"\(found)")
+        XCTAssertFalse(found.contains("12"))
+        XCTAssertTrue(ImageEngine.sensitiveRanges(in:"Ref 4111 1111 1111 1112").isEmpty,"A number that fails the Luhn check is not a card.")
+    }
+
+    func testTextFindingsDetectLinksAndEmails() {
+        let kinds=Set(TextReaderEngine.detectedItems(in:"Visit https://example.com or write to hi@example.com").map(\.kind))
+        XCTAssertEqual(kinds,[.link,.email])
+    }
+}

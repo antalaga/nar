@@ -40,16 +40,21 @@ import NarCore
         if case .tool(let kind)=operation,!immediate,!([.muteVideo,.extractArchive,.createPDF,.splitPDF].contains(kind)) {
             onShowTool?(kind);return
         }
-        execute(operation,options:settings)
+        // Converting photos replaces them: the originals go to the Trash, and Undo brings them back.
+        var replace=false
+        if case .convert=operation,!inputs.isEmpty,inputs.allSatisfy({FileCategory.detect($0) == .image}) { replace=true }
+        execute(operation,options:settings,replaceOriginals:replace)
     }
-    func execute(_ operation:NarCore.Operation,options:NarCore.OperationOptions = .init(),inputs:[URL]?=nil) {
+    /// With `replaceOriginals`, each result takes its original's place and the original goes to the Trash.
+    func execute(_ operation:NarCore.Operation,options:NarCore.OperationOptions = .init(),inputs:[URL]?=nil,replaceOriginals:Bool=false) {
         guard !working,termination.allowsNewWork else { return }
         let selected=inputs ?? self.inputs
         beginJob(operation.title)
         let cancel=token
         activeInputs=selected;if case .tool(let tool)=operation { activeTool=tool } else { activeTool=nil }
-        var options=options;options.revealInFinder=UserDefaults.standard.bool(forKey:"reveal")
+        var options=options;options.revealInFinder=UserDefaults.standard.bool(forKey:"reveal");options.replaceOriginals=replaceOriginals
         let request=ConversionRequest(inputs:selected,operation:operation,options:options)
+        let bytesBefore=Self.bytes(selected)
         Task { [self] in
             // A deferred update may restart the app as soon as working becomes false.
             // Keep the job active until its outputs are committed.
@@ -57,16 +62,53 @@ import NarCore
             do {
                 let result=try await Task.detached(priority:.userInitiated) {
                     try withGrantedFolderAccess(request.inputs + [request.options.outputDirectory].compactMap{$0}) {
-                        try ConversionEngine.run(request,token:cancel) { [weak self] value,label in
+                        try ConversionEngine.runWithResult(request,token:cancel) { [weak self] value,label in
                             Task { @MainActor in self?.receiveProgress(value,label:label,token:cancel) }
                         }
                     }
                 }.value
-                stopProgressUpdates();outputs=result;progress=1
-                onSuccess?(.filesReady(result))
-                if options.revealInFinder { NSWorkspace.shared.activateFileViewerSelecting(result) }
+                stopProgressUpdates();outputs=result.outputs;progress=1
+                lastReplacements=result.replacements
+                onSuccess?(notice(for:result,operation:operation,bytesBefore:bytesBefore))
+                if options.revealInFinder,!result.outputs.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(result.outputs) }
             } catch { stopProgressUpdates();if !cancel.isCancelled { self.error=error.localizedDescription } }
         }
+    }
+    /// The originals the last save sent to the Trash, so Undo can bring them back.
+    var lastReplacements:[Replacement]=[]
+    static func bytes(_ urls:[URL])->Int64 { urls.reduce(0) { $0+Int64((try? $1.resolvingSymlinksInPath().resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0) } }
+    /// One sentence on what changed. A replaced original can come back with Undo.
+    func notice(for result:ConversionResult,operation:NarCore.Operation,bytesBefore:Int64)->SuccessNotice {
+        var compressed=false
+        if case .tool(.compress)=operation { compressed=true }
+        if result.outputs.isEmpty,!result.unchanged.isEmpty {
+            return SuccessNotice(title:result.unchanged.count == 1 ? "Already as small as it gets.":"Already as small as they get.",detail:"Nar kept the original\(result.unchanged.count == 1 ? "":"s") as \(result.unchanged.count == 1 ? "it is":"they are").",files:result.unchanged)
+        }
+        let replaced=result.replacements
+        var title:String
+        if replaced.isEmpty { title=result.outputs.count == 1 ? "Saved a copy.":"Saved \(result.outputs.count) copies." }
+        else { title=replaced.count == 1 ? "Saved. The original is in the Trash.":"Saved \(replaced.count) files. The originals are in the Trash." }
+        var detail=result.outputs.count == 1 ? result.outputs[0].lastPathComponent:"\(result.outputs.count) files"
+        var detailIsFileName=result.outputs.count == 1
+        if compressed {
+            let after=Self.bytes(result.outputs)+Self.bytes(result.unchanged)
+            if bytesBefore>0,after<bytesBefore {
+                let saved=Int(((1-Double(after)/Double(bytesBefore))*100).rounded())
+                detail="\(ByteCountFormatter.string(fromByteCount:bytesBefore,countStyle:.file)) → \(ByteCountFormatter.string(fromByteCount:after,countStyle:.file)) · \(saved)% smaller";detailIsFileName=false
+            }
+        } else if replaced.count == 1,replaced[0].output.lastPathComponent != replaced[0].original.lastPathComponent {
+            title="Saved as \(replaced[0].output.pathExtension.uppercased()). The original is in the Trash."
+        }
+        var notice=SuccessNotice(title:title,detail:detail,files:result.outputs,detailIsFileName:detailIsFileName)
+        if !replaced.isEmpty { notice.undo={ [weak self] in self?.undoReplacements(replaced) } }
+        return notice
+    }
+    func undoReplacements(_ replacements:[Replacement]) {
+        do {
+            for replacement in replacements.reversed() { try OriginalReplacement.undo(replacement) }
+            lastReplacements=[]
+            reportSuccess(SuccessNotice(title:replacements.count == 1 ? "Original restored.":"Originals restored.",detail:replacements.count == 1 ? replacements[0].original.lastPathComponent:"\(replacements.count) files",files:replacements.map(\.original),detailIsFileName:replacements.count == 1))
+        } catch { self.error=error.localizedDescription }
     }
     func beginJob(_ label:String) {
         token=CancellationToken();acceptsProgress=true

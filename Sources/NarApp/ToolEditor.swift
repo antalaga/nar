@@ -8,7 +8,7 @@ struct ToolEditor:View {
     @ObservedObject var state:AppState
     let tool:ToolKind
     private let originalInputs:[URL]
-    @State private var inputs:[URL]
+    @State var inputs:[URL]
     @MainActor init(state:AppState,tool:ToolKind) {
         self.state=state;self.tool=tool;originalInputs=state.inputs;_inputs=State(initialValue:state.inputs)
         if tool == .compress {
@@ -18,79 +18,89 @@ struct ToolEditor:View {
             _compressionSize=State(initialValue:image ? FormatPreferences.shared.imageCompressionSize:"original")
         }
     }
-    @State private var options=OperationOptions()
-    @State private var image:NSImage?
-    @State private var baseImage:CGImage?
-    @State private var showOriginal=false
-    @State private var previewSize:CGSize?
-    @State private var channelPreviewURL:URL?
-    @State private var waveform:[Float]=[]
-    @State private var processedWaveform:[Float]?
-    @State private var processedPlayback=false
-    @State private var leftWaveform:[Float]=[]
-    @State private var rightWaveform:[Float]=[]
-    @State private var mediaPreviewFolder:URL?
-    @State private var playbackURL:URL?
-    @State private var processedPreviewBusy=false
-    @State private var visualizationBusy=false
-    @State private var isLoading=true
-    @State private var readyToApply=false
-    @State private var loadRevision=UUID()
-    @State private var editorGeneration=UUID()
-    @State private var ownerWindowID:ObjectIdentifier?
-    @State private var previewToken=CancellationToken()
-    @State private var visualizationToken=CancellationToken()
-    @State private var visualizationReady=false
-    @State private var playingRange=false
-    @State private var playerReachedEnd=false
-    @State private var isPlaying=false
-    @State private var seekRevision=UUID()
-    @State private var seeking=false
-    @State private var previewError:String?
-    @State private var imageSize=CGSize(width:100,height:100)
-    @State private var pixelAspect=1.0
-    @State private var duration=0.0
-    @State private var frameRate=30.0
-    @State private var playhead=0.0
-    @State private var player:AVPlayer?
-    @State private var aspect="Free"
-    @State private var cropInteracting=false
-    @State private var width=0
-    @State private var height=0
-    @State private var targetEnabled=false
-    @State private var targetMode="MB"
-    @State private var targetValue=1.0
-    @State private var level=CompressionLevel.smaller
-    @State private var lossless=false
-    @State private var compressionEstimate:Int64?
-    @State private var estimateNote:String?
-    @State private var estimating=false
+    @State var options=OperationOptions()
+    @State var image:NSImage?
+    @State var baseImage:CGImage?
+    @State var showOriginal=false
+    @State var previewSize:CGSize?
+    @State var channelPreviewURL:URL?
+    @State var waveform:[Float]=[]
+    @State var processedWaveform:[Float]?
+    @State var processedPlayback=false
+    @State var leftWaveform:[Float]=[]
+    @State var rightWaveform:[Float]=[]
+    @State var mediaPreviewFolder:URL?
+    @State var playbackURL:URL?
+    @State var processedPreviewBusy=false
+    @State var visualizationBusy=false
+    @State var isLoading=true
+    @State var readyToApply=false
+    @State var loadRevision=UUID()
+    @State var editorGeneration=UUID()
+    @State var ownerWindowID:ObjectIdentifier?
+    @State var previewToken=CancellationToken()
+    @State var visualizationToken=CancellationToken()
+    @State var visualizationReady=false
+    @State var playingRange=false
+    @State var playerReachedEnd=false
+    @State var isPlaying=false
+    @State var seekRevision=UUID()
+    @State var seeking=false
+    @State var previewError:String?
+    @State var imageSize=CGSize(width:100,height:100)
+    @State var pixelAspect=1.0
+    @State var duration=0.0
+    @State var frameRate=30.0
+    @State var playhead=0.0
+    @State var player:AVPlayer?
+    @State var aspect="Free"
+    @State var cropInteracting=false
+    @State var width=0
+    @State var height=0
+    @State var targetEnabled=false
+    @State var targetMode="MB"
+    @State var targetValue=1.0
+    @State var level=CompressionLevel.smaller
+    @State var lossless=false
+    @State var compressionEstimate:Int64?
+    @State var estimateNote:String?
+    @State var estimating=false
     /// False when the estimate comes from a sample: a short audio or video clip, or some of many files.
-    @State private var estimateIsExact=false
-    @State private var compressionSize="original"
-    @State private var annotationKind:ImageAnnotationKind = .arrow
-    @State private var selectingAnnotations=false
-    @State private var annotationText="Text"
-    @State private var annotationColor=Color.red
-    @State private var annotationStroke=3.0
-    @State private var annotationFont=24.0
-    @State private var annotationFontFamily="system"
-    @State private var previewZoom:CGFloat=1
-    @State private var metadata:[String:String]=[:]
-    @State private var originalMetadata:[String:String]=[:]
-    @State private var metadataSearch=""
-    @State private var metadataRemoveAll=false
-    @State private var addingMetadataField=false
-    @State private var newMetadataKey="{XMP-dc}.Title"
-    @State private var newMetadataValue=""
-    @State private var selectedSplitClip:Int?
-    @State private var processedDuration:Double?
-    @State private var equalClips=2
-    @State private var qrResults:[String]=[]
-    @State private var pdfEditor=PDFPageEditorState()
-    @StateObject private var pdfUnlock=PDFUnlockModel()
+    @State var estimateIsExact=false
+    @State var compressionSize="original"
+    @State var annotationKind:ImageAnnotationKind = .arrow
+    @State var selectingAnnotations=false
+    @State var annotationText="Text"
+    @State var annotationColor=Color(cgColor:ImageEngine.color("#FF3B30"))
+    @State var annotationStroke=3.0
+    @State var annotationFont=24.0
+    @State var annotationFontFamily="system"
+    @State var previewZoom:CGFloat=1
+    @State var metadata:[String:String]=[:]
+    @State var originalMetadata:[String:String]=[:]
+    @State var metadataSearch=""
+    @State var metadataRemoveAll=false
+    @State var addingMetadataField=false
+    @State var newMetadataKey="{XMP-dc}.Title"
+    @State var newMetadataValue=""
+    @State var selectedSplitClip:Int?
+    @State var processedDuration:Double?
+    @State var equalClips=2
+    @State var moreLight=false
+    @State var moreColor=false
+    @State var moreDetail=false
+    @State var showResize=false
+    @State var showAllFields=false
+    @State var showExactCrop=false
+    @State var detectionNote:String?
+    @State var detecting:ImageEngine.RedactionTarget?
+    @State var rendering=false
+    /// Set by a save from this window, so the window can close once the job is done.
+    @State var submitted=false
+    @State var pdfEditor=PDFPageEditorState()
+    @StateObject var pdfUnlock=PDFUnlockModel()
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.locale) private var locale
+    @Environment(\.locale) var locale
 
     var input:URL? { inputs.first }
     var previewBusy:Bool { processedPreviewBusy || visualizationBusy }
@@ -112,7 +122,7 @@ struct ToolEditor:View {
                     WindowDragRegion()
                     HStack(spacing:13) {
                         Image(systemName:FeatureCatalog.toolSymbols[tool] ?? "slider.horizontal.3").font(.system(size:19,weight:.medium)).foregroundStyle(Color.nar).frame(width:44,height:44).background(NarPalette.sand,in:RoundedRectangle(cornerRadius:14))
-                        VStack(alignment:.leading,spacing:5) { LText(tool.title).font(.system(size:21,weight:.bold,design:.rounded)).tracking(-0.5);LText(toolHint).font(.system(size:11)).foregroundStyle(.secondary) }
+                        VStack(alignment:.leading,spacing:5) { LText(FeatureCatalog.toolNames[tool] ?? tool.title).font(.system(size:21,weight:.bold,design:.rounded)).tracking(-0.5);LText(toolHint).font(.system(size:11)).foregroundStyle(.secondary) }
                         Spacer()
                         NarPill(title:inputs.count>1 ? "\(inputs.count) files":input?.pathExtension.uppercased() ?? "FILE",symbol:"doc")
                     }.allowsHitTesting(false)
@@ -121,42 +131,43 @@ struct ToolEditor:View {
             Divider()
             HStack(spacing:0) {
                 if sideBySide {
-                    ScrollView {
-                        VStack(alignment:.leading,spacing:18) {
-                            HStack { Label("PREVIEW",systemImage:"viewfinder").font(.system(size:10,weight:.bold,design:.rounded)).tracking(1).foregroundStyle(.secondary);Spacer();if visual || compressImage { let shown=compressImage && !showOriginal ? (previewSize ?? imageSize):imageSize;Text("\(Int(shown.width)) × \(Int(shown.height))").font(.system(size:10,design:.monospaced)).foregroundStyle(.secondary) } }
-                            if compressImage { compressPreviewBar }
-                            if visual || compressImage { imagePreview.disabled(isLoading || !readyToApply) }
-                            if video || audio { mediaPreview.disabled(isLoading || !readyToApply) }
-                            HStack(spacing:6) { Image(systemName:"doc");Text(input?.lastPathComponent ?? "").lineLimit(1) }.font(.system(size:11)).foregroundStyle(.secondary)
-                        }.padding(24)
+                    Group {
+                        if visual || compressImage {
+                            VStack(alignment:.leading,spacing:10) {
+                                imagePreview.disabled(isLoading || !readyToApply)
+                                previewCaption
+                            }.padding(20)
+                        } else {
+                            ScrollView { VStack(alignment:.leading,spacing:12) { mediaPreview.disabled(isLoading || !readyToApply);previewCaption }.padding(24) }
+                        }
                     }.frame(minWidth:450,maxWidth:.infinity,maxHeight:.infinity).background(NarPalette.inset.opacity(0.55)).uiAuditProbe("editor.preview")
                     Divider()
                 }
                 ScrollView {
-                    VStack(alignment:.leading,spacing:18) {
-                        Text(verbatim:sideBySide ? L10n.text("OPTIONS"):inputs.count>1 ? L10n.uppercase("\(inputs.count) files"):input?.lastPathComponent ?? "").font(.system(size:10,weight:.bold,design:.rounded)).tracking(0.8).foregroundStyle(.secondary).lineLimit(2)
-                        if isLoading { ProgressView("Loading file…").font(.caption) }
+                    VStack(alignment:.leading,spacing:22) {
+                        if !sideBySide { Text(verbatim:inputs.count>1 ? L10n.uppercase("\(inputs.count) files"):input?.lastPathComponent ?? "").font(.system(size:10,weight:.bold,design:.rounded)).tracking(0.8).foregroundStyle(.secondary).lineLimit(2) }
+                        if isLoading { ProgressView("Opening…").controlSize(.small).font(.caption) }
                         if tool == .organizePDF,pdfUnlock.needsPassword { PDFUnlockView(model:pdfUnlock,busy:isLoading || state.working) { loadRevision=UUID() } }
                         controls.disabled(isLoading || !readyToApply)
-                        if let previewError { HStack { LText(previewError).font(.callout).foregroundStyle(.orange);Spacer();Button { self.previewError=nil } label:{Image(systemName:"xmark")}.accessibilityLabel("Dismiss preview error") } }
+                        if let previewError { HStack(alignment:.top) { Image(systemName:"exclamationmark.circle.fill").foregroundStyle(.orange);LText(previewError).font(.callout).fixedSize(horizontal:false,vertical:true);Spacer();Button { self.previewError=nil } label:{Image(systemName:"xmark")}.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Dismiss") } }
                     }.padding(24).frame(maxWidth:sideBySide ? .infinity:720,alignment:.leading)
-                }.frame(width:sideBySide ? 380:nil).frame(maxWidth:sideBySide ? nil:.infinity,maxHeight:.infinity).uiAuditProbe("editor.options")
+                }.frame(width:sideBySide ? 360:nil).frame(maxWidth:sideBySide ? nil:.infinity,maxHeight:.infinity).uiAuditProbe("editor.options")
             }.uiAuditProbe("editor.body")
-            if state.activeTool==tool,state.activeInputs==inputs,(state.working || state.error != nil || (tool == .compress && !state.outputs.isEmpty)) {
-                VStack(alignment:.leading,spacing:6) {
-                    JobProgressView(state:state)
-                    if tool == .compress,!state.working,!state.outputs.isEmpty {
-                        LText(compressionResultText).font(.caption).foregroundStyle(.secondary)
-                    }
-                }.padding(.horizontal,20).padding(.vertical,10)
+            if state.activeTool==tool,state.activeInputs==inputs,(state.working || state.error != nil) {
+                JobProgressView(state:state).padding(.horizontal,20).padding(.vertical,10)
             }
             Divider()
-            HStack(spacing:12) {
-                Button { reset() } label:{Label("Reset",systemImage:"arrow.counterclockwise")}.buttonStyle(NarButtonStyle(.quiet)).uiAuditProbe("editor.reset").accessibilityIdentifier("editor.reset")
+            HStack(spacing:10) {
+                Button { reset() } label:{Label("Reset",systemImage:"arrow.counterclockwise")}.buttonStyle(NarButtonStyle(.quiet)).uiAuditProbe("editor.reset").accessibilityIdentifier("editor.reset").disabled(isLoading)
                 Spacer()
-                Label("Original stays safe",systemImage:"lock").font(.system(size:10)).foregroundStyle(.secondary)
-                Button { apply() } label:{Label { LText(primaryTitle) } icon:{ Image(systemName:"arrow.up.right") }.uiAuditProbe("editor.primary.label")}.buttonStyle(NarButtonStyle(.primary)).uiAuditProbe("editor.primary").accessibilityIdentifier("editor.primary").disabled(!canApply).help(isCropTool ? "Save a cropped copy (Return or ⌘S)":"Save a fresh copy (⌘S)")
-            }.padding(.horizontal,20).padding(.vertical,15).uiAuditProbe("editor.footer")
+                if canReplace {
+                    LText(inputs.count>1 ? "The originals go to the Trash.":"The original goes to the Trash.").font(.system(size:11)).foregroundStyle(.secondary).lineLimit(1)
+                    Button { apply(copy:true) } label:{ LText("Save as Copy") }.buttonStyle(NarButtonStyle(.secondary)).accessibilityIdentifier("editor.copy").disabled(!canApply).help(L10n.text("Keep the original and save a new file (⇧⌘S)"))
+                    Button { apply() } label:{ LText("Save").uiAuditProbe("editor.primary.label") }.buttonStyle(NarButtonStyle(.primary)).uiAuditProbe("editor.primary").accessibilityIdentifier("editor.primary").disabled(!canApply).help(L10n.text("Replace the original (⌘S)"))
+                } else {
+                    Button { apply() } label:{ LText(primaryTitle).uiAuditProbe("editor.primary.label") }.buttonStyle(NarButtonStyle(.primary)).uiAuditProbe("editor.primary").accessibilityIdentifier("editor.primary").disabled(!canApply).help(L10n.text("Save (⌘S)"))
+                }
+            }.padding(.horizontal,20).padding(.vertical,14).uiAuditProbe("editor.footer")
         }.frame(minWidth:sideBySide ? 900:480,minHeight:420).background(NarPalette.canvas).tint(.nar).buttonStyle(NarButtonStyle(.secondary,compact:true)).textFieldStyle(.roundedBorder)
             .uiAuditStatus(isLoading ? "loading":readyToApply ? "ready":"failed: "+(previewError ?? "Input did not become ready"))
             .narAnimation(value:state.working).task(id:loadRevision) { await load() }
@@ -177,19 +188,36 @@ struct ToolEditor:View {
             .onChange(of:options.splitPoints) { _ in options.discardedClips=[];selectedSplitClip=nil }
             .onDeleteCommand { discardSelectedClip() }
             .onDisappear { disposeMedia();pdfUnlock.reset();options.password="" }
+            .onChange(of:state.working) { working in
+                // A finished save closes the editor. The toast says what happened and offers Undo.
+                guard !working,submitted else { return }
+                submitted=false
+                if state.error == nil,let ownerWindowID,let window=NSApp.windows.first(where:{ObjectIdentifier($0)==ownerWindowID}) { window.close() }
+            }
     }
     var toolHint:String {
         switch tool {
-        case .cropImage,.cropVideo:return "Select the area to keep."
-        case .editImage:return "Adjust size, rotation, and color."
-        case .annotateImage:return "Mark up the image."
-        case .frameImage:return "Add a background around the image."
-        case .compress:return "Make the file smaller."
-        case .removeMetadata:return "Choose what information to remove."
+        case .cropImage:return "Drag to choose what to keep."
+        case .cropVideo:return "Select the area to keep."
+        case .editImage:return "Fix the light and color."
+        case .annotateImage:return "Draw on the photo to point things out."
+        case .frameImage:return "Put the photo on a new background."
+        case .redactImage:return "Hide faces and private details."
+        case .compress:return category == .image ? "Make the photo smaller. Watch the quality.":"Make the file smaller."
+        case .removeMetadata:return usesImageMetadata && inputs.count == 1 ? "See what the photo tells about you.":"Remove hidden information."
         case .createCollage:return "Combine images into one."
         case .trimAudio,.trimVideo:return "Keep only the part you need."
-        default:return "Adjust the settings, then save a copy."
+        default:return "Adjust the settings, then save."
         }
+    }
+    /// Tools whose result can take the original's place. Tools that make several files or combine files save new files only.
+    var canReplace:Bool { ![.splitVideo,.videoSnapshots,.audioToVideo,.joinVideos,.mergePDF,.createCollage,.splitPDF,.createPDF].contains(tool) }
+    var previewCaption:some View {
+        HStack(spacing:6) {
+            Text(input?.lastPathComponent ?? "").lineLimit(1).truncationMode(.middle)
+            if visual || compressImage { let shown=showOriginal ? imageSize:(previewSize ?? imageSize);Text(verbatim:"·");Text(verbatim:"\(Int(shown.width)) × \(Int(shown.height))").monospacedDigit() }
+            if rendering { ProgressView().controlSize(.mini) }
+        }.font(.system(size:11)).foregroundStyle(.secondary)
     }
     var primaryTitle:String {
         switch tool {
@@ -217,11 +245,15 @@ struct ToolEditor:View {
         case .cropImage,.cropVideo:
             guard !cropInteracting,let crop=options.crop else { return false }
             let minSide=tool == .cropVideo ? MediaEngine.minimumVideoCropSide:1
+            if tool == .cropImage,crop.x == 0,crop.y == 0,crop.width == imageSize.width,crop.height == imageSize.height { return false }
             return crop.x>=0 && crop.y>=0 && crop.width>=minSide && crop.height>=minSide && crop.x+crop.width<=imageSize.width && crop.y+crop.height<=imageSize.height
         case .removeMetadata where isGIFMetadata && inputs.count == 1:return metadataRemoveAll
         case .splitVideo:return (!options.splitPoints.isEmpty || options.equalClips != nil) && options.discardedClips.count<splitIntervals.count
         case .videoSnapshots:return !options.snapshotTimes.isEmpty
         case .annotateImage:return !options.imageAnnotations.isEmpty
+        case .editImage:return imageEdited
+        case .removeMetadata where inputs.count == 1 && usesImageMetadata:return metadataRemoveAll || removedCount>0 || metadata.contains { originalMetadata[$0.key] != $0.value }
+        case .frameImage where options.imageFrame?.removeBackground == true:return previewError == nil && !rendering
         case .redactImage,.redactVideo:return !options.redactions.isEmpty
         case .redactAudio:return !options.audioRedactions.isEmpty
         default:return true
@@ -279,81 +311,9 @@ struct ToolEditor:View {
         default: EmptyView()
         }
     }
-    var compressionControls:some View {
-        VStack(alignment:.leading,spacing:18) {
-            if !inputs.isEmpty { LText(inputs.count>1 ? "Original size: \(totalInputBytes.formatted(.byteCount(style:.file).locale(locale))) (\(inputs.count) files)":"Original size: \(totalInputBytes.formatted(.byteCount(style:.file).locale(locale)))").fontWeight(.semibold) }
-            VStack(alignment:.leading,spacing:8) {
-                Text("Type").font(.headline)
-                Picker("Type",selection:$lossless) { LText("Lossless").tag(true);LText("Lossy").tag(false) }.pickerStyle(.segmented).labelsHidden()
-                if lossless {
-                    Label { LText("No quality loss") } icon:{ Image(systemName:"checkmark.seal.fill") }.foregroundStyle(.green).font(.callout.weight(.semibold))
-                    LText(losslessExplanation).foregroundStyle(.secondary).font(.callout).fixedSize(horizontal:false,vertical:true)
-                } else {
-                    Label { LText("Some quality loss") } icon:{ Image(systemName:"exclamationmark.triangle.fill") }.foregroundStyle(.orange).font(.callout.weight(.semibold))
-                    LText(lossyExplanation).foregroundStyle(.secondary).font(.callout).fixedSize(horizontal:false,vertical:true)
-                }
-            }
-            if !lossless { lossyControls }
-            compressionEstimateRow
-        }
-    }
-    /// Lossy mode only: lossless output keeps every pixel, so size and strength do not apply.
-    @ViewBuilder var lossyControls:some View {
-            VStack(alignment:.leading,spacing:8) {
-                Text("Strength").font(.headline)
-                Picker("Strength",selection:$level) { ForEach(CompressionLevel.allCases,id:\.self) { LText($0.title).tag($0) } }.pickerStyle(.segmented).labelsHidden()
-                    .disabled(targetEnabled && (category == .audio || category == .video))
-                LText(level.summary).foregroundStyle(.secondary).font(.callout)
-            }
-            if category == .image {
-                Picker("Image size",selection:$compressionSize) {
-                    Text("Keep original dimensions").tag("original");Text("75%").tag("75");Text("50%").tag("50");Text("25%").tag("25");Text("Custom dimensions").tag("custom")
-                    Text("Large · 2560 px longest edge").tag("large");Text("Medium · 1920 px longest edge").tag("medium");Text("Small · 1280 px longest edge").tag("small")
-                }.onChange(of:compressionSize) { value in
-                    setCompressionDimensions(value)
-                }
-                if compressionSize == "custom" { dimensionFields }
-            }
-            Divider();Toggle("Compress to target file size",isOn:$targetEnabled)
-            if targetEnabled {
-                HStack { TextField("Target",value:$targetValue,format:.number);Picker("Unit",selection:$targetMode) { Text("MB").tag("MB");Text("KB").tag("KB");Text("% reduction").tag("percent") }.frame(width:150) }
-                Text("Nar lowers the quality until the file fits.").font(.caption).foregroundStyle(.secondary)
-            }
-    }
     /// Symlinked inputs count as the files they point to, as Finder counts them.
     var totalInputBytes:Int64 { inputs.reduce(0) { $0+Int64((try? $1.resolvingSymlinksInPath().resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0) } }
     var inputExtension:String { input?.pathExtension.lowercased() ?? "" }
-    var losslessExplanation:String {
-        switch category {
-        case .image:
-            return ["png","tif","tiff","bmp"].contains(inputExtension) ? "Nar packs the pixels more tightly and removes metadata. Every pixel stays the same.":"This format cannot be packed again without loss. Nar removes metadata only, such as location and camera data. Savings are usually small."
-        case .audio:
-            if ["wav","aif","aiff"].contains(inputExtension) { return "Nar converts the audio to FLAC. The sound stays the same, and the file is often about half the size." }
-            if inputExtension == "flac" { return "Nar packs the FLAC at its strongest setting and removes tags and cover art." }
-            return "This format cannot be packed again without loss. Nar removes tags and cover art only. Savings are usually small."
-        case .video: return "Nar keeps the video and audio data as they are. It removes metadata and extra tracks only. Savings are usually small."
-        case .pdf: return "Nar rewrites the PDF and keeps the images as they are. Savings are often small."
-        default: return ""
-        }
-    }
-    var lossyExplanation:String {
-        if category == .image,inputExtension == "png" { return "PNG has no quality setting. In this mode, only a smaller image size or a target size makes it smaller." }
-        return "Nar encodes the file again with less detail. The compressed copy cannot get the lost quality back."
-    }
-    var compressPreviewBar:some View {
-        HStack { Toggle("Show original",isOn:$showOriginal).toggleStyle(.button);Spacer();Button("−") { previewZoom=max(0.25,previewZoom/1.25) };Text(Int(previewZoom*100),format:.percent).font(.caption.monospacedDigit());Button("+") { previewZoom=min(4,previewZoom*1.25) };Button("Fit") { previewZoom=1 } }
-    }
-    /// Images get the exact size of the preview file. Audio and video get an estimate from a short sample;
-    /// a target size needs none. PDFs show their size only after saving.
-    @ViewBuilder var compressionEstimateRow:some View {
-        if category == .image || ((category == .audio || category == .video) && (lossless || !targetEnabled)) {
-            HStack(spacing:8) {
-                if estimating { ProgressView().controlSize(.small);LText(compressImage ? "Making preview…":"Estimating size…").foregroundStyle(.secondary) }
-                else if let estimateNote { LText(estimateNote).foregroundStyle(.orange) }
-                else if let compressionEstimateText { LText(compressionEstimateText).fontWeight(.semibold) }
-            }.font(.callout).fixedSize(horizontal:false,vertical:true)
-        }
-    }
     var compressionEstimateText:String? {
         guard let compressionEstimate,!inputs.isEmpty else { return nil }
         let before=totalInputBytes,several=inputs.count>1
@@ -425,25 +385,9 @@ struct ToolEditor:View {
             compressionEstimate=nil;estimateNote=error.localizedDescription;estimating=false
         }
     }
-    var cropControls:some View {
-        VStack(alignment:.leading,spacing:14) {
-            Text("Drag on the preview to select the area. Hold Shift to lock the ratio. Press Return to crop.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-            if tool == .cropImage,inputs.count>1 {
-                Text("This crop applies to every selected image and must fit inside each one.").font(.caption).foregroundStyle(.secondary)
-            }
-            Picker("Aspect ratio",selection:$aspect) { ForEach(["Free","1:1","16:9","9:16","4:3","3:4"],id:\.self) { LText($0) } }.pickerStyle(.segmented).onChange(of:aspect) { value in
-                guard value != "Free" else { return };let a=value.split(separator:":").compactMap{Double($0)};if a.count==2 { let ratio=a[0]/a[1];let w=min(imageSize.width,imageSize.height*ratio),h=w/ratio;setCrop(EditRect(x:(imageSize.width-w)/2,y:(imageSize.height-h)/2,width:w,height:h)) }
-            }
-            HStack { number("W",value:cropDimension(width:true));number("H",value:cropDimension(width:false));Text("px").foregroundStyle(.secondary) }
-            if let crop=options.crop { HStack { number("X",value:Binding(get:{Int(crop.x)},set:{options.crop?.x=Double($0)}));number("Y",value:Binding(get:{Int(crop.y)},set:{options.crop?.y=Double($0)})) } }
-            HStack {
-                Button("Select all") { setCrop(EditRect(x:0,y:0,width:imageSize.width,height:imageSize.height));aspect="Free" }
-                Button("Clear selection") { options.crop=nil;width=Int(imageSize.width);height=Int(imageSize.height) }.disabled(options.crop==nil)
-            }
-        }
-    }
     var isCropTool:Bool { tool == .cropImage || tool == .cropVideo }
     var cropAspectRatio:CGFloat? {
+        if aspect == "Original" { return imageSize.width/max(1,imageSize.height) }
         let parts=aspect.split(separator:":").compactMap{Double($0)}
         return parts.count==2 ? parts[0]/parts[1]:nil
     }
@@ -460,75 +404,6 @@ struct ToolEditor:View {
         if active,let window=NSApp.keyWindow,ownerWindowID==ObjectIdentifier(window) { window.makeFirstResponder(nil) }
     }
     var dimensionFields:some View { HStack { number("W",value:$width);number("H",value:$height);Text("px").foregroundStyle(.secondary) } }
-    var imageControls:some View {
-        VStack(alignment:.leading,spacing:12) {
-            HStack { Toggle("Show Original",isOn:$showOriginal).toggleStyle(.button);Spacer();Button("−") { previewZoom=max(0.25,previewZoom/1.25) };Text(Int(previewZoom*100),format:.percent).font(.caption.monospacedDigit());Button("+") { previewZoom=min(4,previewZoom*1.25) };Button("Fit") { previewZoom=1 } }
-            HStack { Button("Rotate Left") { options.rotation-=90;swap(&width,&height) };Button("Rotate Right") { options.rotation+=90;swap(&width,&height) };Toggle("Flip",isOn:$options.flipHorizontal) }
-            dimensionFields
-            Group {
-                Text("Lighting").font(.headline).foregroundStyle(.secondary)
-                slider("Exposure",value:$options.imageAdjustments.exposure,range:-3...3,unit:"EV")
-                slider("Brightness",value:$options.imageAdjustments.brightness,range:-1...1)
-                slider("Contrast",value:relative($options.imageAdjustments.contrast),range:-1...1)
-                slider("Highlights",value:$options.imageAdjustments.highlights,range:-1...1)
-                slider("Shadows",value:$options.imageAdjustments.shadows,range:-1...1)
-                slider("Whites",value:$options.imageAdjustments.whites,range:-1...1)
-                slider("Blacks",value:$options.imageAdjustments.blacks,range:-1...1)
-                slider("Gamma",value:relative($options.imageAdjustments.gamma),range:-0.8...2)
-            }
-            Group {
-                Text("Color").font(.headline).foregroundStyle(.secondary)
-                slider("Temperature",value:$options.imageAdjustments.temperature,range:-1...1)
-                slider("Tint",value:$options.imageAdjustments.tint,range:-1...1)
-                slider("Saturation",value:relative($options.imageAdjustments.saturation),range:-1...1)
-                slider("Vibrance",value:$options.imageAdjustments.vibrance,range:-1...1)
-                slider("Hue",value:$options.imageAdjustments.hue,range:-180...180,unit:"°")
-            }
-            Group {
-                Text("Detail").font(.headline).foregroundStyle(.secondary)
-                slider("Clarity",value:$options.imageAdjustments.clarity,range:0...1)
-                slider("Texture",value:$options.imageAdjustments.texture,range:-1...1)
-                slider("Sharpen",value:$options.imageAdjustments.sharpen,range:0...2)
-                slider("Dehaze",value:$options.imageAdjustments.dehaze,range:0...1)
-                slider("Grain",value:$options.imageAdjustments.grain,range:0...1)
-                slider("Noise reduction",value:$options.imageAdjustments.noiseReduction,range:0...1)
-                slider("Vignette",value:$options.imageAdjustments.vignette,range:0...2)
-                slider("Fade",value:$options.imageAdjustments.fade,range:0...1)
-                slider("Blur",value:$options.imageAdjustments.blur,range:0...30,unit:"px")
-            }
-        }
-    }
-    var annotationControls:some View {
-        VStack(alignment:.leading,spacing:12) {
-            Picker("Tool",selection:$annotationKind) { ForEach(ImageAnnotationKind.allCases,id:\.self) { LText($0.rawValue.capitalized).tag($0) } }.onChange(of:annotationKind) { _ in selectingAnnotations=false }
-            Toggle(isOn:$selectingAnnotations) { Label("Select / Move",systemImage:"cursorarrow") }.toggleStyle(.button)
-            TextField("Text or callout",text:$annotationText);ColorPicker("Color",selection:$annotationColor)
-            Picker("Font",selection:$annotationFontFamily) { Text("System").tag("system");Text("Rounded").tag("rounded");Text("Serif").tag("serif");Text("Monospaced").tag("monospaced") }
-            slider("Stroke width",value:$annotationStroke,range:1...40,unit:"px");slider("Text size",value:$annotationFont,range:8...160,unit:"px")
-            LText(selectingAnnotations ? "Drag an existing annotation to move it; drag its handles to resize. Turn off Select / Move to draw.":"Drag to draw with the selected tool. Use Select / Move to edit an existing annotation.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-            HStack { Button("Undo") { if !options.imageAnnotations.isEmpty { options.imageAnnotations.removeLast() } };Button("Clear") { options.imageAnnotations=[] } }
-            ForEach(Array(options.imageAnnotations.enumerated()),id:\.offset) { index,a in HStack { Text("\(index+1). \(a.kind.rawValue.capitalized)");Spacer();Button("Delete") { options.imageAnnotations.remove(at:index) } } }
-        }
-    }
-    var frameControls:some View {
-        VStack(alignment:.leading,spacing:14) {
-            Picker("Background",selection:frame(\.backdrop)) { ForEach(ImageBackdrop.allCases,id:\.self) { LText($0.rawValue.capitalized).tag($0) } }
-            if options.imageFrame?.backdrop == .gradient { HStack { ForEach(0..<3) { index in
-                let colors=[["#FF6B79","#FFD85C","#895CE0"],["#4B79A1","#283E51"],["#A8FF78","#78FFD6"]][index]
-                Button { var f=options.imageFrame ?? .init();f.backdrop = .gradient;f.gradientColors=colors;options.imageFrame=f } label:{RoundedRectangle(cornerRadius:6).fill(LinearGradient(colors:colors.map{Color(cgColor:ImageEngine.color($0))},startPoint:.topLeading,endPoint:.bottomTrailing)).frame(width:60,height:36)}.buttonStyle(.plain)
-            } } }
-            ColorPicker("Color",selection:colorBinding(frame(\.backgroundColor),preservingOpacity:true))
-            if ImageEngine.color(options.imageFrame?.backgroundColor ?? "#FFFFFF").alpha < 1 {
-                Text("Transparent backgrounds save as PNG to keep their transparency.").font(.caption).foregroundStyle(.secondary)
-            }
-            Button("Choose background image…") { let p=NSOpenPanel();if p.runModal() == .OK { var f=options.imageFrame ?? .init();f.backgroundImage=p.url;f.backdrop = .image;options.imageFrame=f } }
-            slider("Blur",value:frame(\.backgroundBlur),range:0...60)
-            slider("Padding",value:Binding(get:{Double(options.imageFrame?.padding ?? 160)},set:{var f=options.imageFrame ?? .init();f.padding=Int($0);options.imageFrame=f}),range:0...400,unit:"px")
-            slider("Corners",value:frame(\.cornerRadius),range:0...100,unit:"px")
-            slider("Shadow",value:frame(\.shadowRadius),range:0...80,unit:"px")
-            HStack { ForEach(["Auto","1:1","16:9","4:5"],id:\.self) { label in Button(LocalizedStringKey(label)) { var f=options.imageFrame ?? .init();let a=label.split(separator:":").compactMap{Double($0)};f.aspectRatio=a.count==2 ? a[0]/a[1]:nil;options.imageFrame=f } } }
-        }
-    }
     var collageControls:some View {
         VStack(alignment:.leading,spacing:14) {
             Picker("Style",selection:collage(\.layout)) { ForEach(CollageLayout.allCases,id:\.self) { LText($0.rawValue.capitalized).tag($0) } }
@@ -540,21 +415,6 @@ struct ToolEditor:View {
             ColorPicker("Background",selection:colorBinding(collage(\.backgroundColor),preservingOpacity:true))
             HStack { Button("Background Image…") { let panel=NSOpenPanel();if panel.runModal() == .OK { var c=options.collage ?? .init();c.backgroundImage=panel.url;options.collage=c } };if options.collage?.backgroundImage != nil { Button("Remove Image") { var c=options.collage ?? .init();c.backgroundImage=nil;options.collage=c } } }
             orderControls
-        }
-    }
-    var redactionControls:some View {
-        VStack(alignment:.leading,spacing:12) {
-            Picker("Style",selection:$options.redactionMode) { Text("Solid").tag("black");Text("Blur").tag("blur");if tool == .redactImage { Text("Pixelate").tag("pixelate") } }.pickerStyle(.segmented)
-            ColorPicker("Color",selection:colorBinding($options.backgroundColor),supportsOpacity:false)
-            Text("Drag on the preview to add an area. Each area is saved into the new copy.").font(.caption).foregroundStyle(.secondary)
-            if tool == .redactImage { HStack { Button("Detect Faces") { detectRedactions(faces:true) };Button("Detect Text") { detectRedactions(faces:false) } } }
-            if tool == .redactVideo { timeRangeFields }
-            LText(options.redactions.count==1 ? "1 area selected":"\(options.redactions.count) areas selected")
-            if tool == .redactVideo { ForEach(Array(options.videoRedactions.enumerated()),id:\.offset) { index,redaction in HStack {
-                LText("Area \(index+1)");TextField("Start",value:Binding(get:{options.videoRedactions[index].start},set:{options.videoRedactions[index].start=$0}),format:.number)
-                TextField("End",value:Binding(get:{options.videoRedactions[index].end ?? duration},set:{options.videoRedactions[index].end=$0}),format:.number)
-            } } }
-            Button("Undo Area") { if !options.redactions.isEmpty { options.redactions.removeLast() };if tool == .redactVideo,!options.videoRedactions.isEmpty { options.videoRedactions.removeLast() } }
         }
     }
     var trimControls:some View {
@@ -649,35 +509,11 @@ struct ToolEditor:View {
     }
     var batchMetadataControls:some View {
         VStack(alignment:.leading,spacing:10) {
-            Text("Nar removes all metadata from every file and saves copies. The content stays the same.").font(.callout).foregroundStyle(.secondary)
+            LText("Nar removes all metadata from every file. The pictures and content stay the same.").font(.callout).foregroundStyle(.secondary)
             LText("FILES").font(.system(size:10,weight:.bold,design:.rounded)).tracking(0.8).foregroundStyle(.secondary)
             ForEach(inputs,id:\.self) { url in
                 HStack { Image(systemName:"doc").foregroundStyle(.secondary);Text(url.lastPathComponent).lineLimit(1).truncationMode(.middle);Spacer();Text(verbatim:sizeText(fileBytes(url))).font(.caption).foregroundStyle(.secondary) }.font(.system(size:12))
             }
-        }
-    }
-    var singleMetadataControls:some View {
-        VStack(alignment:.leading,spacing:12) {
-            if metadata.isEmpty { Text("This file has no readable metadata.").font(.callout).foregroundStyle(.secondary) }
-            else { Text(metadataRemoveAll ? "All metadata will be removed.":removedCount>0 ? "\(removedCount) of \(originalMetadata.count) fields will be removed. Edit a value or tap the minus to remove a field.":"Edit a value or tap the minus to remove a field. Fields without a minus are file facts and stay.").font(.caption).foregroundStyle(.secondary) }
-            TextField("Search metadata",text:$metadataSearch)
-            ForEach(metadataGroups,id:\.self) { group in
-                VStack(alignment:.leading,spacing:8) {
-                    LText(group).font(.headline).foregroundStyle(.secondary)
-                    ForEach(visibleMetadata.filter{metadataGroup($0)==group},id:\.self) { key in HStack(alignment:.top) {
-                        Text(key).font(.caption).frame(width:130,alignment:.leading).textSelection(.enabled)
-                        if isGIFMetadata || (usesImageMetadata && !ImageMetadataEngine.isWritable(key)) { Text(metadata[key] ?? "").frame(maxWidth:.infinity,alignment:.leading).textSelection(.enabled) }
-                        else { TextField("Value",text:Binding(get:{metadata[key] ?? ""},set:{metadata[key]=$0})).textFieldStyle(.roundedBorder)
-                            Button { metadata.removeValue(forKey:key) } label:{Image(systemName:"minus.circle")}.buttonStyle(.plain) }
-                    } }
-                }
-            }
-            HStack { Button("Remove All") { metadata=[:];metadataRemoveAll=true };Spacer();if !isGIFMetadata { Button("Add Field") { newMetadataKey=category == .image ? "{XMP-dc}.Title":category == .pdf ? "Title":"file:title";newMetadataValue="";addingMetadataField=true }.popover(isPresented:$addingMetadataField) {
-                VStack(alignment:.leading,spacing:12) { Text("Add Metadata Field").font(.headline);TextField("Field",text:$newMetadataKey);TextField("Value",text:$newMetadataValue);Button("Add") { metadata[newMetadataKey]=newMetadataValue;addingMetadataField=false }.disabled(newMetadataKey.isEmpty || (usesImageMetadata && !ImageMetadataEngine.isWritable(newMetadataKey))) }.padding(18).frame(width:300)
-            } } }
-            if isGIFMetadata { Text("Frame timing and repeat count are preserved.").font(.caption).foregroundStyle(.secondary) }
-            if category == .image { Text("Encoded pixels, color profile and display orientation are preserved.").font(.caption).foregroundStyle(.secondary) }
-            if category == .image { Button("Read QR Codes") { if let input { qrResults=(try? ImageEngine.qrCodes(input)) ?? [] } };ForEach(qrResults,id:\.self) { Text($0).textSelection(.enabled) } }
         }
     }
     var removedCount:Int { originalMetadata.keys.filter{metadata[$0]==nil}.count }
@@ -685,15 +521,23 @@ struct ToolEditor:View {
     var metadataGroups:[String] { Array(Set(visibleMetadata.map(metadataGroup))).sorted() }
     func metadataGroup(_ key:String)->String { if let separator=key.firstIndex(of:category == .image ? ".":":") { return String(key[..<separator]) };return category == .pdf ? "Document":"File" }
     var imagePreview:some View {
-        ImageEditPreview(image:showOriginal ? baseImage.map{NSImage(cgImage:$0,size:.zero)}:image,imageSize:showOriginal ? imageSize:(previewSize ?? imageSize),crop:tool == .cropImage ? options.crop:nil,redactions:options.redactions,annotations:options.imageAnnotations,redactionColor:Color(cgColor:ImageEngine.color(options.backgroundColor).copy(alpha:1)!),zoom:previewZoom,onStroke:tool == .annotateImage && !selectingAnnotations ? addAnnotation:nil,onMoveAnnotation:{i,r,points in options.imageAnnotations[i].rect=r;options.imageAnnotations[i].points=points},onMoveRedaction:{i,r in options.redactions[i]=r},onMoveCrop:{r in setCrop(r)},cropEnabled:tool == .cropImage,cropAspectRatio:cropAspectRatio,onCropInteraction:cropInteraction,annotationStyle:tool == .annotateImage ? annotationStyle:nil,annotationSource:baseImage,selectAnnotations:selectingAnnotations) { rect in
+        ImageEditPreview(image:showOriginal ? baseImage.map{NSImage(cgImage:$0,size:.zero)}:image,imageSize:showOriginal ? imageSize:(previewSize ?? imageSize),crop:tool == .cropImage ? options.crop:nil,redactions:options.redactions,annotations:options.imageAnnotations,redactionColor:Color(cgColor:ImageEngine.color(options.backgroundColor).copy(alpha:1)!),activeRedactions:tool == .redactImage && options.redactionMode != "black" ? []:nil,zoom:previewZoom,onStroke:tool == .annotateImage && !selectingAnnotations ? addAnnotation:nil,onMoveAnnotation:{i,r,points in options.imageAnnotations[i].rect=r;options.imageAnnotations[i].points=points},onMoveRedaction:{i,r in options.redactions[i]=r},onMoveCrop:{r in setCrop(r)},cropEnabled:tool == .cropImage,cropAspectRatio:cropAspectRatio,onCropInteraction:cropInteraction,annotationStyle:tool == .annotateImage ? annotationStyle:nil,annotationSource:baseImage,selectAnnotations:selectingAnnotations) { rect in
             switch tool {
             case .cropImage: setCrop(rect)
             case .redactImage: options.redactions.append(rect)
             case .annotateImage: break
             default: break
             }
-        }.frame(height:420).background(Color.black.opacity(0.94)).cornerRadius(20)
+        }.frame(minHeight:200,maxHeight:.infinity).background(Color.black.opacity(0.94)).clipShape(RoundedRectangle(cornerRadius:18,style:.continuous))
+        .overlay(alignment:.bottomTrailing) {
+            HStack(spacing:0) {
+                if comparesWithOriginal { HoldToCompare(showingOriginal:$showOriginal);Divider().frame(height:16) }
+                ZoomControl(zoom:$previewZoom)
+            }.padding(.vertical,2).background(.regularMaterial,in:Capsule()).environment(\.colorScheme,.dark).padding(12)
+        }
     }
+    /// Tools whose preview differs from the original as a whole picture.
+    var comparesWithOriginal:Bool { [.compress,.editImage,.frameImage,.redactImage,.annotateImage].contains(tool) }
     // The player stretches non-square pixels, so the canvas over it works in displayed
     // units while crop and redaction areas stay in video pixels.
     func shown(_ r:EditRect)->EditRect { EditRect(x:r.x*pixelAspect,y:r.y,width:r.width*pixelAspect,height:r.height) }
@@ -731,14 +575,6 @@ struct ToolEditor:View {
     }
     var playbackDuration:Double { if processedPlayback,let processedDuration { return processedDuration };return tool == .audioToVideo && visualizationReady ? min(duration,12):duration }
     var activeVideoRegions:Set<Int> { options.redactionMode == "blur" ? []:Set(options.videoRedactions.enumerated().filter{playhead >= $0.element.start && playhead < ($0.element.end ?? duration)}.map{$0.offset}) }
-    var compressionResultText:String {
-        // Symlinked inputs count as the files they point to, not as the links.
-        func bytes(_ urls:[URL])->Int64 { urls.reduce(0) { $0+((try? FileManager.default.attributesOfItem(atPath:$1.resolvingSymlinksInPath().path)[.size] as? NSNumber)?.int64Value ?? 0) } }
-        let before=bytes(inputs),after=bytes(state.outputs)
-        if before==after { return "Already optimized. Original quality retained." }
-        let size=after.formatted(.byteCount(style:.file).locale(locale)),mode=lossless ? "Lossless":"Lossy"
-        return before>after && before>0 ? "\(size) · \(Int((1-Double(after)/Double(before))*100).formatted(.percent.locale(locale))) smaller · \(mode)":"Saved size: \(size) · \(mode)"
-    }
     @ViewBuilder var mediaTimeline:some View {
         if duration>0 {
             if tool == .trimVideo || tool == .trimAudio {
@@ -770,6 +606,7 @@ struct ToolEditor:View {
                 try checkGeneration(generation,token:token)
                 baseImage=cg;image=NSImage(cgImage:cg,size:.zero);imageSize=CGSize(width:cg.width,height:cg.height);width=cg.width;height=cg.height
                 if tool == .compress { setCompressionDimensions(compressionSize) }
+                if tool == .cropImage { setCrop(EditRect(x:0,y:0,width:imageSize.width,height:imageSize.height)) }
             }
             if category == .audio || category == .video {
                 let info=try await Task.detached { try MediaEngine.inspect(input,token:token) }.value
@@ -817,8 +654,9 @@ struct ToolEditor:View {
         width=0;height=0;image=nil;baseImage=nil;imageSize=CGSize(width:100,height:100);pixelAspect=1;previewSize=nil;previewZoom=1;showOriginal=false
         duration=0;frameRate=30;playhead=0;playerReachedEnd=false;playingRange=false;processedPlayback=false;processedDuration=nil
         waveform=[];leftWaveform=[];rightWaveform=[];processedWaveform=nil;playbackURL=nil;visualizationReady=false;processedPreviewBusy=false;visualizationBusy=false;previewError=nil
-        metadata=[:];originalMetadata=[:];metadataSearch="";metadataRemoveAll=false;addingMetadataField=false;newMetadataKey="{XMP-dc}.Title";newMetadataValue="";qrResults=[]
-        annotationKind = .arrow;selectingAnnotations=false;annotationText="Text";annotationColor = .red;annotationStroke=3;annotationFont=24;annotationFontFamily="system"
+        metadata=[:];originalMetadata=[:];metadataSearch="";metadataRemoveAll=false;addingMetadataField=false;newMetadataKey="{XMP-dc}.Title";newMetadataValue="";showAllFields=false
+        annotationKind = .arrow;selectingAnnotations=false;annotationText="Text";annotationColor=Color(cgColor:ImageEngine.color("#FF3B30"));annotationStroke=3;annotationFont=24;annotationFontFamily="system"
+        moreLight=false;moreColor=false;moreDetail=false;showResize=false;showExactCrop=false;detectionNote=nil;detecting=nil;rendering=false
         targetEnabled=false;targetMode="MB";targetValue=1;level = .smaller;lossless=false;compressionSize="original";compressionEstimate=nil;estimateNote=nil
         if tool == .compress {
             let image=category == .image
@@ -831,17 +669,21 @@ struct ToolEditor:View {
         try Task.checkCancellation();try token.check()
         if generation != editorGeneration { throw CancellationError() }
     }
-    func apply(joinedSplit:Bool=false) {
+    /// Saves the result. By default it replaces the original, which goes to the Trash; `copy` keeps the original.
+    func apply(joinedSplit:Bool=false,copy:Bool=false) {
         guard canApply else { return }
-        if tool == .organizePDF { saveOrganizedPDF();return }
+        let replace=canReplace && !copy
+        if tool == .organizePDF { saveOrganizedPDF(replace:replace);return }
         if tool == .compress {
             let result=compressionOptions()
             guard let settings=result.options else { previewError=result.error;return }
-            previewError=nil;state.execute(.tool(tool),options:settings,inputs:inputs);return
+            previewError=nil;submitted=true;state.execute(.tool(tool),options:settings,inputs:inputs,replaceOriginals:replace);return
         }
         var applied=options
         if tool == .splitVideo { applied.joinSplitClips=joinedSplit }
         if width>0 { applied.width=width };if height>0 { applied.height=height }
+        // An unchanged size is not a resize: the edit keeps every pixel.
+        if tool == .editImage,!resized { applied.width=nil;applied.height=nil }
         if [.cropImage,.cropVideo].contains(tool),var crop=applied.crop { crop.width=Double(width);crop.height=Double(height);applied.crop=crop }
         if tool == .cropImage { applied.width=nil;applied.height=nil }
         if tool == .redactImage { var redact=options.imageRedaction ?? ImageRedactionOptions();redact.style=options.redactionMode=="black" ? .solid:options.redactionMode=="pixelate" ? .pixelate:.blur;redact.color=options.backgroundColor;applied.imageRedaction=redact }
@@ -853,20 +695,12 @@ struct ToolEditor:View {
             if inputs.count>1 { var edit=ImageMetadataOptions();edit.removeAll=true;applied.imageMetadata=edit }
             else if usesImageMetadata { var edit=ImageMetadataOptions();edit.removeAll=metadataRemoveAll;edit.updates=metadata.filter{originalMetadata[$0.key] != $0.value};edit.removals=metadataRemoveAll ? []:originalMetadata.keys.filter{metadata[$0]==nil};applied.imageMetadata=edit }
         }
-        previewError=nil;state.execute(.tool(tool),options:applied,inputs:inputs)
+        previewError=nil;submitted=true;state.execute(.tool(tool),options:applied,inputs:inputs,replaceOriginals:replace)
     }
-    func saveOrganizedPDF() {
+    func saveOrganizedPDF(replace:Bool) {
         guard canApply,!pdfEditor.pages.isEmpty else { return }
         var settings=options;settings.pdfPageOrder=pdfEditor.sourceIndexes;settings.pdfPageRotations=pdfEditor.rotations
-        state.execute(.tool(.organizePDF),options:settings,inputs:inputs)
-    }
-    func detectRedactions(faces:Bool) {
-        guard let input,readyToApply,!isLoading else { return }
-        let generation=editorGeneration,token=previewToken;previewError=nil
-        Task { do {
-            let regions=try await Task.detached { try ImageEngine.recognizedRegions(input,faces:faces,text:!faces) }.value
-            try checkGeneration(generation,token:token);options.redactions += regions.map(\.rect)
-        } catch { if generation==editorGeneration,!token.isCancelled { previewError=error.localizedDescription } } }
+        submitted=true;state.execute(.tool(.organizePDF),options:settings,inputs:inputs,replaceOriginals:replace)
     }
     var previewKey:Data { let encoder=JSONEncoder();encoder.outputFormatting = .sortedKeys;var data=(try? encoder.encode(options)) ?? Data();data.append(contentsOf:inputs.map(\.path).joined(separator:"\0").utf8);return data }
     func renderPreview() async {
@@ -877,8 +711,17 @@ struct ToolEditor:View {
             var o=options
             if tool == .redactImage { var r=o.imageRedaction ?? .init();r.style=o.redactionMode=="black" ? .solid:o.redactionMode=="pixelate" ? .pixelate:.blur;r.color=o.backgroundColor;o.imageRedaction=r }
             let kind=tool,sources=inputs
+            let lifting=o.imageFrame?.removeBackground == true
+            if lifting { rendering=true }
+            defer { if generation==editorGeneration,!Task.isCancelled { rendering=false } }
             let cg=try await Task.detached { if kind == .createCollage { return try ImageEngine.collageImage(sources.map{try ImageEngine.load($0)},settings:o.collage ?? .init()) };return try ImageEngine.preview(baseImage,tool:kind,options:o) }.value
             try checkGeneration(generation,token:token);image=NSImage(cgImage:cg,size:.zero);previewSize=CGSize(width:cg.width,height:cg.height)
+            if lifting { previewError=nil }
+        } catch let error as NarError where tool == .frameImage {
+            // Removing the background can fail on a photo with no clear subject. Say so instead of showing the old preview.
+            guard generation==editorGeneration,!Task.isCancelled else { return }
+            if case .cancelled=error { return }
+            previewError=error.localizedDescription
         } catch { /* A later edit cancels an obsolete preview; Apply reports export errors. */ }
     }
     var annotationStyle:ImageAnnotation {
@@ -941,6 +784,12 @@ struct ToolEditor:View {
     func handleShortcut(_ command:EditorKeyboardCommand)->Bool {
         guard !isLoading,readyToApply,!state.working else { return false }
         if command == .save { guard canApply else { return false };apply();return true }
+        if command == .saveCopy { guard canApply else { return false };apply(copy:true);return true }
+        if command == .undo {
+            if tool == .annotateImage,!options.imageAnnotations.isEmpty { options.imageAnnotations.removeLast();return true }
+            if tool == .redactImage,!options.redactions.isEmpty { options.redactions.removeLast();return true }
+            return false
+        }
         if command == .confirmCrop { guard isCropTool,canApply else { return false };apply();return true }
         guard (audio || video),player != nil,!previewBusy else { return false }
         switch command {
@@ -962,7 +811,7 @@ struct ToolEditor:View {
             if tool == .splitVideo { addSplitPoint() }
             else if tool == .videoSnapshots { options.snapshotTimes.append(playhead) }
             else { return false }
-        case .save,.confirmCrop: break
+        case .save,.saveCopy,.confirmCrop,.undo: break
         }
         return true
     }
@@ -1046,7 +895,9 @@ struct ToolEditor:View {
     func collage<T>(_ key:WritableKeyPath<CollageOptions,T>)->Binding<T> { Binding(get:{(options.collage ?? .init())[keyPath:key]},set:{var value=options.collage ?? .init();value[keyPath:key]=$0;options.collage=value}) }
     func relative(_ value:Binding<Double>)->Binding<Double> { Binding(get:{value.wrappedValue-1},set:{value.wrappedValue=$0+1}) }
     func number(_ label:String,value:Binding<Int>)->some View { HStack { LText(label);TextField("",value:value,format:.number).textFieldStyle(.roundedBorder).frame(minWidth:60) } }
-    func slider(_ title:String,value:Binding<Double>,range:ClosedRange<Double>,unit:String="",reset:Double?=nil)->some View { HStack { LText(title).font(.callout).frame(width:105,alignment:.leading);Slider(value:value,in:range).tint(.nar);Text("\(value.wrappedValue.formatted(.number.precision(.fractionLength(0...2)))) \(unit)").font(.caption.monospacedDigit()).frame(width:70,alignment:.trailing);Button { value.wrappedValue=reset ?? ["Playback speed":1,"Target loudness":-16,"Loudness range":11,"True peak limit":-1.5,"Left volume":1,"Right volume":1,"Padding":160,"Corners":24,"Shadow":24,"Stroke width":3,"Text size":24,"Silence threshold":-50][title] ?? 0 } label:{Image(systemName:"arrow.counterclockwise").font(.caption)}.buttonStyle(.plain) } }
+    func slider(_ title:String,value:Binding<Double>,range:ClosedRange<Double>,unit:String="",reset:Double?=nil)->some View {
+        AdjustmentRow(title:title,value:value,range:range,unit:unit,neutral:reset ?? ["Playback speed":1,"Target loudness":-16,"Loudness range":11,"True peak limit":-1.5,"Left volume":1,"Right volume":1,"Padding":160,"Corners":24,"Shadow":24,"Size":3,"Silence threshold":-50][title] ?? 0)
+    }
     func colorBinding(_ string:Binding<String>,preservingOpacity:Bool=false)->Binding<Color> {
         Binding(get:{Color(cgColor:ImageEngine.color(string.wrappedValue))},set:{
             string.wrappedValue=preservingOpacity ? ImageColorCodec.backgroundHex(NSColor($0)):hex($0)
@@ -1131,7 +982,7 @@ struct PlayerView:NSViewRepresentable {
 struct AudioWaveformView:View {
     var peaks:[Float];var duration:Double;var current:Double;var selection:TimeRange?;var redactions:[TimeRange];var rangeEnabled:Bool
     var onSeek:(Double)->Void;var onRange:(Double,Double)->Void
-    @State private var dragging:TimeRange?
+    @State var dragging:TimeRange?
     var body:some View {
         GeometryReader { geometry in
             Canvas { context,size in

@@ -712,7 +712,7 @@
     "redactImage": "Redact Photo",
     "redactVideo": "Redact Video",
     "redactAudio": "Bleep Audio",
-    "readQRCode": "Read QR Codes"
+    "readQRCode": "Read Text"
   },
   "fileActions": [
     "share",

@@ -52,6 +52,8 @@ public struct ImageFrameOptions: Codable, Sendable {
     /// Normalized image position. (0,0) is top left, (1,1) bottom right.
     public var position: ImagePoint = .init(x: 0.5, y: 0.5)
     public var imageScale: Double = 1
+    /// Lift the subject off its background first (macOS 14 or later), then frame only the subject.
+    public var removeBackground: Bool = false
     public init() {}
 }
 
@@ -128,7 +130,7 @@ public struct ImageRedactionOptions: Codable, Sendable {
 }
 
 public struct DetectedImageRegion: Codable, Sendable {
-    public enum Kind: String, Codable, Sendable { case face, text }
+    public enum Kind: String, Codable, Sendable { case face, text, sensitive, code }
     public var kind: Kind
     public var rect: EditRect
     public var confidence: Double
