@@ -215,6 +215,9 @@ final class WheelView:NSView {
     private func incoming(_ sender:NSDraggingInfo)->Bool {
         let urls=WebLinkPayload.urls(from:sender.draggingPasteboard)
         guard !urls.isEmpty else { return false }
+        // Many dragged files cover the petals. Over the wheel, macOS gathers them into one small stack at the
+        // pointer (as over the Dock); they spread out again when the drag leaves the wheel.
+        if sender.draggingFormation != .stack { sender.draggingFormation = .stack }
         if urls != inputs { onDragInputs?(urls) }
         // show() refuses new inputs while a job runs; the petals still belong to the old ones.
         guard urls == inputs else { selected=nil;return false }

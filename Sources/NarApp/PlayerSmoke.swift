@@ -40,6 +40,11 @@ import NarCore
         log.append("views  \(start) → \(seen.map(String.init).joined(separator:",")) peaks=\(model.peaks.count)")
         for filter in PlayFilter.allCases { model.filter=filter;log.append("filter \(filter.rawValue) "+(await state())) }
         model.filter = .all
+        log.append("choices "+model.navigator.filters.map(\.rawValue).joined(separator:","))
+        for query in ["tone","SAMPLE","clip mkv","nothing-like-this"] {
+            model.search=query;log.append("search \(query) → \(model.listed.map { model.navigator.items[$0].url.lastPathComponent })")
+        }
+        model.search=""
         for (key,value) in [("playerVisual",saved.0),("playerFilter",saved.1),("playerShuffle",saved.2)] {
             if let value { UserDefaults.standard.set(value,forKey:key) } else { UserDefaults.standard.removeObject(forKey:key) }
         }

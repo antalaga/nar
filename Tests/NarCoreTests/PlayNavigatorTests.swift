@@ -53,4 +53,18 @@ final class PlayNavigatorTests:XCTestCase {
         private var values:[Int];init(_ values:[Int]) { self.values=values }
         func next(below count:Int)->Int { values.isEmpty ? 0:min(count-1,values.removeFirst()) }
     }
+    func testFiltersShowOnlyKindsThatAreThere() {
+        XCTAssertEqual(PlayNavigator(items:items).filters,[.all,.photos,.audio,.videos])
+        let songsAndPhotos=items.filter { $0.kind != .video }
+        XCTAssertEqual(PlayNavigator(items:songsAndPhotos).filters,[.all,.photos,.audio])
+        XCTAssertEqual(PlayNavigator(items:items.filter { $0.kind == .audio }).filters,[])
+    }
+    func testSearchIgnoresCaseAndAccentsAndNeedsEveryWord() {
+        XCTAssertTrue(PlaySearch.matches("istanbul",["İstanbul – uzun dosya adı"]))
+        XCTAssertTrue(PlaySearch.matches("ADI uzun",["İstanbul – uzun dosya adı"]))
+        XCTAssertTrue(PlaySearch.matches("paniagua ziryab",["Eduardo Paniagua - Ziryáb","Musica Andalusi"]))
+        XCTAssertFalse(PlaySearch.matches("paniagua flamenco",["Eduardo Paniagua - Ziryáb"]))
+        XCTAssertTrue(PlaySearch.matches("  ",["anything"]))
+        XCTAssertEqual(PlaySearch.pathFields(URL(fileURLWithPath:"/Music/Andalusi/Ibn Baya/03 Song.mp3")),["03 Song.mp3","Andalusi","Ibn Baya"])
+    }
 }

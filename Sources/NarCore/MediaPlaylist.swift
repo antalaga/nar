@@ -16,6 +16,25 @@ public enum PlayFilter:String,Sendable,CaseIterable {
     }
 }
 
+/// The playlist search: every word must appear in one of the fields (the name, the folders, the tags).
+/// Case and accents do not matter, so "istanbul" finds "İstanbul".
+public enum PlaySearch {
+    public static func fold(_ text:String)->String {
+        text.folding(options:[.caseInsensitive,.diacriticInsensitive,.widthInsensitive],locale:Locale(identifier:"en_US_POSIX")).replacingOccurrences(of:"ı",with:"i")
+    }
+    public static func matches(_ query:String,_ fields:[String])->Bool {
+        let words=fold(query).split(whereSeparator:{ $0.isWhitespace })
+        guard !words.isEmpty else { return true }
+        let haystack=fold(fields.joined(separator:" "))
+        return words.allSatisfy { haystack.contains($0) }
+    }
+    /// The file name with its type, and the two folders above it.
+    public static func pathFields(_ url:URL)->[String] {
+        let folders=url.deletingLastPathComponent().pathComponents.suffix(2)
+        return [url.lastPathComponent]+folders
+    }
+}
+
 public enum MediaPlaylist {
     /// Media files in the order given. A folder adds the media inside it (and its subfolders), sorted by name.
     /// Other files are left out. The video half of an iPhone Live Photo is left out when its photo is there.
@@ -71,6 +90,12 @@ public struct PlayNavigator:Sendable {
         restartHistory()
     }
     public var visible:[Int] { items.indices.filter { filter.allows(items[$0].kind) } }
+    /// The filter choices worth showing: All plus each kind that is there. None when there is only one kind.
+    public var filters:[PlayFilter] {
+        let kinds=Set(items.map(\.kind))
+        guard kinds.count>1 else { return [] }
+        return [.all]+[PlayFilter.photos,.audio,.videos].filter { filter in kinds.contains { filter.allows($0) } }
+    }
     public var item:PlayItem? { current.map { items[$0] } }
     /// The place of the current item among the visible ones, from 1, and their count.
     public var place:(index:Int,count:Int) { let list=visible;return ((current.flatMap { list.firstIndex(of:$0) } ?? 0)+1,list.count) }

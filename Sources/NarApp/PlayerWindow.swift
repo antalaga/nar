@@ -25,6 +25,11 @@ import NarCore
     @Published var visual:Int { didSet { UserDefaults.standard.set(visual,forKey:"playerVisual") } }
     /// A short note on screen after a jump, such as "+10 s".
     @Published var jumpNote:String?
+    /// The playlist search: names, folders, and song and video tags, inside the chosen filter.
+    @Published var search=""
+    /// Title, artist and album of each song or video, read once when the search is first used.
+    @Published private var tags:[Int:String]=[:]
+    private var tagsTask:Task<Void,Never>?
     static let visuals=7
     private var proxy:MediaPreviewResult?
     private var token=CancellationToken()
@@ -36,8 +41,7 @@ import NarCore
     /// `visual` picks the song view without saving it (for the screen audit).
     init(items:[PlayItem],visual:Int?=nil) {
         let defaults=UserDefaults.standard
-        let filter=visual == nil ? PlayFilter(rawValue:defaults.string(forKey:"playerFilter") ?? "") ?? .all:.all
-        navigator=PlayNavigator(items:items,filter:filter,shuffle:defaults.bool(forKey:"playerShuffle"),repeats:defaults.object(forKey:"playerRepeat") as? Bool ?? true)
+        navigator=PlayNavigator(items:items,filter:.all,shuffle:defaults.bool(forKey:"playerShuffle"),repeats:defaults.object(forKey:"playerRepeat") as? Bool ?? true)
         self.visual=(visual ?? defaults.integer(forKey:"playerVisual")) % Self.visuals
     }
     var item:PlayItem? { navigator.item }
@@ -51,7 +55,7 @@ import NarCore
     }
     var filter:PlayFilter {
         get { navigator.filter }
-        set { let before=navigator.current;navigator.setFilter(newValue);UserDefaults.standard.set(newValue.rawValue,forKey:"playerFilter");if navigator.current != before { load() } }
+        set { let before=navigator.current;navigator.setFilter(newValue);if navigator.current != before { load() } }
     }
     var counter:String {
         let place=navigator.place
@@ -61,7 +65,39 @@ import NarCore
 
     func next() { if navigator.next() { load() } }
     func previous() { if navigator.previous() { load() } }
-    func jump(to index:Int) { navigator.jump(to:index);load() }
+    /// A found item can be outside the filter; then the filter goes back to All so the arrows reach it.
+    func jump(to index:Int) {
+        guard navigator.items.indices.contains(index) else { return }
+        if !navigator.filter.allows(navigator.items[index].kind) { navigator.setFilter(.all) }
+        navigator.jump(to:index);load()
+    }
+    /// The rows of the playlist: the filtered items, or every item that matches the search.
+    var listed:[Int] {
+        let query=search.trimmingCharacters(in:.whitespaces)
+        guard !query.isEmpty else { return navigator.visible }
+        return navigator.visible.filter { PlaySearch.matches(query,PlaySearch.pathFields(navigator.items[$0].url)+[tags[$0] ?? ""]) }
+    }
+    func stopIndexing() { tagsTask?.cancel() }
+    func indexTags() {
+        guard tagsTask == nil else { return }
+        let entries=Array(navigator.items.enumerated()).filter { $0.element.kind != .photo }
+        tagsTask=Task { [weak self] in
+            var found:[Int:String]=[:]
+            for (n,(index,entry)) in entries.enumerated() {
+                if Task.isCancelled { return }
+                let asset=AVURLAsset(url:entry.url)
+                var words:[String]=[]
+                if let metadata=try? await asset.load(.commonMetadata) {
+                    for item in metadata where [.commonKeyTitle,.commonKeyArtist,.commonKeyAlbumName,.commonKeyCreator].contains(item.commonKey) {
+                        if let value=try? await item.load(.stringValue) { words.append(value) }
+                    }
+                }
+                if !words.isEmpty { found[index]=words.joined(separator:" ") }
+                if n%40 == 39 || n == entries.count-1 { self?.tags.merge(found) { $1 };found=[:] }
+            }
+        }
+    }
+
     func togglePlay() {
         guard let player,item?.kind != .photo else { return }
         if player.rate == 0 { if duration>0,time >= duration-0.05 { player.seek(to:.zero) };player.play() } else { player.pause() }
@@ -163,11 +199,12 @@ struct MediaPlayerView:View {
     @State private var pointerInList=false
     var body:some View {
         HStack(spacing:0) {
+            if listShown { playlist.frame(width:300).transition(.move(edge:.leading)) }
             ZStack {
                 Color.black
                 content.contentShape(Rectangle())
                     .onTapGesture(count:2) { NSApp.keyWindow?.toggleFullScreen(nil) }
-                    .onTapGesture(count:1) { if model.item?.kind == .audio { model.nextVisual() } }
+                    .onTapGesture(count:1) { NSApp.keyWindow?.makeFirstResponder(nil);if model.item?.kind == .audio { model.nextVisual() } }
                 if model.preparing { ProgressView().controlSize(.large).tint(.white) }
                 if let failure=model.failure {
                     VStack(spacing:8) { Image(systemName:"exclamationmark.triangle").font(.system(size:30));Text(verbatim:failure).font(.system(size:13)) }.foregroundStyle(.white.opacity(0.8))
@@ -178,7 +215,6 @@ struct MediaPlayerView:View {
                 }
                 VStack { Spacer();controls.opacity(controlsShown ? 1:0) }
             }.frame(minWidth:0,maxWidth:.infinity).clipped()
-            if listShown { playlist.frame(width:300).transition(.move(edge:.trailing)) }
         }
         .background(Color.black.ignoresSafeArea())
         .environment(\.colorScheme,.dark)
@@ -189,7 +225,7 @@ struct MediaPlayerView:View {
             showControls();if step>0 { model.next() } else { model.previous() };return true
         }))
         .onAppear { model.load();showControls();if openList { var plain=Transaction();plain.disablesAnimations=true;withTransaction(plain) { listShown=true } };if PlayerProbe.active { PlayerProbe.model=model } }
-        .onDisappear { model.stop() }
+        .onDisappear { model.stop();model.stopIndexing() }
         .onChange(of:model.item?.url) { _ in showControls() }
     }
     @ViewBuilder var content:some View {
@@ -240,16 +276,31 @@ struct MediaPlayerView:View {
     /// The items in the selection, with a filter. A click plays an item.
     var playlist:some View {
         VStack(alignment:.leading,spacing:0) {
-            Picker("Show",selection:Binding(get:{ model.filter },set:{ model.filter=$0 })) {
-                LText("All").tag(PlayFilter.all);LText("Photos").tag(PlayFilter.photos);LText("Audio").tag(PlayFilter.audio);LText("Videos").tag(PlayFilter.videos)
-            }.pickerStyle(.segmented).labelsHidden().padding(12)
+            VStack(spacing:10) {
+                HStack(spacing:6) {
+                    Image(systemName:"magnifyingglass").font(.system(size:12)).foregroundStyle(.white.opacity(0.55))
+                    TextField(L10n.text("Search names, folders, artists"),text:$model.search).textFieldStyle(.plain).font(.system(size:13))
+                    if !model.search.isEmpty {
+                        Button { model.search="" } label:{ Image(systemName:"xmark.circle.fill").foregroundStyle(.white.opacity(0.55)) }.buttonStyle(.plain).help(L10n.text("Clear the search"))
+                    }
+                }.padding(.horizontal,10).padding(.vertical,7).background(Color.white.opacity(0.09),in:RoundedRectangle(cornerRadius:8,style:.continuous))
+                // Only the kinds that are in the selection; nothing to choose when there is one kind.
+                if !model.navigator.filters.isEmpty {
+                    Picker("Show",selection:Binding(get:{ model.filter },set:{ model.filter=$0 })) {
+                        ForEach(model.navigator.filters,id:\.self) { filter in LText(Self.filterTitle(filter)).tag(filter) }
+                    }.pickerStyle(.segmented).labelsHidden()
+                }
+            }.padding(12)
             Divider().overlay(Color.white.opacity(0.1))
+            if model.listed.isEmpty {
+                LText("Nothing found").font(.system(size:12)).foregroundStyle(.white.opacity(0.5)).frame(maxWidth:.infinity).padding(.top,24)
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment:.leading,spacing:2) {
-                        ForEach(model.navigator.visible,id:\.self) { index in
+                        ForEach(model.listed,id:\.self) { index in
                             let entry=model.navigator.items[index],current=model.navigator.current == index
-                            Button { model.jump(to:index) } label:{
+                            Button { NSApp.keyWindow?.makeFirstResponder(nil);model.jump(to:index) } label:{
                                 HStack(spacing:10) {
                                     PlaylistThumbnail(url:entry.url,kind:entry.kind).frame(width:44,height:32).clipShape(RoundedRectangle(cornerRadius:5))
                                     Text(verbatim:entry.url.deletingPathExtension().lastPathComponent).font(.system(size:12,weight:current ? .semibold:.regular)).lineLimit(1)
@@ -268,6 +319,10 @@ struct MediaPlayerView:View {
         .foregroundStyle(.white)
         .background(Color(white:0.09))
         .onHover { pointerInList=$0 }
+        .onChange(of:model.search) { text in if !text.isEmpty { model.indexTags() } }
+    }
+    static func filterTitle(_ filter:PlayFilter)->String {
+        switch filter { case .all:return "All";case .photos:return "Photos";case .audio:return "Audio";case .videos:return "Videos" }
     }
     func toggle(_ symbol:String,on:Bool,help:String,action:@escaping ()->Void)->some View {
         Button(action:action) {
@@ -345,6 +400,11 @@ struct PlayerKeys:NSViewRepresentable {
             if let keys=NSEvent.addLocalMonitorForEvents(matching:.keyDown,handler:{ [weak self] event in
                 guard let self,let window=self.window,event.window === window,window.isKeyWindow,
                       event.modifierFlags.intersection([.command,.control,.option]).isEmpty else { return event }
+                // While the search field has the cursor, keys type. Esc leaves the field.
+                if window.firstResponder is NSTextView {
+                    if event.keyCode == 53 { window.makeFirstResponder(nil);return nil }
+                    return event
+                }
                 let key:Key?
                 switch event.keyCode {
                 case 124: key = .next
