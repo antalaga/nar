@@ -42,9 +42,13 @@ import NarCore
         if case .tool(let kind)=operation,!immediate,!([.muteVideo,.extractArchive,.createPDF,.splitPDF].contains(kind)) {
             onShowTool?(kind);return
         }
-        // Converting photos replaces them: the originals go to the Trash, and Undo brings them back.
+        // Converting photos, or videos into another video format, replaces them:
+        // the originals go to the Trash, and Undo brings them back.
         var replace=false
-        if case .convert=operation,!inputs.isEmpty,inputs.allSatisfy({FileCategory.detect($0) == .image}) { replace=true }
+        if case .convert(let format)=operation,!inputs.isEmpty {
+            if inputs.allSatisfy({FileCategory.detect($0) == .image}) { replace=true }
+            else if inputs.allSatisfy({FileCategory.detect($0) == .video}),MediaEngine.videoFormats.contains(format.lowercased()) { replace=true }
+        }
         execute(operation,options:settings,replaceOriginals:replace)
     }
     /// With `replaceOriginals`, each result takes its original's place and the original goes to the Trash.
@@ -55,6 +59,7 @@ import NarCore
         let cancel=token
         activeInputs=selected;if case .tool(let tool)=operation { activeTool=tool } else { activeTool=nil }
         var options=options;options.revealInFinder=UserDefaults.standard.bool(forKey:"reveal");options.replaceOriginals=replaceOriginals
+        options.nameByCaptureDate=UserDefaults.standard.bool(forKey:"nameByCaptureDate")
         let request=ConversionRequest(inputs:selected,operation:operation,options:options)
         let bytesBefore=Self.bytes(selected)
         Task { [self] in

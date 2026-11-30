@@ -30,14 +30,26 @@ public enum ConversionEngine {
             progress(Double(index+1)/Double(groups.count)*0.98,"Prepared \(index+1) of \(groups.count) files")
         }
         progress(0.98,"Saving your files…")
-        let outputs=try transaction.publish(token:token)
-        guard request.options.replaceOriginals else { progress(1,"Done");return ConversionResult(outputs:outputs) }
+        var outputs=try transaction.publish(token:token)
+        // Only a format conversion of one file into one file takes the original's capture date as its name.
+        var datedName=false
+        if case .convert=request.operation { datedName=request.options.nameByCaptureDate }
+        guard request.options.replaceOriginals else {
+            if datedName {
+                var offset=0
+                for (inputs,count) in zip(groups,counts) {
+                    if inputs.count == 1,count == 1 { outputs[offset]=OriginalReplacement.renameByDate(outputs[offset],original:inputs[0]) }
+                    offset += count
+                }
+            }
+            progress(1,"Done");return ConversionResult(outputs:outputs)
+        }
         // Past this point the job cannot be cancelled: the results are saved, and each swap is one quick step.
         var result=ConversionResult(outputs:[]),offset=0
         for (inputs,count) in zip(groups,counts) {
             let made=Array(outputs[offset..<offset+count]);offset += count
             guard inputs.count == 1,count == 1 else { result.outputs += made;continue }
-            if let replacement=try OriginalReplacement.replace(inputs[0],with:made[0],trash:trash) { result.replacements.append(replacement);result.outputs.append(replacement.output) }
+            if let replacement=try OriginalReplacement.replace(inputs[0],with:made[0],datedName:datedName,trash:trash) { result.replacements.append(replacement);result.outputs.append(replacement.output) }
             else { result.unchanged.append(inputs[0]) }
         }
         progress(1,"Done")

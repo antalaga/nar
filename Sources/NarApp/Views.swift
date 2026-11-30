@@ -14,6 +14,7 @@ struct SettingsView:View {
     @ObservedObject private var preferences=FormatPreferences.shared
     @AppStorage("enabled") private var enabled=true
     @AppStorage("reveal") private var reveal=true
+    @AppStorage("nameByCaptureDate") private var nameByCaptureDate=false
     @AppStorage("wheelScale") private var wheelScale=1.0
     @AppStorage("conversionFanTheme") private var fanTheme="glass"
     @AppStorage(NarAccent.key) private var accent=NarAccent.presets[0].hex
@@ -95,6 +96,10 @@ struct SettingsView:View {
                     if launchNeedsApproval { HStack { Text("Allow Nar in macOS Login Items.").font(.caption).foregroundStyle(.secondary);Spacer();Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() } } }
                     if let launchError { Text(launchError).font(.caption).foregroundStyle(.secondary) }
                     switchRow("Show finished files in Finder",$reveal)
+                    VStack(alignment:.leading,spacing:4) {
+                        switchRow("Name converted photos and videos by date",$nameByCaptureDate)
+                        Text("Uses the capture date, such as 20240512_143005. Files without a date keep their name.").font(.caption).foregroundStyle(.secondary)
+                    }
                     HStack(spacing:12) {
                         LText("Sound and haptic feedback")
                         Spacer()

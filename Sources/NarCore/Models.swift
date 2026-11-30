@@ -269,6 +269,8 @@ public struct OperationOptions: Codable, Sendable {
     public var revealInFinder: Bool = true
     /// Save over each original: the original goes to the Trash and the result takes its place.
     public var replaceOriginals: Bool = false
+    /// Convert: name each photo or video result by its original's capture date, as `yyyyMMdd_HHmmss`.
+    public var nameByCaptureDate: Bool = false
     public init() {}
 }
 

@@ -18,6 +18,42 @@ final class OriginalReplacementTests:XCTestCase {
         try FileManager.default.moveItem(at:url,to:target);return target
     }
     func write(_ name:String,_ text:String)throws->URL { let url=folder.appendingPathComponent(name);try Data(text.utf8).write(to:url);return url }
+    func datedPhoto(_ name:String,_ date:String)throws->URL {
+        let original=folder.appendingPathComponent(name)
+        let context=CGContext(data:nil,width:8,height:8,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpace(name:CGColorSpace.sRGB)!,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let destination=try XCTUnwrap(CGImageDestinationCreateWithURL(original as CFURL,UTType.jpeg.identifier as CFString,1,nil))
+        CGImageDestinationAddImage(destination,context.makeImage()!,[kCGImagePropertyExifDictionary:[kCGImagePropertyExifDateTimeOriginal:date]] as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(destination));return original
+    }
+
+    func testDatedNameIsOffByDefault() throws {
+        let original=try datedPhoto("IMG_0003.jpg","2024:05:12 14:30:05")
+        let output=try write("IMG_0003.png","new")
+        let replacement=try XCTUnwrap(OriginalReplacement.replace(original,with:output,trash:fakeTrash))
+        XCTAssertEqual(replacement.output.lastPathComponent,"IMG_0003.png")
+        var options=OperationOptions();options.replaceOriginals=true
+        let other=try datedPhoto("IMG_0004.jpg","2024:05:12 14:30:06")
+        let result=try ConversionEngine.runWithResult(.init(inputs:[other],operation:.convert("png"),options:options),trash:fakeTrash)
+        XCTAssertEqual(result.outputs.map(\.lastPathComponent),["IMG_0004.png"])
+    }
+
+    func testDatedNameWithoutReplacingKeepsTheOriginal() throws {
+        let original=try datedPhoto("IMG_0005.jpg","2023:11:30 08:09:10")
+        var options=OperationOptions();options.nameByCaptureDate=true
+        let result=try ConversionEngine.runWithResult(.init(inputs:[original],operation:.convert("png"),options:options),trash:fakeTrash)
+        XCTAssertEqual(result.outputs.map(\.lastPathComponent),["20231130_080910.png"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath:original.path))
+    }
+
+    func testVideoTagsGiveTheCaptureDate() {
+        let utc=TimeZone(secondsFromGMT:0)!,berlin=TimeZone(identifier:"Europe/Berlin")!
+        // Apple's local date wins over the UTC creation time, and keeps its own clock time.
+        XCTAssertEqual(OriginalReplacement.videoStem(fromTags:["com.apple.quicktime.creationdate":"2024-05-12T14:30:05+0300","creation_time":"2024-05-12T11:30:05.000000Z"],timeZone:utc),"20240512_143005")
+        // The UTC creation time is shown in the given time zone (summer time in Berlin is UTC+2).
+        XCTAssertEqual(OriginalReplacement.videoStem(fromTags:["creation_time":"2024-05-12T11:30:05.000000Z"],timeZone:berlin),"20240512_133005")
+        XCTAssertNil(OriginalReplacement.videoStem(fromTags:["creation_time":"1904-01-01T00:00:00.000000Z"]),"A zero QuickTime date is no date.")
+        XCTAssertNil(OriginalReplacement.videoStem(fromTags:["title":"Holiday"]))
+    }
 
     func testSameFormatTakesTheOriginalName() throws {
         let original=try write("photo.jpg","old"),output=try write("photo - Edited.jpg","new")
@@ -56,7 +92,7 @@ final class OriginalReplacementTests:XCTestCase {
         XCTAssertTrue(CGImageDestinationFinalize(destination))
         XCTAssertEqual(OriginalReplacement.datedStem(for:original),"20240512_143005")
         let output=try write("IMG_0001 - Framed.png","new")
-        let replacement=try XCTUnwrap(OriginalReplacement.replace(original,with:output,trash:fakeTrash))
+        let replacement=try XCTUnwrap(OriginalReplacement.replace(original,with:output,datedName:true,trash:fakeTrash))
         XCTAssertEqual(replacement.output.lastPathComponent,"20240512_143005.png")
     }
 
@@ -82,7 +118,7 @@ final class OriginalReplacementTests:XCTestCase {
         let destination=try XCTUnwrap(CGImageDestinationCreateWithURL(original as CFURL,UTType.jpeg.identifier as CFString,1,nil))
         CGImageDestinationAddImage(destination,context.makeImage()!,[kCGImagePropertyExifDictionary:[kCGImagePropertyExifDateTimeOriginal:"2025:01:02 03:04:05"]] as CFDictionary)
         XCTAssertTrue(CGImageDestinationFinalize(destination))
-        var options=OperationOptions();options.replaceOriginals=true
+        var options=OperationOptions();options.replaceOriginals=true;options.nameByCaptureDate=true
         let result=try ConversionEngine.runWithResult(.init(inputs:[original],operation:.convert("png"),options:options),trash:fakeTrash)
         XCTAssertEqual(result.outputs.map(\.lastPathComponent),["20250102_030405.png"])
         XCTAssertEqual(result.replacements.count,1)
