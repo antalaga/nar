@@ -62,8 +62,8 @@ import AppKit
         let window=shelf.window!,views=children(window.contentView!)
         try check(shelf.isExpanded && abs(window.frame.width-FloatShelfController.panelWidth)<1,"Float opens as a panel")
         let buttons=views.compactMap { $0 as? NSButton }.map(\.title)
-        for title in ["AirDrop","Share","Finder","Remove","Clear"] { try check(buttons.contains(L10n.text(title)),"The \(title) button is visible") }
-        try check(views.contains { $0.accessibilityIdentifier()=="float.dragAll" },"The Drag all handle is visible")
+        for title in ["Share","Move","Remove"] { try check(buttons.contains(L10n.text(title)),"The \(title) button is visible") }
+        try check(!buttons.contains(L10n.text("AirDrop")) && !buttons.contains(L10n.text("Clear")),"Only three buttons")
         let collection=views.compactMap{$0 as? NSCollectionView}.first!
         collection.layoutSubtreeIfNeeded()
         let frames=(0..<4).compactMap{collection.layoutAttributesForItem(at:IndexPath(item:$0,section:0))?.frame}
@@ -86,6 +86,14 @@ import AppKit
         shelf.setExpanded(true);await pause()
         try check(abs(window.frame.maxY-(window.screen?.visibleFrame.maxY ?? 0))<1,"Opening a tucked card brings the full panel on screen")
         shelf.attach(to:nil)
+        // Move: on copies, so the originals stay for the byte check below.
+        let away=output.appendingPathComponent("Moved here",isDirectory:true);try FileManager.default.createDirectory(at:away,withIntermediateDirectories:true)
+        let copies=try images.map { url -> URL in let copy=output.appendingPathComponent("copy "+url.lastPathComponent);try? FileManager.default.removeItem(at:copy);try FileManager.default.copyItem(at:url,to:copy);return copy }
+        let mover=FloatShelfController(urls:copies)
+        try check(mover.move(to:away) == nil,"Move reports no problem")
+        try check(mover.urls.allSatisfy { $0.deletingLastPathComponent().standardizedFileURL == away.standardizedFileURL && FileManager.default.fileExists(atPath:$0.path) },"Moved files stay in Float at their new place")
+        try check(copies.allSatisfy { !FileManager.default.fileExists(atPath:$0.path) },"Moved files are gone from the old place")
+        mover.close()
         await key(0,"a",flags:.command);await key(51,"\u{7f}")
         try check(shelf.urls.isEmpty,"Delete removes only the selected Float references")
         for (index,url) in ([text]+images).enumerated() { try check(try Data(contentsOf:url)==originals[index],"Original \(url.lastPathComponent) remains byte-for-byte intact") }

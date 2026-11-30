@@ -344,7 +344,14 @@ struct SettingsRoot:View {
     func showPlayer(_ urls:[URL]) {
         let items=MediaPlaylist.items(from:urls)
         guard !items.isEmpty else { state.error="There are no photos, videos or music to play here.";return }
-        let window=makeWindow(title:"Nar Player",size:NSSize(width:1100,height:760),view:MediaPlayerView(model:PlayerModel(items:items)))
+        let model=PlayerModel(items:items)
+        let window=makeWindow(title:"Nar Player",size:NSSize(width:1100,height:760),view:MediaPlayerView(model:model))
+        // Minimized, it keeps playing. Closed, it stops and lets go of its files.
+        var closing:NSObjectProtocol?
+        closing=NotificationCenter.default.addObserver(forName:NSWindow.willCloseNotification,object:window,queue:.main) { _ in
+            MainActor.assumeIsolated { model.stop();model.stopIndexing() }
+            if let closing { NotificationCenter.default.removeObserver(closing) }
+        }
         window.appearance=NSAppearance(named:.darkAqua);window.backgroundColor = .black
         window.collectionBehavior.insert(.fullScreenPrimary);window.contentMinSize=NSSize(width:640,height:420)
         state.retainToolWindow(window);window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)

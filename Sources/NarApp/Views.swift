@@ -18,7 +18,7 @@ struct SettingsView:View {
     @AppStorage("conversionFanTheme") private var fanTheme="glass"
     @AppStorage(NarAccent.key) private var accent=NarAccent.presets[0].hex
     @AppStorage("soundsAndHapticsEnabled") private var feedback=true
-    @AppStorage("floatWheelBehavior") private var floatBehavior="createNew"
+    @AppStorage("floatWheelBehavior") private var floatBehavior="addToExisting"
     @AppStorage(DefaultApps.terminalKey) private var terminalApplication="com.apple.Terminal"
     @AppStorage(DefaultApps.mapsKey) private var mapsApplication="apple"
     @State private var wheelOrder=WheelMenus.order

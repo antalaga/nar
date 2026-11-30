@@ -230,6 +230,8 @@ struct MediaPlayerView:View {
     @State private var widthAtStart:CGFloat=0
     @State private var resizing=false
     @State private var dropTarget=false
+    @State private var volumeShown=false
+    @State private var started=false
     /// Opens with the playlist shown (for the screen audit).
     var openList=false
     @State private var pointerInList=false
@@ -260,8 +262,8 @@ struct MediaPlayerView:View {
             guard !pointerInList else { return false }
             showControls();if step>0 { model.next() } else { model.previous() };return true
         }))
-        .onAppear { model.load();showControls();if openList { var plain=Transaction();plain.disablesAnimations=true;withTransaction(plain) { listShown=true } };if PlayerProbe.active { PlayerProbe.model=model } }
-        .onDisappear { model.stop();model.stopIndexing() }
+        // Minimize keeps the player going; only closing the window stops it (see showPlayer).
+        .onAppear { if !started { started=true;model.load() };showControls();if openList { var plain=Transaction();plain.disablesAnimations=true;withTransaction(plain) { listShown=true } };if PlayerProbe.active { PlayerProbe.model=model } }
         .onChange(of:model.item?.url) { _ in showControls() }
         .onChange(of:listShown) { shown in if !openList { UserDefaults.standard.set(shown,forKey:"playerListShown") } }
     }
@@ -283,25 +285,30 @@ struct MediaPlayerView:View {
         }
     }
     var controls:some View {
-        VStack(spacing:10) {
-            if let kind=model.item?.kind,kind != .photo,model.duration>0 {
-                HStack(spacing:10) {
-                    Text(verbatim:clock(model.time)).font(.system(size:11).monospacedDigit())
-                    Slider(value:Binding(get:{ min(model.time,model.duration) },set:{ model.seek($0) }),in:0...max(0.1,model.duration)).controlSize(.small)
-                    Text(verbatim:clock(model.duration)).font(.system(size:11).monospacedDigit())
+        // Every control keeps its place for photos, videos and songs: the time row is always there
+        // (hidden for photos), and the two sides share the width equally so the middle stays centered.
+        let timed=model.item.map { $0.kind != .photo } == true && model.duration>0
+        return VStack(spacing:10) {
+            HStack(spacing:10) {
+                Text(verbatim:clock(model.time)).font(.system(size:11).monospacedDigit())
+                Slider(value:Binding(get:{ min(model.time,model.duration) },set:{ model.seek($0) }),in:0...max(0.1,model.duration)).controlSize(.small)
+                Text(verbatim:clock(model.duration)).font(.system(size:11).monospacedDigit())
+            }.opacity(timed ? 1:0).allowsHitTesting(timed).accessibilityHidden(!timed)
+            HStack(spacing:0) {
+                HStack(spacing:14) {
+                    toggle("list.bullet",on:listShown,help:"Playlist") { listShown.toggle() }
+                    Text(verbatim:model.counter).font(.system(size:12,weight:.medium).monospacedDigit())
+                }.frame(maxWidth:.infinity,alignment:.leading)
+                HStack(spacing:14) {
+                    Button { model.previous() } label:{ Image(systemName:"backward.fill").frame(width:28,height:24) }.help(L10n.text("Previous (← or scroll up)"))
+                    Button { model.togglePlay() } label:{ Image(systemName:model.playing ? "pause.fill":"play.fill").font(.system(size:18)).frame(width:36,height:28) }.help(L10n.text("Play or pause (Space)")).disabled(model.item?.kind == .photo)
+                    Button { model.next() } label:{ Image(systemName:"forward.fill").frame(width:28,height:24) }.help(L10n.text("Next (→ or scroll down)"))
                 }
-            }
-            HStack(spacing:14) {
-                toggle("list.bullet",on:listShown,help:"Playlist") { listShown.toggle() }
-                Text(verbatim:model.counter).font(.system(size:12,weight:.medium).monospacedDigit()).frame(minWidth:60,alignment:.leading)
-                Spacer()
-                Button { model.previous() } label:{ Image(systemName:"backward.fill").frame(width:28,height:24) }.help(L10n.text("Previous (← or scroll up)"))
-                Button { model.togglePlay() } label:{ Image(systemName:model.playing ? "pause.fill":"play.fill").font(.system(size:18)).frame(width:36,height:28) }.help(L10n.text("Play or pause (Space)")).disabled(model.item?.kind == .photo)
-                Button { model.next() } label:{ Image(systemName:"forward.fill").frame(width:28,height:24) }.help(L10n.text("Next (→ or scroll down)"))
-                Spacer()
-                volumeControl
-                toggle("shuffle",on:model.shuffle,help:"Shuffle") { model.shuffle.toggle() }
-                Button { NSApp.keyWindow?.toggleFullScreen(nil) } label:{ Image(systemName:"arrow.up.left.and.arrow.down.right").frame(width:24,height:24) }.help(L10n.text("Full screen (F or double-click)"))
+                HStack(spacing:14) {
+                    volumeControl
+                    toggle("shuffle",on:model.shuffle,help:"Shuffle") { model.shuffle.toggle() }
+                    Button { NSApp.keyWindow?.toggleFullScreen(nil) } label:{ Image(systemName:"arrow.up.left.and.arrow.down.right").frame(width:24,height:24) }.help(L10n.text("Full screen (F or double-click)"))
+                }.frame(maxWidth:.infinity,alignment:.trailing)
             }.buttonStyle(.plain)
         }
         .foregroundStyle(.white)
@@ -316,13 +323,13 @@ struct MediaPlayerView:View {
             VStack(spacing:10) {
                 HStack(spacing:6) {
                     Image(systemName:"magnifyingglass").font(.system(size:12)).foregroundStyle(.white.opacity(0.55))
-                    TextField(L10n.text("Search names, folders, artists"),text:$model.search).textFieldStyle(.plain).font(.system(size:13))
+                    TextField(L10n.text("Search"),text:$model.search).textFieldStyle(.plain).font(.system(size:13))
                     if !model.search.isEmpty {
                         Button { model.search="" } label:{ Image(systemName:"xmark.circle.fill").foregroundStyle(.white.opacity(0.55)) }.buttonStyle(.plain).help(L10n.text("Clear the search"))
                     }
                 }.padding(.horizontal,10).padding(.vertical,7).background(Color.white.opacity(0.09),in:RoundedRectangle(cornerRadius:8,style:.continuous))
                     .frame(maxWidth:.infinity)
-                    .modifier(TrailingButton { chooseFiles() })
+                    .modifier(TrailingButton(symbol:"xmark",help:"Close the list") { listShown=false })
                 // Only the kinds that are in the selection; nothing to choose when there is one kind.
                 if !model.navigator.filters.isEmpty {
                     Picker("Show",selection:Binding(get:{ model.filter },set:{ model.filter=$0 })) {
@@ -338,10 +345,11 @@ struct MediaPlayerView:View {
                 ScrollView {
                     LazyVStack(alignment:.leading,spacing:2) {
                         ForEach(model.listed,id:\.self) { index in
-                            PlaylistRow(model:model,index:index).id(index)
+                            PlaylistRow(model:model,index:index,onAdd:{ chooseFiles() }).id(index)
                         }
                     }.padding(8)
-                }.onAppear { if let current=model.navigator.current { proxy.scrollTo(current,anchor:.center) } }
+                }.contextMenu { Button(L10n.text("Add Files…")) { chooseFiles() } }
+                .onAppear { if let current=model.navigator.current { proxy.scrollTo(current,anchor:.center) } }
                     .onChange(of:model.navigator.current) { current in if let current { withAnimation { proxy.scrollTo(current,anchor:.center) } } }
             }
         }
@@ -388,17 +396,22 @@ struct MediaPlayerView:View {
     static func filterTitle(_ filter:PlayFilter)->String {
         switch filter { case .all:return "All";case .photos:return "Photos";case .audio:return "Audio";case .videos:return "Videos" }
     }
-    /// A speaker button that mutes, and a short slider. Hidden for photos.
-    @ViewBuilder var volumeControl:some View {
-        if model.item?.kind != .photo {
-            HStack(spacing:6) {
-                Button { model.muted.toggle() } label:{
-                    Image(systemName:speakerSymbol).font(.system(size:13,weight:.semibold)).frame(width:22,height:24)
-                }.help(L10n.text(model.muted ? "Sound on":"Mute"))
-                Slider(value:Binding(get:{ Double(model.muted ? 0:model.volume) },set:{ model.volume=Float($0);if model.muted,$0>0 { model.muted=false } }),in:0...1)
-                    .controlSize(.mini).frame(width:80).accessibilityLabel(L10n.text("Volume"))
+    /// One speaker button. A click opens a small slider above it. For photos it is hidden but keeps its place.
+    var volumeControl:some View {
+        let sound=model.item?.kind != .photo
+        return Button { volumeShown.toggle() } label:{
+            Image(systemName:speakerSymbol).font(.system(size:14,weight:.semibold)).frame(width:30,height:26)
+        }.help(L10n.text("Volume")).accessibilityLabel(L10n.text("Volume"))
+            .opacity(sound ? 1:0).disabled(!sound)
+            .popover(isPresented:$volumeShown,arrowEdge:.top) {
+                VStack(spacing:10) {
+                    Text(verbatim:"\(Int((model.muted ? 0:model.volume)*100))%").font(.system(size:11,weight:.medium).monospacedDigit()).foregroundStyle(.secondary)
+                    VerticalSlider(value:Binding(get:{ Double(model.muted ? 0:model.volume) },set:{ model.volume=Float($0);if model.muted,$0>0 { model.muted=false } }))
+                        .frame(width:24,height:130).accessibilityLabel(L10n.text("Volume"))
+                    Button { model.muted.toggle() } label:{ Image(systemName:model.muted ? "speaker.slash.fill":"speaker.fill").frame(width:24,height:20) }
+                        .buttonStyle(.plain).help(L10n.text(model.muted ? "Sound on":"Mute"))
+                }.padding(.vertical,12).padding(.horizontal,10).environment(\.colorScheme,.dark)
             }
-        }
     }
     var speakerSymbol:String {
         if model.muted || model.volume<0.01 { return "speaker.slash.fill" }
@@ -415,7 +428,7 @@ struct MediaPlayerView:View {
     /// The controls show on mouse movement and fade after a few quiet seconds while something plays.
     func showControls() {
         controlsShown=true;hideTask?.cancel()
-        hideTask=Task { try? await Task.sleep(nanoseconds:2_800_000_000);guard !Task.isCancelled,model.playing,!listShown else { return };controlsShown=false }
+        hideTask=Task { try? await Task.sleep(nanoseconds:2_800_000_000);guard !Task.isCancelled,model.playing,!listShown,!volumeShown else { return };controlsShown=false }
     }
     func handle(_ key:PlayerKeys.Key)->Bool {
         showControls()
@@ -427,7 +440,11 @@ struct MediaPlayerView:View {
         case .back: model.jump(forward:false)
         case .fullScreen: NSApp.keyWindow?.toggleFullScreen(nil)
         case .close:
-            if let window=NSApp.keyWindow { if window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) } else { window.close() } }
+            // Esc steps back one level and never closes the player: full screen, then the volume, then the list.
+            if let window=NSApp.keyWindow,window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
+            else if volumeShown { volumeShown=false }
+            else if listShown { listShown=false }
+            else { return false }
         }
         return true
     }
@@ -551,16 +568,18 @@ struct ItemInfo:Sendable {
     }
 }
 
-/// Puts a small + button after the search field.
+/// Puts a small button after the search field.
 struct TrailingButton:ViewModifier {
+    let symbol:String
+    let help:String
     let action:()->Void
     func body(content:Content)->some View {
         HStack(spacing:8) {
             content
             Button(action:action) {
-                Image(systemName:"plus").font(.system(size:13,weight:.semibold)).frame(width:30,height:30)
-                    .background(Color.white.opacity(0.09),in:RoundedRectangle(cornerRadius:8,style:.continuous))
-            }.buttonStyle(.plain).help(L10n.text("Add files to the list"))
+                Image(systemName:symbol).font(.system(size:12,weight:.semibold)).frame(width:28,height:28).foregroundStyle(.white.opacity(0.75))
+                    .background(Color.white.opacity(0.09),in:Circle())
+            }.buttonStyle(.plain).help(L10n.text(help)).accessibilityLabel(L10n.text(help))
         }
     }
 }
@@ -570,6 +589,7 @@ struct TrailingButton:ViewModifier {
 struct PlaylistRow:View {
     @ObservedObject var model:PlayerModel
     let index:Int
+    var onAdd:()->Void={}
     @State private var hovering=false
     var body:some View {
         // A removed item can be drawn once more before the list updates.
@@ -597,6 +617,24 @@ struct PlaylistRow:View {
             .contextMenu {
                 Button(L10n.text("Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([entry.url]) }
                 Button(L10n.text("Remove from the List")) { model.remove([index]) }
+                Divider()
+                Button(L10n.text("Add Files…")) { onAdd() }
             }
+    }
+}
+
+/// A vertical level slider (AppKit), for the volume pop-up.
+struct VerticalSlider:NSViewRepresentable {
+    @Binding var value:Double
+    func makeNSView(context:Context)->NSSlider {
+        let slider=NSSlider(value:value,minValue:0,maxValue:1,target:context.coordinator,action:#selector(Coordinator.changed(_:)))
+        slider.isVertical=true;slider.isContinuous=true;slider.controlSize = .small;return slider
+    }
+    func updateNSView(_ slider:NSSlider,context:Context) { context.coordinator.value=$value;if abs(slider.doubleValue-value)>0.001 { slider.doubleValue=value } }
+    func makeCoordinator()->Coordinator { Coordinator(value:$value) }
+    final class Coordinator:NSObject {
+        var value:Binding<Double>
+        init(value:Binding<Double>) { self.value=value }
+        @objc func changed(_ sender:NSSlider) { value.wrappedValue=sender.doubleValue }
     }
 }

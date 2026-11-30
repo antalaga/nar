@@ -176,8 +176,9 @@ import NarCore
             if opensFolder { NSWorkspace.shared.open([directory],withApplicationAt:app,configuration:configuration,completionHandler:opened) }
             else { NSWorkspace.shared.openApplication(at:app,configuration:configuration,completionHandler:opened) }
         case .float:
-            if UserDefaults.standard.string(forKey:"floatWheelBehavior")=="addToExisting",let existing=floatShelves.reversed().first(where:{$0.window?.isVisible == true}) {
-                existing.append(urls);existing.showWindow(nil);reportSuccess(.action("Added to Float.",files:urls));return
+            // An open Float takes the new files, unless Settings asks for a new Float each time.
+            if (UserDefaults.standard.string(forKey:"floatWheelBehavior") ?? "addToExisting")=="addToExisting",let existing=floatShelves.reversed().first(where:{$0.window?.isVisible == true}) {
+                existing.append(urls);existing.setExpanded(true);existing.showWindow(nil);reportSuccess(.action("Added to Float.",files:urls));return
             }
             let shelf=FloatShelfController(urls:urls)
             shelf.onClose={ [weak self,weak shelf] in guard let shelf else { return };self?.floatShelves.removeAll{$0 === shelf} }
