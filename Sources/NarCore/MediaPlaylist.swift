@@ -1,0 +1,117 @@
+import Foundation
+
+/// One file in the player, with the kind of view it opens in.
+public struct PlayItem:Sendable,Equatable {
+    public enum Kind:String,Sendable { case photo,video,audio }
+    public let url:URL
+    public let kind:Kind
+    public init(url:URL,kind:Kind) { self.url=url;self.kind=kind }
+}
+
+/// Which items the arrows visit.
+public enum PlayFilter:String,Sendable,CaseIterable {
+    case all,photos,media
+    public func allows(_ kind:PlayItem.Kind)->Bool { self == .all || (self == .photos ? kind == .photo:kind != .photo) }
+}
+
+public enum MediaPlaylist {
+    /// Media files in the order given. A folder adds the media inside it (and its subfolders), sorted by name.
+    /// Other files are left out. The video half of an iPhone Live Photo is left out when its photo is there.
+    public static func items(from urls:[URL],limit:Int=5000)->[PlayItem] {
+        var files:[URL]=[]
+        for url in urls {
+            if (try? url.resourceValues(forKeys:[.isDirectoryKey]).isDirectory) == true,!["rtfd","pages"].contains(url.pathExtension.lowercased()) {
+                let found=FileManager.default.enumerator(at:url,includingPropertiesForKeys:[.isRegularFileKey],options:[.skipsHiddenFiles,.skipsPackageDescendants])?
+                    .compactMap { $0 as? URL }.filter { (try? $0.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile) == true } ?? []
+                files += found.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+            } else { files.append(url) }
+            if files.count>limit*2 { break }
+        }
+        var items=files.compactMap { url -> PlayItem? in
+            switch FileCategory.detect(url) {
+            case .image: return PlayItem(url:url,kind:.photo)
+            case .video: return PlayItem(url:url,kind:.video)
+            case .audio: return PlayItem(url:url,kind:.audio)
+            default: return nil
+            }
+        }
+        let photos=Set(items.filter { $0.kind == .photo }.map { $0.url.deletingPathExtension().path.lowercased() })
+        items.removeAll { $0.kind == .video && $0.url.pathExtension.lowercased() == "mov" && photos.contains($0.url.deletingPathExtension().path.lowercased()) }
+        return Array(items.prefix(limit))
+    }
+    public static func containsMedia(_ urls:[URL])->Bool {
+        urls.contains { url in
+            if (try? url.resourceValues(forKeys:[.isDirectoryKey]).isDirectory) == true { return true }
+            return [.image,.video,.audio].contains(FileCategory.detect(url))
+        }
+    }
+}
+
+/// The arrows. In order, → goes to the next item and ← to the previous one. With Shuffle, → goes to a
+/// random item not shown yet in this round, and ← walks back along the items actually shown; → then
+/// follows the same path forward again before it picks new ones. Repeat wraps around (in order) or starts
+/// a new round (shuffle); without it the arrows stop at the end.
+public struct PlayNavigator:Sendable {
+    public let items:[PlayItem]
+    public private(set) var filter:PlayFilter = .all
+    public private(set) var shuffle=false
+    public var repeats=true
+    public private(set) var current:Int?
+    private var history:[Int]=[]
+    private var position=0
+    private var seen=Set<Int>()
+    private var random:@Sendable (Int)->Int
+
+    public init(items:[PlayItem],filter:PlayFilter = .all,shuffle:Bool=false,repeats:Bool=true,random:@escaping @Sendable (Int)->Int={ Int.random(in:0..<max(1,$0)) }) {
+        self.items=items;self.filter=filter;self.shuffle=shuffle;self.repeats=repeats;self.random=random
+        if visible.isEmpty { self.filter = .all }
+        current=shuffle ? pickUnseen():visible.first
+        restartHistory()
+    }
+    public var visible:[Int] { items.indices.filter { filter.allows(items[$0].kind) } }
+    public var item:PlayItem? { current.map { items[$0] } }
+    /// The place of the current item among the visible ones, from 1, and their count.
+    public var place:(index:Int,count:Int) { let list=visible;return ((current.flatMap { list.firstIndex(of:$0) } ?? 0)+1,list.count) }
+
+    @discardableResult public mutating func next()->Bool {
+        let list=visible
+        guard let current,!list.isEmpty else { return false }
+        if shuffle {
+            if position<history.count-1 { position+=1;self.current=history[position];return true }
+            if seen.count >= list.count { guard repeats,list.count>1 else { return false };seen=[current] }
+            guard let pick=pickUnseen() else { return false }
+            history.append(pick);position=history.count-1;seen.insert(pick);self.current=pick;return true
+        }
+        if let after=list.first(where:{ $0>current }) { self.current=after;return true }
+        guard repeats,let first=list.first,first != current else { return false }
+        self.current=first;return true
+    }
+    @discardableResult public mutating func previous()->Bool {
+        let list=visible
+        guard let current,!list.isEmpty else { return false }
+        if shuffle {
+            guard position>0 else { return false }
+            position-=1;self.current=history[position];return true
+        }
+        if let before=list.last(where:{ $0<current }) { self.current=before;return true }
+        guard repeats,let last=list.last,last != current else { return false }
+        self.current=last;return true
+    }
+    public mutating func setShuffle(_ on:Bool) { shuffle=on;restartHistory() }
+    public mutating func setFilter(_ next:PlayFilter) {
+        guard next != filter,items.contains(where:{ next.allows($0.kind) }) else { return }
+        filter=next
+        if let current,next.allows(items[current].kind) { restartHistory();return }
+        let list=visible
+        current=shuffle ? list[random(list.count)]:(list.first { $0>(current ?? -1) } ?? list.first)
+        restartHistory()
+    }
+    public mutating func jump(to index:Int) { guard items.indices.contains(index) else { return };current=index;restartHistory() }
+
+    private mutating func restartHistory() { history=current.map { [$0] } ?? [];position=0;seen=Set(history) }
+    private func pickUnseen()->Int? {
+        let pool=visible.filter { !seen.contains($0) && $0 != current }
+        guard !pool.isEmpty else { return visible.first }
+        return pool[random(pool.count)]
+    }
+}

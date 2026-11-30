@@ -22,6 +22,8 @@ import NarCore
     var onWebDownload:((URL?,WebDownloadMode)->Void)?
     @Published var webShortcutAvailable=false
     var onShowTool:((ToolKind)->Void)?
+    /// Opens the player for photos, videos and sound.
+    var onPlay:(([URL])->Void)?
     var onEPUBOptions:(()->Void)?
     var onJobStarted:(()->Void)?
     var onSuccess:((SuccessNotice)->Void)?
@@ -131,6 +133,8 @@ import NarCore
         // Not a tool job: its error must not show in the editor of the last one.
         if !working { activeTool=nil;activeInputs=[] }
         switch action {
+        case .play:
+            onPlay?(urls)
         case .copyPath:
             NSPasteboard.general.clearContents()
             if NSPasteboard.general.setString(urls.map(\.path).joined(separator:"\n"),forType:.string) { reportSuccess(.action("File paths copied.",files:urls)) }
@@ -213,7 +217,7 @@ extension AppState:NSSharingServiceDelegate {
 }
 
 enum FileAction:String,CaseIterable {
-    case airDrop,float,copy,move,copyPath,terminal
-    var title:String { switch self { case .airDrop:return "AirDrop";case .float:return "Float";case .copy:return "Copy";case .move:return "Move";case .copyPath:return "Copy Path";case .terminal:return "Terminal" } }
-    var symbol:String { switch self { case .airDrop:return "dot.radiowaves.left.and.right";case .float:return "rectangle.on.rectangle";case .copy:return "doc.on.doc";case .move:return "folder";case .copyPath:return "link";case .terminal:return "terminal" } }
+    case play,airDrop,float,copy,move,copyPath,terminal
+    var title:String { switch self { case .play:return "Play";case .airDrop:return "AirDrop";case .float:return "Float";case .copy:return "Copy";case .move:return "Move";case .copyPath:return "Copy Path";case .terminal:return "Terminal" } }
+    var symbol:String { switch self { case .play:return "play.circle";case .airDrop:return "dot.radiowaves.left.and.right";case .float:return "rectangle.on.rectangle";case .copy:return "doc.on.doc";case .move:return "folder";case .copyPath:return "link";case .terminal:return "terminal" } }
 }
