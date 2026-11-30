@@ -28,6 +28,15 @@ public struct WebMediaInfo:Sendable {
 public struct WebPlaylist:Sendable,Equatable {
     public let title:String
     public let count:Int
+    /// The titles in playlist order, as the site listed them.
+    public var titles:[String]=[]
+}
+
+/// What a playlist download reports while it runs.
+public enum PlaylistEvent:Sendable {
+    case item(index:Int,total:Int,title:String)
+    case progress(percent:Double,speed:String,eta:String)
+    case saved(URL)
 }
 
 public enum WebDownloadEngine {
@@ -42,7 +51,9 @@ public enum WebDownloadEngine {
         let data=try await Task.detached { try WebDownloadProcess.run(Dependencies.executable("yt-dlp"),args,token:token,timeout:100) }.value
         guard let root=try JSONSerialization.jsonObject(with:data) as? [String:Any],root["_type"] as? String == "playlist",
               let entries=root["entries"] as? [Any],entries.count>1 else { return nil }
-        return WebPlaylist(title:String((root["title"] as? String ?? "Playlist").prefix(200)),count:(root["playlist_count"] as? Int) ?? entries.count)
+        let titles=entries.map { (($0 as? [String:Any])?["title"] as? String).map { String($0.prefix(200)) } ?? "Untitled" }
+        // A mix can grow when read again, so the list as read now is the list.
+        return WebPlaylist(title:String((root["title"] as? String ?? "Playlist").prefix(200)),count:entries.count,titles:titles)
     }
     public static func link(_ text:String) throws -> URL {
         let value=text.trimmingCharacters(in:.whitespacesAndNewlines)
@@ -165,6 +176,71 @@ public enum WebDownloadEngine {
             }
             try token.check()
             _ = try FileManager.default.replaceItemAt(file,withItemAt:replacement)
+        }
+    }
+
+    /// Downloads a playlist song by song straight into a new folder named after it, the way a person
+    /// watches it happen: each finished file appears at once, and `onEvent` reports the song, its progress
+    /// and each saved file. `limit` caps the download at the number of items the person saw listed.
+    /// Cancelling keeps the songs that are done; unfinished parts stay in a private folder that is removed.
+    public static func downloadPlaylist(_ url:URL,mode:WebDownloadMode,maximumHeight:Int?,destination:URL,limit:Int,
+                                        token:CancellationToken = .init(),onEvent:@escaping @Sendable (PlaylistEvent)->Void) async throws -> [URL] {
+        _=try link(url.absoluteString)
+        guard destination.isFileURL,limit>0 else { throw NarError.invalidInput("Choose a local destination folder.") }
+        try FileManager.default.createDirectory(at:destination,withIntermediateDirectories:true)
+        let temp=destination.appendingPathComponent(".nar-playlist-\(UUID().uuidString)",isDirectory:true)
+        defer { try? FileManager.default.removeItem(at:temp) }
+        var args=try baseArguments(playlist:true)+["--ignore-errors","--no-overwrites","--windows-filenames","--trim-filenames","180",
+            "--concurrent-fragments","4","--newline","--progress",
+            "--progress-template","download:NAR_PROGRESS:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
+            "--print","before_dl:NAR_ITEM:%(playlist_index)s|%(n_entries)s|%(title)s",
+            "--print","after_move:NAR_FILE:%(filepath)j","--no-quiet",
+            "--paths","home:\(destination.path)","--paths","temp:\(temp.path)",
+            "--output","%(playlist_title).80B/%(playlist_index)03d - %(title).100B [%(id).40B].%(ext)s",
+            "--playlist-end",String(limit)]
+        args += formatArguments(mode,maximumHeight:maximumHeight)+["--",url.absoluteString]
+        let collected=SavedFiles()
+        do {
+            _=try await Task.detached {
+                try WebDownloadProcess.run(Dependencies.executable("yt-dlp"),args,token:token,timeout:172_800,keepPartial:true) { line in
+                    if let event=playlistEvent(line) { if case .saved(let file)=event { collected.add(file) };onEvent(event) }
+                }
+            }.value
+        } catch {
+            // A run that saved songs before it failed keeps them; the person sees which ones.
+            if collected.files.isEmpty || token.isCancelled { throw error }
+        }
+        return collected.files
+    }
+    /// Reads one line of yt-dlp output into an event.
+    public static func playlistEvent(_ line:String)->PlaylistEvent? {
+        func clean(_ text:Substring)->String { let t=text.trimmingCharacters(in:.whitespaces);return ["NA","Unknown","Unknown B/s","N/A"].contains(t) ? "":t }
+        if let range=line.range(of:"NAR_ITEM:") {
+            let parts=line[range.upperBound...].split(separator:"|",maxSplits:2,omittingEmptySubsequences:false)
+            guard parts.count == 3 else { return nil }
+            return .item(index:Int(parts[0]) ?? 0,total:Int(parts[1]) ?? 0,title:String(parts[2]))
+        }
+        if let range=line.range(of:"NAR_PROGRESS:") {
+            let parts=line[range.upperBound...].split(separator:"|",omittingEmptySubsequences:false)
+            guard let percent=Double(clean(parts[0]).replacingOccurrences(of:"%",with:"")) else { return nil }
+            return .progress(percent:max(0,min(100,percent)),speed:parts.count>1 ? clean(parts[1]):"",eta:parts.count>2 ? clean(parts[2]):"")
+        }
+        if let range=line.range(of:"NAR_FILE:"),let data=String(line[range.upperBound...]).data(using:.utf8),
+           let path=(try? JSONSerialization.jsonObject(with:data,options:.fragmentsAllowed)) as? String { return .saved(URL(fileURLWithPath:path)) }
+        return nil
+    }
+    private final class SavedFiles:@unchecked Sendable {
+        private let lock=NSLock();private var list:[URL]=[]
+        func add(_ url:URL) { lock.lock();list.append(url);lock.unlock() }
+        var files:[URL] { lock.lock();defer { lock.unlock() };return list }
+    }
+    static func formatArguments(_ mode:WebDownloadMode,maximumHeight:Int?)->[String] {
+        switch mode {
+        case .audioMP3:return ["--format","bestaudio/best","--extract-audio","--audio-format","mp3","--audio-quality","0"]
+        case .video:
+            let limit=maximumHeight.map{"[height<=?\($0)]"} ?? ""
+            return ["--format","bestvideo[ext=mp4]\(limit)+bestaudio[ext=m4a]/best[ext=mp4]\(limit)/bestvideo\(limit)+bestaudio/best\(limit)","--merge-output-format","mp4","--remux-video","mp4"]
+        case .original:return ["--format","bestaudio/best"]
         }
     }
 

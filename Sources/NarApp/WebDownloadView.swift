@@ -19,6 +19,10 @@ import NarCore
     @Published var playlist:WebPlaylist?
     @Published var wholePlaylist=false
     @Published var checkingPlaylist=false
+    @Published var showSongs=false
+    /// A playlist download in progress: the song now, its progress, and the songs saved so far.
+    @Published var run:PlaylistRun?
+    struct PlaylistRun:Equatable { var index=0,total=0,title="",percent=0.0,speed="",eta="";var saved:[String]=[] }
     let state:AppState
     private var inspection:Task<Void,Never>?
     private var inspectionToken=CancellationToken()
@@ -35,7 +39,7 @@ import NarCore
     func editedLink() {
         guard !downloading else { return }
         inspection?.cancel();inspectionToken.cancel();revision=UUID();inspecting=false;info=nil;error=nil;completed=[];pendingMode=nil
-        playlist=nil;wholePlaylist=false;checkingPlaylist=false
+        playlist=nil;wholePlaylist=false;checkingPlaylist=false;run=nil;showSongs=false
     }
     func pasteLink() {
         guard !downloading else { return }
@@ -70,6 +74,39 @@ import NarCore
             }
         }
     }
+    /// Saves the songs one by one into a folder named after the playlist, and shows each as it is done.
+    func downloadPlaylist(_ info:WebMediaInfo,playlist:WebPlaylist) {
+        let mode=mode,maximum=maximumHeight>0 ? maximumHeight:nil,folder=destination,total=playlist.count
+        downloading=true;error=nil;completed=[];run=PlaylistRun(total:total)
+        state.beginJob("Starting the playlist…")
+        let token=state.token
+        Task { [state] in
+            defer { downloading=false;state.finishJob() }
+            do {
+                let files=try await WebDownloadEngine.downloadPlaylist(info.url,mode:mode,maximumHeight:maximum,destination:folder,limit:total,token:token) { event in
+                    Task { @MainActor [weak self] in self?.apply(event,token:token) }
+                }
+                state.stopProgressUpdates();state.outputs=files;state.inputs=files;state.progress=1;completed=files
+                if files.count<total { error="\(total-files.count) of \(total) items could not be downloaded. They may be private or removed." }
+                state.recordWebDownload(files,site:info.url.host ?? "Web")
+            } catch {
+                state.stopProgressUpdates()
+                self.error=token.isCancelled ? "Stopped. The songs that were done are kept.":error.localizedDescription
+                if !token.isCancelled { self.errorDetails=(error as? WebDownloadFailure)?.details;state.error=error.localizedDescription }
+            }
+        }
+    }
+    func apply(_ event:PlaylistEvent,token:CancellationToken) {
+        guard var current=run else { return }
+        switch event {
+        case .item(let index,let total,let title): current.index=index;current.total=max(total,current.total);current.title=title;current.percent=0;current.speed="";current.eta=""
+        case .progress(let percent,let speed,let eta): current.percent=percent;current.speed=speed;current.eta=eta
+        case .saved(let file): current.saved.append(file.lastPathComponent);current.percent=100
+        }
+        run=current
+        let total=Double(max(1,current.total)),done=Double(max(0,current.index-1))+current.percent/100
+        state.receiveProgress(min(1,done/total),label:current.index>0 ? "Item \(current.index) of \(current.total) · \(current.title)":"Starting the playlist…",token:token)
+    }
     func cancelInspection() { inspection?.cancel();inspectionToken.cancel();revision=UUID();inspecting=false }
     func configurationChanged() { guard !downloading else { return };completed=[];error=nil }
     func selectPhotos(_ ids:Set<Int>) { guard !downloading else { return };selectedPhotos=ids;configurationChanged() }
@@ -88,6 +125,7 @@ import NarCore
             alert.addButton(withTitle:L10n.text("Download \(playlist.count) items"));alert.addButton(withTitle:L10n.text("Cancel"))
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
+        if whole,let playlist { downloadPlaylist(info,playlist:playlist);return }
         let mode=mode,maximum=maximumHeight>0 ? maximumHeight:nil,folder=destination
         let selection=info.photos.isEmpty ? nil:selectedPhotos
         downloading=true;error=nil;completed=[]
@@ -181,15 +219,23 @@ struct WebDownloadView:View {
                             HStack(spacing:8) { ProgressView().controlSize(.small);LText("Checking the playlist…").font(.caption).foregroundStyle(.secondary) }
                         }
                         if let playlist=model.playlist {
-                            HStack(alignment:.top,spacing:12) {
-                                Image(systemName:"list.bullet.rectangle").font(.system(size:20)).foregroundStyle(Color.nar).frame(width:28)
-                                VStack(alignment:.leading,spacing:4) {
-                                    Text(verbatim:playlist.title).font(.system(size:13,weight:.semibold)).lineLimit(2)
-                                    LText(playlist.count == 1 ? "1 item":"\(playlist.count) items").font(.caption).foregroundStyle(.secondary)
-                                    Toggle(isOn:$model.wholePlaylist) { LText("Download the whole playlist") }.toggleStyle(.checkbox).padding(.top,4)
+                            VStack(alignment:.leading,spacing:6) {
+                                HStack(spacing:8) {
+                                    Toggle(isOn:$model.wholePlaylist) { LText("Whole playlist · \(playlist.count) items").font(.system(size:12,weight:.semibold)) }.toggleStyle(.checkbox)
+                                    Spacer()
+                                    Button { model.showSongs.toggle() } label:{ LText(model.showSongs ? "Hide list":"Show list").font(.system(size:11)) }.buttonStyle(NarButtonStyle(.quiet,compact:true))
                                 }
-                                Spacer(minLength:0)
-                            }.padding(15).narCard().disabled(model.downloading)
+                                Text(verbatim:playlist.title).font(.system(size:11)).foregroundStyle(.secondary).lineLimit(1)
+                                if model.showSongs {
+                                    ScrollView {
+                                        VStack(alignment:.leading,spacing:3) {
+                                            ForEach(Array(playlist.titles.enumerated()),id:\.offset) { index,title in
+                                                Text(verbatim:"\(index+1).  \(title)").font(.system(size:11)).lineLimit(1).frame(maxWidth:.infinity,alignment:.leading)
+                                            }
+                                        }
+                                    }.frame(maxHeight:140)
+                                }
+                            }.padding(.horizontal,14).padding(.vertical,10).narCard().disabled(model.downloading)
                         }
                         if info.modes.count>1 {
                             VStack(alignment:.leading,spacing:8) {
@@ -210,10 +256,31 @@ struct WebDownloadView:View {
                         VStack(alignment:.leading,spacing:3) { Text("SAVE TO").font(.system(size:9,weight:.bold,design:.rounded)).foregroundStyle(.secondary);Text((model.destination.path as NSString).abbreviatingWithTildeInPath).font(.caption).lineLimit(2).textSelection(.enabled) }
                         Spacer();Button("Change…") { model.chooseDestination() }.disabled(model.downloading)
                     }.padding(15).narCard()
-                    if model.downloading {
+                    if let run=model.run,model.downloading || !run.saved.isEmpty {
+                        VStack(alignment:.leading,spacing:8) {
+                            if model.downloading {
+                                HStack(spacing:6) {
+                                    Text(verbatim:run.index>0 ? "\(run.index) / \(run.total)":"…").font(.system(size:12,weight:.semibold).monospacedDigit())
+                                    Text(verbatim:run.title).font(.system(size:12)).lineLimit(1)
+                                    Spacer()
+                                    Text(verbatim:[run.index>0 ? "\(Int(run.percent))%":"",run.speed,run.eta].filter { !$0.isEmpty }.joined(separator:" · ")).font(.system(size:11).monospacedDigit()).foregroundStyle(.secondary)
+                                }
+                                JobProgressBar(state:state)
+                            }
+                            if !run.saved.isEmpty {
+                                ScrollView {
+                                    VStack(alignment:.leading,spacing:3) {
+                                        ForEach(Array(run.saved.enumerated()),id:\.offset) { _,name in
+                                            Label { Text(verbatim:name).lineLimit(1) } icon:{ Image(systemName:"checkmark").foregroundStyle(NarPalette.goldInk) }.font(.system(size:11))
+                                        }
+                                    }.frame(maxWidth:.infinity,alignment:.leading)
+                                }.frame(maxHeight:150)
+                            }
+                        }.padding(14).narCard()
+                    } else if model.downloading {
                         VStack(alignment:.leading,spacing:9) { HStack { LText(state.progressLabel).font(.caption);Spacer();if state.progressIsDeterminate { Text(Int(state.progress*100),format:.percent).font(.caption.monospacedDigit()) } };JobProgressBar(state:state) }
                     }
-                    if !model.completed.isEmpty { Label("Saved",systemImage:"checkmark.circle.fill").foregroundStyle(NarPalette.forest);Text(model.completed.map(\.lastPathComponent).joined(separator:"\n")).font(.caption).textSelection(.enabled) }
+                    if !model.completed.isEmpty,model.run == nil { Label("Saved",systemImage:"checkmark.circle.fill").foregroundStyle(NarPalette.forest);Text(model.completed.map(\.lastPathComponent).joined(separator:"\n")).font(.caption).textSelection(.enabled) }
                     if let error=model.error { Label { LText(error) } icon:{ Image(systemName:"exclamationmark.circle") }.font(.callout).foregroundStyle(.orange).fixedSize(horizontal:false,vertical:true) }
                     if let details=model.errorDetails {
                         DisclosureGroup {

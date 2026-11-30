@@ -3,6 +3,8 @@ import SwiftUI
 /// Progress and error for the running job; editors and the progress toast show it.
 struct JobProgressView:View {
     @ObservedObject var state:AppState
+    /// Set in the floating card: hides it until the job ends.
+    var onHide:(()->Void)?=nil
     var body:some View {
         VStack(spacing:10) {
             if state.working {
@@ -12,6 +14,7 @@ struct JobProgressView:View {
                         VStack(alignment:.leading,spacing:4) { Text("Working…").font(.system(size:13,weight:.semibold,design:.rounded));LText(state.progressLabel).font(.system(size:11)).foregroundStyle(.secondary).lineLimit(1) }
                         Spacer()
                         if state.progressIsDeterminate { Text(Int(state.progress*100),format:.percent).font(.system(size:12,weight:.semibold,design:.rounded)).monospacedDigit().foregroundStyle(.secondary) }
+                        if let onHide { Button { onHide() } label:{ Image(systemName:"chevron.down") }.buttonStyle(NarButtonStyle(.quiet,compact:true)).help(L10n.text("Hide until the task ends")).accessibilityLabel(L10n.text("Hide")) }
                         Button("Cancel") { state.token.cancel() }.buttonStyle(NarButtonStyle(.secondary,compact:true))
                     }
                     JobProgressBar(state:state)

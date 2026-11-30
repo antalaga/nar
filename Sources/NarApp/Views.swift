@@ -75,18 +75,16 @@ struct SettingsView:View {
                     HStack(alignment:.top) {
                         VStack(alignment:.leading,spacing:3) { LText("Color");LText("Used for the app and the wheel.").font(.caption).foregroundStyle(.secondary) }
                         Spacer()
-                        VStack(alignment:.trailing,spacing:8) {
-                            LazyVGrid(columns:Array(repeating:GridItem(.fixed(32),spacing:4),count:6),spacing:6) {
-                                ForEach(NarAccent.presets,id:\.hex) { preset in
-                                    Swatch(label:preset.name,selected:accent.uppercased() == preset.hex,action:{ accent=preset.hex }) { Color(cgColor:NarAccent.parse(preset.hex)) }
-                                }
+                        HStack(spacing:2) {
+                            ForEach(NarAccent.presets,id:\.hex) { preset in
+                                Swatch(label:preset.name,selected:accent.uppercased() == preset.hex,action:{ accent=preset.hex }) { Color(cgColor:NarAccent.parse(preset.hex)) }
                             }
-                            Button { AccentColorPanel.shared.show() } label:{
-                                HStack(spacing:6) {
-                                    if !NarAccent.isPreset { Circle().fill(Color(cgColor:NarAccent.parse(accent))).frame(width:12,height:12) }
-                                    LText("Other color…")
-                                }
-                            }.buttonStyle(NarButtonStyle(NarAccent.isPreset ? .quiet:.secondary,compact:true)).help(L10n.text("Choose any color"))
+                            // The sixth swatch opens the color picker. It shows the custom color once one is chosen.
+                            let custom = !NarAccent.presets.contains { $0.hex == accent.uppercased() }
+                            Swatch(label:"Choose any color",selected:custom,action:{ AccentColorPanel.shared.show() }) {
+                                if !custom { AngularGradient(colors:[.red,.orange,.yellow,.green,.blue,.purple,.red],center:.center) }
+                                else { Color(cgColor:NarAccent.parse(accent)) }
+                            }
                         }
                     }
                 }.padding(10)

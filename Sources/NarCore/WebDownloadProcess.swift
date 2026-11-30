@@ -5,9 +5,9 @@ import Darwin
 /// All arguments are argv entries; no shell or user configuration is involved.
 enum WebDownloadProcess {
     static func run(_ executable:URL,_ arguments:[String],token:CancellationToken,
-                    timeout:TimeInterval,progress:ProgressHandler?=nil,keepPartial:Bool=false) throws -> Data {
+                    timeout:TimeInterval,progress:ProgressHandler?=nil,keepPartial:Bool=false,lines:(@Sendable (String)->Void)?=nil) throws -> Data {
         try token.check()
-        let output=Pipe(),errors=Pipe(),capture=Capture(progress:progress)
+        let output=Pipe(),errors=Pipe(),capture=Capture(progress:progress);capture.lines=lines
         var actions:posix_spawn_file_actions_t?,attributes:posix_spawnattr_t?
         posix_spawn_file_actions_init(&actions);posix_spawnattr_init(&attributes)
         defer { posix_spawn_file_actions_destroy(&actions);posix_spawnattr_destroy(&attributes) }
@@ -72,6 +72,7 @@ enum WebDownloadProcess {
     private final class Capture:@unchecked Sendable {
         let lock=NSLock();private var bytes=Data(),errors=Data(),outputLine=Data(),errorLine=Data(),tooLarge=false
         let progress:ProgressHandler?
+        var lines:(@Sendable (String)->Void)?
         init(progress:ProgressHandler?) { self.progress=progress }
         var output:Data { lock.lock();defer{lock.unlock()};return bytes }
         var errorText:String { lock.lock();defer{lock.unlock()};return String(decoding:errors,as:UTF8.self) }
@@ -90,9 +91,9 @@ enum WebDownloadProcess {
             }
             var line=output ? outputLine:errorLine
             line.append(data)
-            var updates:[(Double,String)]=[]
+            var updates:[(Double,String)]=[],complete:[String]=[]
             while let end=line.firstIndex(of:10) {
-                let text=String(decoding:line[..<end],as:UTF8.self);line.removeSubrange(...end)
+                let text=String(decoding:line[..<end],as:UTF8.self);line.removeSubrange(...end);complete.append(text)
                 if let range=text.range(of:"NAR_PROGRESS:"),let percent=Double(text[range.upperBound...].trimmingCharacters(in:.whitespacesAndNewlines).replacingOccurrences(of:"%",with:"")),percent.isFinite { updates.append((max(0,min(100,percent))/100,"Downloading media…")) }
                 if let range=text.range(of:"NAR_STAGE:") { updates.append((OperationProgress.indeterminate,String(text[range.upperBound...]))) }
             }
@@ -100,6 +101,7 @@ enum WebDownloadProcess {
             if output { outputLine=line } else { errorLine=line }
             lock.unlock()
             for (fraction,label) in updates { progress?(fraction,label) }
+            if let lines { complete.forEach(lines) }
         }
     }
 }
