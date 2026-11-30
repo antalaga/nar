@@ -41,9 +41,12 @@ final class PlayNavigatorTests:XCTestCase {
         n.setFilter(.photos);var seen=[number(n)]
         for _ in 0..<3 { n.next();seen.append(number(n)) }
         XCTAssertEqual(seen,[1,2,7,1])
-        n.setFilter(.media);seen=[number(n)]
-        for _ in 0..<5 { n.next();seen.append(number(n)) }
-        XCTAssertEqual(seen,[3,4,5,6,8,3])
+        n.setFilter(.audio);seen=[number(n)]
+        for _ in 0..<3 { n.next();seen.append(number(n)) }
+        XCTAssertEqual(seen,[3,6,8,3])
+        n.setFilter(.videos);seen=[number(n)]
+        for _ in 0..<2 { n.next();seen.append(number(n)) }
+        XCTAssertEqual(seen,[4,5,4])
     }
 
     final class Picks:@unchecked Sendable {

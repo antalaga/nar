@@ -10,8 +10,10 @@ public struct PlayItem:Sendable,Equatable {
 
 /// Which items the arrows visit.
 public enum PlayFilter:String,Sendable,CaseIterable {
-    case all,photos,media
-    public func allows(_ kind:PlayItem.Kind)->Bool { self == .all || (self == .photos ? kind == .photo:kind != .photo) }
+    case all,photos,audio,videos
+    public func allows(_ kind:PlayItem.Kind)->Bool {
+        switch self { case .all:return true;case .photos:return kind == .photo;case .audio:return kind == .audio;case .videos:return kind == .video }
+    }
 }
 
 public enum MediaPlaylist {

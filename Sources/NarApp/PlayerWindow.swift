@@ -2,9 +2,11 @@ import SwiftUI
 import AppKit
 import AVFoundation
 import ImageIO
+import QuickLookThumbnailing
 import NarCore
 
-/// Plays a mix of photos, videos and sound, one after another. → and ← move, Space plays or pauses.
+/// Plays a mix of photos, videos and sound, one after another.
+/// → or scroll down: next. ← or scroll up: previous. Space: play or pause. ↑ ↓: jump forward or back.
 @MainActor final class PlayerModel:ObservableObject {
     @Published private(set) var navigator:PlayNavigator
     @Published var image:NSImage?
@@ -17,29 +19,35 @@ import NarCore
     @Published var artwork:NSImage?
     @Published var title=""
     @Published var artist=""
-    @Published var slideshow:Bool { didSet { UserDefaults.standard.set(slideshow,forKey:"playerSlideshow");scheduleSlide() } }
-    @Published var seconds:Double { didSet { UserDefaults.standard.set(seconds,forKey:"playerSeconds");scheduleSlide() } }
+    /// Loudness over the whole song, for the moving waves.
+    @Published var peaks:[Float]=[]
+    /// What the audio view shows: 0 the picture, 1–5 a wave style, 6 a black screen. A click on it moves on.
+    @Published var visual:Int { didSet { UserDefaults.standard.set(visual,forKey:"playerVisual") } }
+    /// A short note on screen after a jump, such as "+10 s".
+    @Published var jumpNote:String?
+    static let visuals=7
     private var proxy:MediaPreviewResult?
     private var token=CancellationToken()
-    private var slideTimer:Timer?
     private var endObserver:NSObjectProtocol?
     private var generation=UUID()
+    private var jumpCount=0,jumpDirection=0,lastJump=Date.distantPast
+    private var noteTask:Task<Void,Never>?
 
-    init(items:[PlayItem]) {
+    /// `visual` picks the song view without saving it (for the screen audit).
+    init(items:[PlayItem],visual:Int?=nil) {
         let defaults=UserDefaults.standard
-        let filter=PlayFilter(rawValue:defaults.string(forKey:"playerFilter") ?? "") ?? .all
+        let filter=visual == nil ? PlayFilter(rawValue:defaults.string(forKey:"playerFilter") ?? "") ?? .all:.all
         navigator=PlayNavigator(items:items,filter:filter,shuffle:defaults.bool(forKey:"playerShuffle"),repeats:defaults.object(forKey:"playerRepeat") as? Bool ?? true)
-        slideshow=defaults.bool(forKey:"playerSlideshow")
-        seconds=defaults.object(forKey:"playerSeconds") as? Double ?? 5
+        self.visual=(visual ?? defaults.integer(forKey:"playerVisual")) % Self.visuals
     }
     var item:PlayItem? { navigator.item }
     var shuffle:Bool {
         get { navigator.shuffle }
-        set { navigator.setShuffle(newValue);UserDefaults.standard.set(newValue,forKey:"playerShuffle") }
+        set { navigator.setShuffle(newValue);UserDefaults.standard.set(newValue,forKey:"playerShuffle");objectWillChange.send() }
     }
     var repeats:Bool {
         get { navigator.repeats }
-        set { navigator.repeats=newValue;UserDefaults.standard.set(newValue,forKey:"playerRepeat") }
+        set { navigator.repeats=newValue;UserDefaults.standard.set(newValue,forKey:"playerRepeat");objectWillChange.send() }
     }
     var filter:PlayFilter {
         get { navigator.filter }
@@ -51,16 +59,28 @@ import NarCore
         return "\(place.index) / \(place.count) · \(L10n.text(kind))"
     }
 
-    func next() { if navigator.next() { load() } else { stopSlides() } }
+    func next() { if navigator.next() { load() } }
     func previous() { if navigator.previous() { load() } }
-    /// Space: play or pause a video or a song; for photos it starts or stops the slideshow.
+    func jump(to index:Int) { navigator.jump(to:index);load() }
     func togglePlay() {
-        guard let item else { return }
-        if item.kind == .photo { slideshow.toggle();return }
-        guard let player else { return }
+        guard let player,item?.kind != .photo else { return }
         if player.rate == 0 { if duration>0,time >= duration-0.05 { player.seek(to:.zero) };player.play() } else { player.pause() }
     }
     func seek(_ seconds:Double) { player?.seek(to:CMTime(seconds:seconds,preferredTimescale:600),toleranceBefore:.zero,toleranceAfter:.zero);time=seconds }
+    /// ↑ jumps forward and ↓ back. Quick presses in a row jump further: 5, 10, 15, 30, 60 seconds.
+    func jump(forward:Bool) {
+        guard let player,item?.kind != .photo else { return }
+        let direction=forward ? 1:-1
+        if Date().timeIntervalSince(lastJump)>1.2 || direction != jumpDirection { jumpCount=0 }
+        jumpCount+=1;jumpDirection=direction;lastJump=Date()
+        let steps:[Double]=[5,10,15,30,60],amount=steps[min(jumpCount,steps.count)-1]
+        let now=player.currentTime().seconds.isFinite ? player.currentTime().seconds:time
+        let target=max(0,min(max(0,duration-0.1),now+Double(direction)*amount))
+        seek(target)
+        jumpNote="\(forward ? "+":"−")\(Int(amount)) s"
+        noteTask?.cancel();noteTask=Task { try? await Task.sleep(nanoseconds:900_000_000);if !Task.isCancelled { jumpNote=nil } }
+    }
+    func nextVisual() { visual=(visual+1) % Self.visuals }
 
     /// Shows the current item in the view that fits its kind.
     func load() {
@@ -68,7 +88,7 @@ import NarCore
         guard let item else { return }
         let current=UUID();generation=current
         let cancel=CancellationToken();token=cancel
-        title=item.url.deletingPathExtension().lastPathComponent;artist="";artwork=nil;failure=nil;time=0;duration=0
+        title=item.url.deletingPathExtension().lastPathComponent;artist="";artwork=nil;failure=nil;time=0;duration=0;peaks=[]
         switch item.kind {
         case .photo:
             let url=item.url
@@ -77,7 +97,6 @@ import NarCore
                 guard generation == current else { return }
                 image=picture
                 if picture == nil { failure=L10n.text("This photo could not be opened.") }
-                scheduleSlide()
             }
         case .video,.audio:
             preparing=true
@@ -93,7 +112,12 @@ import NarCore
                     }
                     player.play()
                     if let length=try? await player.currentItem?.asset.load(.duration).seconds,length.isFinite,generation == current { duration=length }
-                    if item.kind == .audio { await readTags(prepared.originalURL,current:current) }
+                    if item.kind == .audio {
+                        await readTags(prepared.originalURL,current:current)
+                        let source=prepared.playbackURL
+                        let found=(try? await Task.detached(priority:.utility) { try MediaPreviewEngine.waveformPeaks(source,bins:4000,token:cancel) }.value) ?? []
+                        if generation == current { peaks=found }
+                    }
                 } catch {
                     guard generation == current,!cancel.isCancelled else { return }
                     preparing=false;failure=error.localizedDescription
@@ -102,16 +126,10 @@ import NarCore
         }
     }
     func stop() {
-        token.cancel();stopSlides()
+        token.cancel()
         if let endObserver { NotificationCenter.default.removeObserver(endObserver);self.endObserver=nil }
         player?.pause();player?.replaceCurrentItem(with:nil);player=nil;playing=false;image=nil;preparing=false
         proxy?.removeTemporaryFiles();proxy=nil
-    }
-    private func stopSlides() { slideTimer?.invalidate();slideTimer=nil }
-    private func scheduleSlide() {
-        stopSlides()
-        guard slideshow,item?.kind == .photo,image != nil else { return }
-        slideTimer=Timer.scheduledTimer(withTimeInterval:seconds,repeats:false) { [weak self] _ in Task { @MainActor in self?.next() } }
     }
     private func readTags(_ url:URL,current:UUID) async {
         let asset=AVURLAsset(url:url)
@@ -139,46 +157,54 @@ struct MediaPlayerView:View {
     @StateObject var model:PlayerModel
     @State private var controlsShown=true
     @State private var hideTask:Task<Void,Never>?
+    @State private var listShown=false
+    /// Opens with the playlist shown (for the screen audit).
+    var openList=false
+    @State private var pointerInList=false
     var body:some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
-            content
-            if model.preparing { ProgressView().controlSize(.large).tint(.white) }
-            if let failure=model.failure {
-                VStack(spacing:8) { Image(systemName:"exclamationmark.triangle").font(.system(size:30));Text(verbatim:failure).font(.system(size:13)) }.foregroundStyle(.white.opacity(0.8))
-            }
-            VStack { Spacer();controls.opacity(controlsShown ? 1:0) }
+        HStack(spacing:0) {
+            ZStack {
+                Color.black
+                content.contentShape(Rectangle())
+                    .onTapGesture(count:2) { NSApp.keyWindow?.toggleFullScreen(nil) }
+                    .onTapGesture(count:1) { if model.item?.kind == .audio { model.nextVisual() } }
+                if model.preparing { ProgressView().controlSize(.large).tint(.white) }
+                if let failure=model.failure {
+                    VStack(spacing:8) { Image(systemName:"exclamationmark.triangle").font(.system(size:30));Text(verbatim:failure).font(.system(size:13)) }.foregroundStyle(.white.opacity(0.8))
+                }
+                if let note=model.jumpNote {
+                    Text(verbatim:note).font(.system(size:22,weight:.semibold,design:.rounded)).foregroundStyle(.white)
+                        .padding(.horizontal,18).padding(.vertical,10).background(.ultraThinMaterial,in:Capsule())
+                }
+                VStack { Spacer();controls.opacity(controlsShown ? 1:0) }
+            }.frame(minWidth:0,maxWidth:.infinity).clipped()
+            if listShown { playlist.frame(width:300).transition(.move(edge:.trailing)) }
         }
+        .background(Color.black.ignoresSafeArea())
         .environment(\.colorScheme,.dark)
+        .animation(.easeOut(duration:0.18),value:listShown)
         .onContinuousHover { _ in showControls() }
-        .background(PlayerKeys { key in handle(key) })
-        .onAppear { model.load();showControls();if PlayerProbe.active { PlayerProbe.model=model } }
+        .background(PlayerKeys(onKey:{ handle($0) },onScroll:{ step in
+            guard !pointerInList else { return false }
+            showControls();if step>0 { model.next() } else { model.previous() };return true
+        }))
+        .onAppear { model.load();showControls();if openList { var plain=Transaction();plain.disablesAnimations=true;withTransaction(plain) { listShown=true } };if PlayerProbe.active { PlayerProbe.model=model } }
         .onDisappear { model.stop() }
         .onChange(of:model.item?.url) { _ in showControls() }
     }
     @ViewBuilder var content:some View {
         switch model.item?.kind {
         case .photo?:
-            if let image=model.image {
-                AnimatedImageView(image:image).padding(.bottom,controlsShown ? 0:0)
-            }
+            if let image=model.image { AnimatedImageView(image:image) } else { Color.clear }
         case .video?:
             if let player=model.player {
                 VideoLayerView(player:player,onTime:{ model.time=$0 },onPlayback:{ model.playing=$0 }).id(ObjectIdentifier(player))
-            }
+            } else { Color.clear }
         case .audio?:
-            VStack(spacing:18) {
-                ZStack {
-                    RoundedRectangle(cornerRadius:20,style:.continuous).fill(Color.white.opacity(0.08))
-                    if let artwork=model.artwork { Image(nsImage:artwork).resizable().scaledToFill() }
-                    else { Image(systemName:"music.note").font(.system(size:80,weight:.light)).foregroundStyle(.white.opacity(0.5)) }
-                }.frame(width:260,height:260).clipShape(RoundedRectangle(cornerRadius:20,style:.continuous)).shadow(radius:20)
-                VStack(spacing:6) {
-                    Text(verbatim:model.title).font(.system(size:20,weight:.semibold,design:.rounded)).foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.center)
-                    if !model.artist.isEmpty { Text(verbatim:model.artist).font(.system(size:14)).foregroundStyle(.white.opacity(0.65)) }
-                }.padding(.horizontal,40)
+            ZStack {
+                AudioVisual(model:model)
                 if let player=model.player { VideoLayerView(player:player,onTime:{ model.time=$0 },onPlayback:{ model.playing=$0 }).frame(width:1,height:1).opacity(0).id(ObjectIdentifier(player)) }
-            }.padding(.bottom,80)
+            }
         case nil:
             Text("No photos, videos or music here.").foregroundStyle(.white.opacity(0.7))
         }
@@ -193,22 +219,16 @@ struct MediaPlayerView:View {
                 }
             }
             HStack(spacing:14) {
-                Picker("Show",selection:Binding(get:{ model.filter },set:{ model.filter=$0 })) {
-                    LText("All").tag(PlayFilter.all);LText("Photos").tag(PlayFilter.photos);LText("Video & music").tag(PlayFilter.media)
-                }.pickerStyle(.segmented).labelsHidden().frame(width:250)
-                Spacer()
-                Button { model.previous() } label:{ Image(systemName:"backward.fill").frame(width:28,height:24) }.help(L10n.text("Previous (←)"))
-                Button { model.togglePlay() } label:{ Image(systemName:isRunning ? "pause.fill":"play.fill").font(.system(size:18)).frame(width:36,height:28) }.help(L10n.text("Play or pause (Space)"))
-                Button { model.next() } label:{ Image(systemName:"forward.fill").frame(width:28,height:24) }.help(L10n.text("Next (→)"))
+                toggle("list.bullet",on:listShown,help:"Playlist") { listShown.toggle() }
                 Text(verbatim:model.counter).font(.system(size:12,weight:.medium).monospacedDigit()).frame(minWidth:110,alignment:.leading)
+                Spacer()
+                Button { model.previous() } label:{ Image(systemName:"backward.fill").frame(width:28,height:24) }.help(L10n.text("Previous (← or scroll up)"))
+                Button { model.togglePlay() } label:{ Image(systemName:model.playing ? "pause.fill":"play.fill").font(.system(size:18)).frame(width:36,height:28) }.help(L10n.text("Play or pause (Space)")).disabled(model.item?.kind == .photo)
+                Button { model.next() } label:{ Image(systemName:"forward.fill").frame(width:28,height:24) }.help(L10n.text("Next (→ or scroll down)"))
                 Spacer()
                 toggle("shuffle",on:model.shuffle,help:"Shuffle") { model.shuffle.toggle() }
                 toggle("repeat",on:model.repeats,help:"Repeat") { model.repeats.toggle() }
-                toggle("photo.on.rectangle.angled",on:model.slideshow,help:"Slideshow for photos") { model.slideshow.toggle() }
-                if model.slideshow {
-                    Picker("Seconds",selection:$model.seconds) { ForEach([3.0,5,10],id:\.self) { Text(verbatim:"\(Int($0)) s").tag($0) } }.labelsHidden().frame(width:70)
-                }
-                Button { NSApp.keyWindow?.toggleFullScreen(nil) } label:{ Image(systemName:"arrow.up.left.and.arrow.down.right").frame(width:24,height:24) }.help(L10n.text("Full screen (F)"))
+                Button { NSApp.keyWindow?.toggleFullScreen(nil) } label:{ Image(systemName:"arrow.up.left.and.arrow.down.right").frame(width:24,height:24) }.help(L10n.text("Full screen (F or double-click)"))
             }.buttonStyle(.plain)
         }
         .foregroundStyle(.white)
@@ -217,7 +237,38 @@ struct MediaPlayerView:View {
         .padding(16)
         .animation(.easeOut(duration:0.2),value:controlsShown)
     }
-    var isRunning:Bool { model.item?.kind == .photo ? model.slideshow:model.playing }
+    /// The items in the selection, with a filter. A click plays an item.
+    var playlist:some View {
+        VStack(alignment:.leading,spacing:0) {
+            Picker("Show",selection:Binding(get:{ model.filter },set:{ model.filter=$0 })) {
+                LText("All").tag(PlayFilter.all);LText("Photos").tag(PlayFilter.photos);LText("Audio").tag(PlayFilter.audio);LText("Videos").tag(PlayFilter.videos)
+            }.pickerStyle(.segmented).labelsHidden().padding(12)
+            Divider().overlay(Color.white.opacity(0.1))
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment:.leading,spacing:2) {
+                        ForEach(model.navigator.visible,id:\.self) { index in
+                            let entry=model.navigator.items[index],current=model.navigator.current == index
+                            Button { model.jump(to:index) } label:{
+                                HStack(spacing:10) {
+                                    PlaylistThumbnail(url:entry.url,kind:entry.kind).frame(width:44,height:32).clipShape(RoundedRectangle(cornerRadius:5))
+                                    Text(verbatim:entry.url.deletingPathExtension().lastPathComponent).font(.system(size:12,weight:current ? .semibold:.regular)).lineLimit(1)
+                                    Spacer(minLength:0)
+                                    if current { Image(systemName:"speaker.wave.2.fill").font(.system(size:10)).foregroundStyle(Color.nar) }
+                                }.padding(.horizontal,10).padding(.vertical,5)
+                                    .background(current ? Color.white.opacity(0.12):Color.clear,in:RoundedRectangle(cornerRadius:8))
+                                    .contentShape(Rectangle())
+                            }.buttonStyle(.plain).id(index)
+                        }
+                    }.padding(8)
+                }.onAppear { if let current=model.navigator.current { proxy.scrollTo(current,anchor:.center) } }
+                    .onChange(of:model.navigator.current) { current in if let current { withAnimation { proxy.scrollTo(current,anchor:.center) } } }
+            }
+        }
+        .foregroundStyle(.white)
+        .background(Color(white:0.09))
+        .onHover { pointerInList=$0 }
+    }
     func toggle(_ symbol:String,on:Bool,help:String,action:@escaping ()->Void)->some View {
         Button(action:action) {
             Image(systemName:symbol).font(.system(size:14,weight:.semibold)).frame(width:30,height:26)
@@ -229,7 +280,7 @@ struct MediaPlayerView:View {
     /// The controls show on mouse movement and fade after a few quiet seconds while something plays.
     func showControls() {
         controlsShown=true;hideTask?.cancel()
-        hideTask=Task { try? await Task.sleep(nanoseconds:2_800_000_000);guard !Task.isCancelled,isRunning else { return };controlsShown=false }
+        hideTask=Task { try? await Task.sleep(nanoseconds:2_800_000_000);guard !Task.isCancelled,model.playing,!listShown else { return };controlsShown=false }
     }
     func handle(_ key:PlayerKeys.Key)->Bool {
         showControls()
@@ -237,11 +288,30 @@ struct MediaPlayerView:View {
         case .next: model.next()
         case .previous: model.previous()
         case .play: model.togglePlay()
+        case .forward: model.jump(forward:true)
+        case .back: model.jump(forward:false)
         case .fullScreen: NSApp.keyWindow?.toggleFullScreen(nil)
         case .close:
             if let window=NSApp.keyWindow { if window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) } else { window.close() } }
         }
         return true
+    }
+}
+
+/// A small picture of a playlist item: the file's own thumbnail, or a sign for its kind.
+struct PlaylistThumbnail:View {
+    let url:URL
+    let kind:PlayItem.Kind
+    @State private var thumbnail:NSImage?
+    var body:some View {
+        ZStack {
+            Color.white.opacity(0.08)
+            if let thumbnail { Image(nsImage:thumbnail).resizable().scaledToFill().allowsHitTesting(false) }
+            else { Image(systemName:kind == .photo ? "photo":kind == .video ? "film":"music.note").font(.system(size:12)).foregroundStyle(.white.opacity(0.6)) }
+        }.clipped().task(id:url) {
+            let request=QLThumbnailGenerator.Request(fileAt:url,size:CGSize(width:88,height:64),scale:2,representationTypes:.thumbnail)
+            if let result=try? await QLThumbnailGenerator.shared.generateBestRepresentation(for:request) { thumbnail=result.nsImage }
+        }
     }
 }
 
@@ -256,24 +326,31 @@ struct AnimatedImageView:NSViewRepresentable {
     func updateNSView(_ view:NSImageView,context:Context) { if view.image !== image { view.image=image } }
 }
 
-/// The player's keys: → next, ← previous, Space play or pause, F full screen, Esc leave full screen or close.
+/// The player's keys and the mouse wheel. → or scroll down: next. ← or scroll up: previous.
+/// Space: play or pause. ↑ ↓: jump forward or back. F: full screen. Esc: leave full screen or close.
 struct PlayerKeys:NSViewRepresentable {
-    enum Key { case next,previous,play,fullScreen,close }
+    enum Key { case next,previous,play,forward,back,fullScreen,close }
     let onKey:(Key)->Bool
+    var onScroll:(Int)->Bool = { _ in false }
     final class KeyView:NSView {
         var onKey:((Key)->Bool)?
-        private var monitor:Any?
+        var onScroll:((Int)->Bool)?
+        private var monitors:[Any]=[]
+        private var stepper=ScrollStepper(pointsPerStep:60,minimumInterval:0.25)
+        override func hitTest(_ point:NSPoint)->NSView? { nil }
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if let monitor { NSEvent.removeMonitor(monitor);self.monitor=nil }
+            monitors.forEach(NSEvent.removeMonitor);monitors=[]
             guard window != nil else { return }
-            monitor=NSEvent.addLocalMonitorForEvents(matching:.keyDown) { [weak self] event in
+            if let keys=NSEvent.addLocalMonitorForEvents(matching:.keyDown,handler:{ [weak self] event in
                 guard let self,let window=self.window,event.window === window,window.isKeyWindow,
                       event.modifierFlags.intersection([.command,.control,.option]).isEmpty else { return event }
                 let key:Key?
                 switch event.keyCode {
                 case 124: key = .next
                 case 123: key = .previous
+                case 126: key = .forward
+                case 125: key = .back
                 case 49: key = .play
                 case 3: key = .fullScreen
                 case 53: key = .close
@@ -281,10 +358,16 @@ struct PlayerKeys:NSViewRepresentable {
                 }
                 guard let key,self.onKey?(key) == true else { return event }
                 return nil
-            }
+            }) { monitors.append(keys) }
+            if let wheel=NSEvent.addLocalMonitorForEvents(matching:.scrollWheel,handler:{ [weak self] event in
+                guard let self,let window=self.window,event.window === window else { return event }
+                let step=self.stepper.step(deltaY:Double(event.scrollingDeltaY),precise:event.hasPreciseScrollingDeltas,momentum:!event.momentumPhase.isEmpty,time:event.timestamp)
+                guard step != 0 else { return event }
+                return self.onScroll?(step) == true ? nil:event
+            }) { monitors.append(wheel) }
         }
-        deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+        deinit { monitors.forEach(NSEvent.removeMonitor) }
     }
-    func makeNSView(context:Context)->KeyView { let view=KeyView();view.onKey=onKey;return view }
-    func updateNSView(_ view:KeyView,context:Context) { view.onKey=onKey }
+    func makeNSView(context:Context)->KeyView { let view=KeyView();view.onKey=onKey;view.onScroll=onScroll;return view }
+    func updateNSView(_ view:KeyView,context:Context) { view.onKey=onKey;view.onScroll=onScroll }
 }
