@@ -58,6 +58,28 @@ enum CropSelectionGeometry {
                       y: handle.y == 0 ? anchor - height : anchor, width: height * ratio, height: height)
     }
 
+    enum Hit: Equatable { case handle(Handle), move }
+
+    /// What a press at `point` grabs. Each edge has a band that reaches `grab` outside the
+    /// frame along its full length, and corners take a longer part of each edge. Inside, the
+    /// bands leave the middle half free, so a small frame can still be moved.
+    static func hit(_ rect: CGRect, at point: CGPoint, grab: CGFloat) -> Hit? {
+        guard rect.insetBy(dx: -grab, dy: -grab).contains(point) else { return nil }
+        let inX = min(grab, rect.width / 4), inY = min(grab, rect.height / 4)
+        let cornerX = min(grab * 1.6, rect.width / 3), cornerY = min(grab * 1.6, rect.height / 3)
+        let edgeX: CGFloat? = point.x <= rect.minX + inX ? 0 : point.x >= rect.maxX - inX ? 1 : nil
+        let edgeY: CGFloat? = point.y <= rect.minY + inY ? 0 : point.y >= rect.maxY - inY ? 1 : nil
+        if edgeX == nil, edgeY == nil { return .move }
+        let x = edgeX ?? (point.x <= rect.minX + cornerX ? 0 : point.x >= rect.maxX - cornerX ? 1 : 0.5)
+        let y = edgeY ?? (point.y <= rect.minY + cornerY ? 0 : point.y >= rect.maxY - cornerY ? 1 : 0.5)
+        return Handle.allCases.first { $0.x == x && $0.y == y }.map(Hit.handle) ?? .move
+    }
+
+    /// Where a handle sits on the frame.
+    static func point(of handle: Handle, in rect: CGRect) -> CGPoint {
+        CGPoint(x: rect.minX + rect.width * handle.x, y: rect.minY + rect.height * handle.y)
+    }
+
     static func move(_ rect: CGRect, from start: CGPoint, to point: CGPoint, bounds: CGSize) -> CGRect {
         CGRect(x: max(0, min(bounds.width - rect.width, rect.minX + point.x - start.x)),
                y: max(0, min(bounds.height - rect.height, rect.minY + point.y - start.y)),

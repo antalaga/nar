@@ -23,6 +23,10 @@ struct ImageEditPreview:View {
     var cropEnabled=false
     var cropAspectRatio:CGFloat? = nil
     var onCropInteraction:((Bool)->Void)? = nil
+    /// The preview may zoom in on the crop: after a new selection, on a double-click inside it,
+    /// and when `cropZoomRequest` changes. Off where the canvas lies over a player.
+    var zoomsToCrop=false
+    var cropZoomRequest=0
     /// The active drawing tool. Set only while marking up the photo.
     var annotationStyle:ImageAnnotation? = nil
     var annotationSource:CGImage? = nil
@@ -53,6 +57,11 @@ struct ImageEditPreview:View {
     @State private var lastZoom:CGFloat=1
     @State private var viewSize=CGSize(width:1,height:1)
     @State private var spaceHeld=false
+    /// From the pointer to the grabbed handle, so the edge does not jump to the pointer.
+    @State private var grabOffset=CGSize.zero
+    @State private var cursorChanged=false
+    /// Half the width of the band around each crop edge that can be grabbed, in points.
+    static let cropGrab:CGFloat=12
     @AppStorage("appLanguage") private var language="en"
     typealias Handle=CropSelectionGeometry.Handle
 
@@ -83,7 +92,13 @@ struct ImageEditPreview:View {
                             path.addRect(CGRect(x:origin.x+selection.x*ratio,y:origin.y+selection.y*ratio,width:selection.width*ratio,height:selection.height*ratio))
                         }.fill(Color.black.opacity(0.5),style:FillStyle(eoFill:true)).allowsHitTesting(false)
                     }
-                    rectangle(selection,ratio:ratio,origin:origin,color:.nar,fill:false,handles:true)
+                    if cropEnabled { cropFrame(selection,ratio:ratio,origin:origin) }
+                    else { rectangle(selection,ratio:ratio,origin:origin,color:.nar,fill:false,handles:true) }
+                }
+                if cropEnabled,crop == nil,dragRect == nil,onMoveCrop != nil {
+                    LText("Drag on the photo to choose the area to keep.").font(.system(size:12,weight:.medium)).foregroundStyle(.white)
+                        .padding(.horizontal,12).padding(.vertical,6).background(Color.black.opacity(0.6),in:Capsule())
+                        .frame(width:geo.size.width).padding(.top,14).allowsHitTesting(false)
                 }
                 ForEach(Array(redactions.enumerated()),id:\.offset) { i,r in
                     let active=activeRedactions?.contains(i) ?? true
@@ -106,9 +121,10 @@ struct ImageEditPreview:View {
                 }.onEnded { value in
                     updateDrag(value,origin:origin,ratio:ratio,size:size,view:geo.size)
                     finishDrag(value,origin:origin,ratio:ratio)
-                }).accessibilityLabel(cropEnabled ? "Crop selection canvas":annotationStyle != nil ? "Annotation canvas":"Image editing canvas")
+                }).onContinuousHover { phase in hovered(phase,origin:origin,ratio:ratio,size:size) }
+                    .accessibilityLabel(cropEnabled ? "Crop selection canvas":annotationStyle != nil ? "Annotation canvas":"Image editing canvas")
                     .accessibilityValue(cropEnabled ? AppLocalization.text(crop.map{ "X \(Int($0.x)), Y \(Int($0.y)), width \(Int($0.width)), height \(Int($0.height))" } ?? "No crop selected",language:language):annotationCanvasValue)
-                    .help(cropEnabled ? "Drag to select. Drag inside to move. Hold Shift to lock aspect ratio. Return saves a cropped copy.":"")
+                    .help(cropEnabled ? "Drag to select. Drag an edge or corner to resize. Drag inside to move. Double-click inside to zoom. Hold Shift to lock aspect ratio.":"")
             }.clipped()
             .background(catchesEvents ? CanvasEventCatcher(onScroll:{ delta,command,location in scrolled(delta,command:command,at:location) },onMagnify:{ factor,location in zoom(by:factor,at:location) },onSpace:{ spaceHeld=$0 }):nil)
             .onAppear { viewSize=geo.size;lastZoom=zoom.wrappedValue }
@@ -122,6 +138,7 @@ struct ImageEditPreview:View {
         }
         .onChange(of:annotationStyle?.kind) { _ in cancelDrag() }
         .onChange(of:imageSize) { _ in pan = .zero }
+        .onChange(of:cropZoomRequest) { _ in toggleCropZoom() }
     }
     var annotationCanvasValue:String {
         guard let annotationStyle else { return "" }
@@ -155,17 +172,83 @@ struct ImageEditPreview:View {
         zoom.wrappedValue=new
     }
 
+    /// Zooms so the crop fills `fill` of the view, centered. With `onlyIn`, it never zooms out.
+    func zoomToCrop(_ r:EditRect,fill:CGFloat=0.8,onlyIn:Bool=false) {
+        guard zoomsToCrop,r.width>0,r.height>0 else { return }
+        let base=fit(viewSize)
+        let new=min(4,max(1,min(viewSize.width*fill/(r.width*base),viewSize.height*fill/(r.height*base))))
+        if onlyIn,new<zoom.wrappedValue*1.1 { return }
+        let r2=base*new,size2=CGSize(width:imageSize.width*r2,height:imageSize.height*r2)
+        let target=clamp(CGSize(width:r2*(imageSize.width/2-(r.x+r.width/2)),height:r2*(imageSize.height/2-(r.y+r.height/2))),size:size2,view:viewSize)
+        if abs(new-zoom.wrappedValue)<0.0001 { pan=target } else { pendingPan=target;zoom.wrappedValue=new }
+    }
+    /// Zooms in on the crop, or back out to the whole photo when already zoomed in.
+    func toggleCropZoom() {
+        guard zoomsToCrop else { return }
+        if zoom.wrappedValue>1.001 { zoom.wrappedValue=1 } else if let crop { zoomToCrop(crop) }
+    }
+
+    // MARK: Crop pointer
+
+    var cropDragging:Bool {
+        guard cropEnabled,let target else { return false }
+        switch target { case .crop,.new: return true;default: return false }
+    }
+    func hovered(_ phase:HoverPhase,origin:CGPoint,ratio:CGFloat,size:CGSize) {
+        guard cropEnabled,catchesEvents,!panByDrag else { return }
+        switch phase {
+        case .active(let location):
+            guard target == nil,!spaceHeld else { return }
+            hoverCursor(at:location,origin:origin,ratio:ratio).set()
+            if !cursorChanged { cursorChanged=true }
+        case .ended:
+            if cursorChanged,target == nil,!spaceHeld { NSCursor.arrow.set() }
+            if cursorChanged { cursorChanged=false }
+        }
+    }
+    func hoverCursor(at location:CGPoint,origin:CGPoint,ratio:CGFloat)->NSCursor {
+        switch cropHit(raw(location,origin:origin,ratio:ratio),ratio:ratio) {
+        case .move: return .openHand
+        case .handle(let h): return Self.resizeCursor(h)
+        case nil:
+            let photo=CGRect(origin:origin,size:CGSize(width:imageSize.width*ratio,height:imageSize.height*ratio))
+            return photo.contains(location) ? .crosshair:.arrow
+        }
+    }
+    func dragCursor()->NSCursor? {
+        switch target {
+        case .crop(let handle?): return Self.resizeCursor(handle)
+        case .crop(nil): return .closedHand
+        case .new: return .crosshair
+        default: return nil
+        }
+    }
+    static func resizeCursor(_ handle:Handle)->NSCursor {
+        if #available(macOS 15, *) {
+            let positions:[NSCursor.FrameResizePosition]=[.topLeft,.top,.topRight,.right,.bottomRight,.bottom,.bottomLeft,.left]
+            return .frameResize(position:positions[handle.rawValue],directions:.all)
+        }
+        switch handle {
+        case .n,.s: return .resizeUpDown
+        case .e,.w: return .resizeLeftRight
+        default: return .crosshair
+        }
+    }
+
     // MARK: Dragging
 
     func cancelDrag() { target=nil;startingRect=nil;startingPoints=[];stroke=[];dragRect=nil }
     func updateDrag(_ value:DragGesture.Value,origin:CGPoint,ratio:CGFloat,size:CGSize,view:CGSize) {
         let start=pixel(value.startLocation,origin:origin,ratio:ratio)
-        let point=cropEnabled ? CGPoint(x:(value.location.x-origin.x)/ratio,y:(value.location.y-origin.y)/ratio):pixel(value.location,origin:origin,ratio:ratio)
+        let point=cropEnabled ? raw(value.location,origin:origin,ratio:ratio):pixel(value.location,origin:origin,ratio:ratio)
+        let rawStart=raw(value.startLocation,origin:origin,ratio:ratio)
         if target==nil {
             if spaceHeld || panByDrag { target = .pan(clamp(pan,size:size,view:view));return }
-            if (cropEnabled || annotationStyle != nil),!CGRect(origin:origin,size:size).contains(value.startLocation) { target = .ignored;return }
-            chooseTarget(start,tolerance:8/max(0.05,ratio));stroke=[ImagePoint(x:start.x,y:start.y)]
-            if cropEnabled { onCropInteraction?(true) }
+            // The crop's grab band reaches past the photo's edge, so a press there still counts.
+            let onCropBand=cropEnabled && cropHit(rawStart,ratio:ratio) != nil
+            if (cropEnabled || annotationStyle != nil),!CGRect(origin:origin,size:size).contains(value.startLocation),!onCropBand { target = .ignored;return }
+            chooseTarget(start,raw:rawStart,ratio:ratio);stroke=[ImagePoint(x:start.x,y:start.y)]
+            if cropEnabled { onCropInteraction?(true);dragCursor()?.set();cursorChanged=true }
         }
         let locked=NSEvent.modifierFlags.contains(.shift)
         switch target {
@@ -182,8 +265,8 @@ struct ImageEditPreview:View {
             if let r=startingRect {
                 let rect=CGRect(x:r.x,y:r.y,width:r.width,height:r.height)
                 let updated: CGRect
-                if let resize { updated=CropSelectionGeometry.resize(rect,handle:resize,to:point,bounds:imageSize,aspectRatio:cropAspectRatio ?? (locked ? rect.width/max(1,rect.height):nil)) }
-                else { updated=CropSelectionGeometry.move(rect,from:start,to:point,bounds:imageSize) }
+                if let resize { updated=CropSelectionGeometry.resize(rect,handle:resize,to:CGPoint(x:point.x+grabOffset.width,y:point.y+grabOffset.height),bounds:imageSize,aspectRatio:cropAspectRatio ?? (locked ? rect.width/max(1,rect.height):nil)) }
+                else { updated=CropSelectionGeometry.move(rect,from:rawStart,to:point,bounds:imageSize) }
                 onMoveCrop?(EditRect(x:updated.minX,y:updated.minY,width:updated.width,height:updated.height))
             }
         case .redaction(let i,let resize): if let r=startingRect { onMoveRedaction?(i,changed(r,start:start,current:point,resize:resize)) }
@@ -209,17 +292,27 @@ struct ImageEditPreview:View {
     }
     func finishDrag(_ value:DragGesture.Value,origin:CGPoint,ratio:CGFloat) {
         let clicked=hypot(value.translation.width,value.translation.height)<3
+        if cropEnabled,clicked,case .crop(nil)=target,NSApp.currentEvent?.clickCount == 2 { toggleCropZoom() }
         if case .new=target {
             if clicked {
                 if markingUp,let onPlace,let kind=annotationStyle?.kind,[.text,.number,.callout].contains(kind) { onPlace(pixel(value.location,origin:origin,ratio:ratio)) }
                 else if !cropEnabled { selection.wrappedValue=nil }
             } else if let rect=dragRect {
                 if annotationStyle != nil,let onStroke { onStroke(rect,stroke) }
-                else if cropEnabled ? (rect.width>=1 && rect.height>=1):(rect.width>0 && rect.height>0 && (rect.width>1 || rect.height>1)) { onRect(rect) }
+                else if cropEnabled ? (rect.width>=1 && rect.height>=1):(rect.width>0 && rect.height>0 && (rect.width>1 || rect.height>1)) {
+                    onRect(rect)
+                    if cropEnabled { zoomToCrop(rect,fill:0.7,onlyIn:true) }
+                }
             }
         }
-        target=nil;startingRect=nil;startingPoints=[];stroke=[];dragRect=nil
-        if cropEnabled { onCropInteraction?(false) }
+        target=nil;startingRect=nil;startingPoints=[];stroke=[];dragRect=nil;grabOffset = .zero
+        if cropEnabled { onCropInteraction?(false);hoverCursor(at:value.location,origin:origin,ratio:ratio).set() }
+    }
+    /// A view point in image units, not held inside the photo.
+    func raw(_ p:CGPoint,origin:CGPoint,ratio:CGFloat)->CGPoint { CGPoint(x:(p.x-origin.x)/ratio,y:(p.y-origin.y)/ratio) }
+    func cropHit(_ point:CGPoint,ratio:CGFloat)->CropSelectionGeometry.Hit? {
+        guard let crop,onMoveCrop != nil else { return nil }
+        return CropSelectionGeometry.hit(CGRect(x:crop.x,y:crop.y,width:crop.width,height:crop.height),at:point,grab:Self.cropGrab/max(0.01,ratio))
     }
     func pixel(_ p:CGPoint,origin:CGPoint,ratio:CGFloat)->CGPoint { CGPoint(x:max(0,min(imageSize.width,(p.x-origin.x)/ratio)),y:max(0,min(imageSize.height,(p.y-origin.y)/ratio))) }
     func hit(_ r:EditRect,_ point:CGPoint,tolerance:CGFloat)->(Bool,Handle?) {
@@ -250,7 +343,8 @@ struct ImageEditPreview:View {
         }
         return hit(mark.rect,point,tolerance:tolerance).1.map { .box($0) }
     }
-    func chooseTarget(_ point:CGPoint,tolerance:CGFloat) {
+    func chooseTarget(_ point:CGPoint,raw:CGPoint,ratio:CGFloat) {
+        let tolerance=8/max(0.05,ratio)
         if markingUp {
             // A handle of the selected mark first, then any mark under the pointer, top one first.
             if case .annotation(let i)=selection.wrappedValue,annotations.indices.contains(i),onMoveAnnotation != nil,let grip=grip(annotations[i],point,tolerance:tolerance) {
@@ -266,7 +360,16 @@ struct ImageEditPreview:View {
             if h.0 { target = .redaction(i,h.1);selection.wrappedValue = .redaction(i);startingRect=r;return }
         }
         if onMoveRedaction != nil { selection.wrappedValue=nil }
-        if let crop,onMoveCrop != nil { let h=hit(crop,point,tolerance:tolerance);if h.0 { target = .crop(h.1);startingRect=crop;return } }
+        if let crop,let h=cropHit(raw,ratio:ratio) {
+            startingRect=crop
+            switch h {
+            case .move: target = .crop(nil)
+            case .handle(let handle):
+                let at=CropSelectionGeometry.point(of:handle,in:CGRect(x:crop.x,y:crop.y,width:crop.width,height:crop.height))
+                grabOffset=CGSize(width:at.x-raw.x,height:at.y-raw.y);target = .crop(handle)
+            }
+            return
+        }
         target = .new
     }
     func changed(_ rect:EditRect,start:CGPoint,current:CGPoint,resize:Handle?)->EditRect {
@@ -298,6 +401,26 @@ struct ImageEditPreview:View {
             }.frame(width:max(1,mark.rect.width*ratio+pad*2),height:max(1,mark.rect.height*ratio+pad*2))
                 .offset(x:origin.x+mark.rect.x*ratio-pad,y:origin.y+mark.rect.y*ratio-pad).allowsHitTesting(false)
         }
+    }
+    /// The crop frame: a thin border, rule-of-thirds lines and bold corner and edge handles.
+    /// The lines are faint at rest and clear while you drag. The handles sit outside the
+    /// border, so they never cover a small frame.
+    func cropFrame(_ r:EditRect,ratio:CGFloat,origin:CGPoint)->some View {
+        let w=max(1,r.width*ratio),h=max(1,r.height*ratio),active=cropDragging
+        return ZStack(alignment:.topLeading) {
+            if w>=24,h>=24 {
+                Path { path in
+                    for i in 1...2 {
+                        let x=w*CGFloat(i)/3,y=h*CGFloat(i)/3
+                        path.move(to:CGPoint(x:x,y:0));path.addLine(to:CGPoint(x:x,y:h))
+                        path.move(to:CGPoint(x:0,y:y));path.addLine(to:CGPoint(x:w,y:y))
+                    }
+                }.stroke(Color.white.opacity(active ? 0.75:0.3),lineWidth:0.75).shadow(color:.black.opacity(active ? 0.4:0.2),radius:0.5)
+            }
+            Rectangle().stroke(Color.white.opacity(0.95),lineWidth:1).shadow(color:.black.opacity(0.35),radius:0.5)
+            CropHandles().fill(Color.white).shadow(color:.black.opacity(0.45),radius:1)
+        }.frame(width:w,height:h).offset(x:origin.x+r.x*ratio,y:origin.y+r.y*ratio)
+            .animation(.easeOut(duration:0.15),value:active).allowsHitTesting(false)
     }
     func rectangle(_ r:EditRect,ratio:CGFloat,origin:CGPoint,color:Color,fill:Bool,handles:Bool,emphasis:Bool=false)->some View {
         ZStack(alignment:.topLeading) {
@@ -359,4 +482,24 @@ struct CanvasEventCatcher:NSViewRepresentable {
     func updateNSView(_ view:CatcherView,context:Context) { update(view) }
     func update(_ view:CatcherView) { view.onScroll=onScroll;view.onMagnify=onMagnify;view.onSpace=onSpace }
     static func dismantleNSView(_ view:CatcherView,coordinator:()) { view.stop() }
+}
+
+/// L-shaped corner marks and short edge bars just outside a frame of this shape's size.
+struct CropHandles:Shape {
+    var thickness:CGFloat=3
+    func path(in rect:CGRect)->Path {
+        let w=rect.width,h=rect.height,t=thickness
+        let arm=min(20,max(8,min(w,h)/3))
+        var path=Path()
+        for (cx,sx) in [(CGFloat(0),CGFloat(1)),(w,-1)] {
+            for (cy,sy) in [(CGFloat(0),CGFloat(1)),(h,-1)] {
+                // Each arm starts at the outer corner and runs along an edge into the frame.
+                path.addRect(CGRect(x:min(cx-sx*t,cx+sx*arm),y:min(cy-sy*t,cy),width:arm+t,height:t))
+                path.addRect(CGRect(x:min(cx-sx*t,cx),y:min(cy-sy*t,cy+sy*arm),width:t,height:arm+t))
+            }
+        }
+        if w>=60 { let bar=min(20,w/4);path.addRect(CGRect(x:w/2-bar/2,y:-t,width:bar,height:t));path.addRect(CGRect(x:w/2-bar/2,y:h,width:bar,height:t)) }
+        if h>=60 { let bar=min(20,h/4);path.addRect(CGRect(x:-t,y:h/2-bar/2,width:t,height:bar));path.addRect(CGRect(x:w,y:h/2-bar/2,width:t,height:bar)) }
+        return path.offsetBy(dx:rect.minX,dy:rect.minY)
+    }
 }

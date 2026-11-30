@@ -92,6 +92,8 @@ struct ToolEditor:View {
     @State var annotationFont=24.0
     @State var annotationFontFamily="system"
     @State var previewZoom:CGFloat=1
+    /// Changes to zoom the preview in on the crop, or back out.
+    @State var cropZoomRequest=0
     @State var metadata:[String:String]=[:]
     @State var originalMetadata:[String:String]=[:]
     @State var metadataSearch=""
@@ -599,7 +601,7 @@ struct ToolEditor:View {
             redactions:redacting && !showOriginal ? options.redactions:[],annotations:marking && !showOriginal ? options.imageAnnotations:[],
             redactionColor:Color(cgColor:ImageEngine.color(options.backgroundColor).copy(alpha:CGFloat(RedactionStrength.opacity(options.redactionStrength)))!),activeRedactions:redacting && options.redactionMode != "black" ? []:nil,
             zoom:$previewZoom,onStroke:marking ? addAnnotation:nil,onMoveAnnotation:{i,r,points in guard options.imageAnnotations.indices.contains(i) else { return };options.imageAnnotations[i].rect=r;options.imageAnnotations[i].points=points},
-            onMoveRedaction:redacting ? {i,r in options.redactions[i]=r}:nil,onMoveCrop:cropping ? {r in setCrop(r)}:nil,cropEnabled:cropping && !showOriginal,cropAspectRatio:cropAspectRatio,onCropInteraction:cropInteraction,
+            onMoveRedaction:redacting ? {i,r in options.redactions[i]=r}:nil,onMoveCrop:cropping ? {r in setCrop(r)}:nil,cropEnabled:cropping && !showOriginal,cropAspectRatio:cropAspectRatio,onCropInteraction:cropInteraction,zoomsToCrop:cropping,cropZoomRequest:cropZoomRequest,
             annotationStyle:marking && !showOriginal ? annotationStyle:nil,annotationSource:previewImage ?? baseImage,liveAnnotations:photoEditor,selection:$canvasSelection,
             dimOutside:editing && part != .crop && !fullCrop ? options.crop:nil,panByDrag:!editing && !(tool == .cropImage || tool == .redactImage || tool == .annotateImage),onPlace:marking ? placeMark:nil) { rect in
             if cropping { setCrop(rect) } else if redacting { options.redactions.append(rect);canvasSelection = .redaction(options.redactions.count-1) }
@@ -607,6 +609,13 @@ struct ToolEditor:View {
         .overlay(alignment:.bottomTrailing) {
             HStack(spacing:0) {
                 if comparesWithOriginal { HoldToCompare(showingOriginal:$showOriginal);Divider().frame(height:16) }
+                if cropping,!showOriginal,options.crop != nil,!(photoEditor && fullCrop) {
+                    let zoomed=previewZoom>1.001
+                    Button { cropZoomRequest+=1 } label:{ Image(systemName:zoomed ? "arrow.down.right.and.arrow.up.left":"plus.magnifyingglass").frame(width:22,height:22).contentShape(Rectangle()) }
+                        .buttonStyle(.plain).font(.system(size:11,weight:.semibold)).padding(.leading,6)
+                        .help(L10n.text(zoomed ? "Show the whole photo":"Zoom in on the crop")).accessibilityLabel(L10n.text(zoomed ? "Show the whole photo":"Zoom in on the crop"))
+                    Divider().frame(height:16)
+                }
                 ZoomControl(zoom:$previewZoom)
             }.padding(.vertical,2).background(.regularMaterial,in:Capsule()).environment(\.colorScheme,.dark).padding(12)
         }
@@ -723,7 +732,6 @@ struct ToolEditor:View {
             if tool == .editAudio { options.audioMode="mute" }
             // Frames start empty: Add frame puts in the frame at the playhead, the first one too.
             if tool == .videoSnapshots { options.snapshotTimes=[] }
-            if tool == .editImage,section == .crop { setCrop(EditRect(x:0,y:0,width:workSize.width,height:workSize.height)) }
             try checkGeneration(generation,token:token);readyToApply=true
             stableOptions=options;history=[]
         } catch {

@@ -64,11 +64,16 @@ extension ToolEditor {
         return data
     }
 
+    /// No crop: the whole photo is kept, at its natural size.
+    func clearCrop() {
+        options.crop=nil;width=naturalSize.width;height=naturalSize.height
+    }
     func openSection(_ next:PhotoSection?) {
         if section == .crop,next != .crop,fullCrop { options.crop=nil }
         canvasSelection=nil
         section=next
-        if next == .crop,options.crop == nil { aspect="Free";setCrop(EditRect(x:0,y:0,width:workSize.width,height:workSize.height)) }
+        // Nothing is selected at first: you drag on the photo to choose the area to keep.
+        if next == .crop,fullCrop { aspect="Free";clearCrop() }
         if next == .crop { previewZoom=1 }
     }
 

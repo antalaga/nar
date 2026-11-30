@@ -91,6 +91,8 @@ extension ToolEditor {
     var canFlipRatio:Bool { !["Free","Original","1:1"].contains(aspect) }
     func applyAspect() {
         guard let ratio=cropAspectRatio else { return }
+        // Before the first selection, the shape only guides the drag.
+        if photoEditor,options.crop == nil || fullCrop { return }
         let w=min(workSize.width,workSize.height*ratio),h=w/ratio
         setCrop(EditRect(x:(workSize.width-w)/2,y:(workSize.height-h)/2,width:w,height:h))
     }
@@ -121,7 +123,8 @@ extension ToolEditor {
                     if let crop=options.crop { HStack { number("X",value:Binding(get:{Int(crop.x)},set:{options.crop?.x=Double($0)}));number("Y",value:Binding(get:{Int(crop.y)},set:{options.crop?.y=Double($0)})) } }
                 }
             }
-            if photoEditor,!fullCrop { Button { aspect="Free";setCrop(EditRect(x:0,y:0,width:workSize.width,height:workSize.height)) } label:{ LText("Keep the whole photo") } }
+            if photoEditor,options.crop == nil { LText("Drag on the photo to choose the area to keep. Then drag an edge or corner to adjust it. Double-click inside to zoom in.").font(.system(size:11)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true) }
+            if photoEditor,!fullCrop { Button { aspect="Free";clearCrop();previewZoom=1 } label:{ LText("Keep the whole photo") } }
             if tool == .cropImage { LText("Drag inside the frame to move it. Hold Shift to keep the shape. Return saves.").font(.system(size:11)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true) }
         }
     }
