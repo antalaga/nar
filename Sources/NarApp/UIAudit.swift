@@ -7,7 +7,7 @@ import NarUpdates
 struct UIAuditOptions {
     static let scenes=["download","settings.general","settings.shortcuts","settings.formats","wheel.pdf-multiple","editor.crop-image","editor.annotate-image","editor.frame-image"]
     var output:URL
-    static let supportedScenes=scenes+["pdf.password"]+photoScenes+videoScenes+["editor.audio","player","player.song","player.single"]
+    static let supportedScenes=scenes+["pdf.password"]+photoScenes+videoScenes+["editor.audio","setup.tools","welcome.done"]
     /// Review scenes for the photo tools; run them with --scenes.
     static let photoScenes=["editor.edit-image","editor.redact-image","editor.compress-image","editor.metadata-image","reader.text"]
     /// Review scenes for the video tools. They need ffmpeg to make the sample video.
@@ -152,6 +152,8 @@ struct UIAuditError:LocalizedError { let message:String;init(_ message:String){s
         case "pdf.password":
             let model=PDFUnlockModel();_ = try? model.open(fixtures["protected"]!)
             view=AnyView(PDFUnlockView(model:model,busy:false,onUnlock:{}).padding(24).frame(maxWidth:.infinity,maxHeight:.infinity).background(NarPalette.canvas).tint(.nar).buttonStyle(NarButtonStyle(.secondary,compact:true)));size=NSSize(width:480,height:220)
+        case "setup.tools":view=AnyView(ToolSetupView(model:ToolSetupModel()));size=NSSize(width:600,height:720)
+        case "welcome.done":view=AnyView(WelcomeView(onDone:{},onClose:{},onMinimize:{},startPage:5));size=NSSize(width:760,height:520)
         case "download":view=AnyView(WebDownloadView(model:WebDownloadModel(state:state),state:state));size=NSSize(width:660,height:640)
         case "settings.general","settings.shortcuts","settings.formats":
             state.settingsSection=scene=="settings.formats" ? .formats:scene=="settings.shortcuts" ? .shortcuts:.general
@@ -167,15 +169,6 @@ struct UIAuditError:LocalizedError { let message:String;init(_ message:String){s
             guard let video=fixtures["video"],let tool=ToolKind(rawValue:String(name.dropFirst("editor.video-".count))) else { throw UIAuditError("The video fixture needs ffmpeg") }
             state.inputs=[video]
             view=AnyView(ToolEditor(state:state,tool:tool));size=NSSize(width:1000,height:760)
-        case "player":
-            let files=[fixtures["image"],fixtures["video"],fixtures["audio"]].compactMap { $0 }
-            view=AnyView(MediaPlayerView(model:PlayerModel(items:MediaPlaylist.items(from:files))));size=NSSize(width:1000,height:640)
-        case "player.single":
-            let files=[fixtures["image"]].compactMap { $0 }
-            view=AnyView(MediaPlayerView(model:PlayerModel(items:MediaPlaylist.items(from:files))));size=NSSize(width:1000,height:640)
-        case "player.song":
-            let files=[fixtures["audio"],fixtures["image"],fixtures["video"]].compactMap { $0 }
-            view=AnyView(MediaPlayerView(model:PlayerModel(items:MediaPlaylist.items(from:files),visual:1),openList:true));size=NSSize(width:1100,height:640)
         case "editor.audio":
             guard let sound=fixtures["audio"] else { throw UIAuditError("The audio fixture needs ffmpeg") }
             state.inputs=[sound]

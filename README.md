@@ -2,7 +2,7 @@
 <h1 align="center">Nar</h1>
 <p align="center">Your files, a little sweeter.</p>
 
-Nar is a native macOS app for converting and editing files. Drag files from Finder onto the wheel to convert them. It handles image, PDF, audio and video conversion, crop and annotation, QR reading and public web-media downloads. "Nar" is the Turkish word for pomegranate. It is a menu-bar app, so it has no Dock icon.
+Nar is a native macOS app for converting and editing files. Drag files from Finder onto the wheel to convert them. It handles image, PDF, audio and video conversion, crop and annotation, QR reading and public web-media downloads. The wheel's **Open** action plays photos, videos and music in [Narplayer](https://github.com/antalaga/narplayer), a separate player app that Nar installs for you. "Nar" is the Turkish word for pomegranate. It is a menu-bar app, so it has no Dock icon.
 
 - **Updates are off.** The build has no update feed and no update key, so Nar never contacts a server to update itself.
 - **Language:** English.
@@ -18,7 +18,9 @@ swift test --filter NarUpdatesTests
 scripts/build-app.sh release
 ```
 
-The app is written to `build/Nar.app`. It uses an ad-hoc signature, so macOS may ask you to approve the first launch. To install it, copy it to `/Applications`. On first launch, **Finish setup → Download missing tools** installs the large media and Office runtimes from their own upstream sources. Core image and PDF features work without them. Exact versions and hashes are listed in [docs/dependencies.md](docs/dependencies.md).
+The build also builds Narplayer from `../Narplayer` (set `NARPLAYER_SOURCE` for another checkout) and puts a copy inside Nar. Without that checkout, Nar is built without Narplayer.
+
+The app is written to `build/Nar.app`. It uses an ad-hoc signature, so macOS may ask you to approve the first launch. To install it, copy it to `/Applications`. On first launch, the Welcome page offers to install Narplayer (also in **Set up tools**). The wheel shows **Open** only when Narplayer is installed. **Finish setup → Download missing tools** installs the large media and Office runtimes from their own upstream sources. Core image and PDF features work without them. Exact versions and hashes are listed in [docs/dependencies.md](docs/dependencies.md).
 
 Some tests in `NarCoreTests` need those external tools (LibreOffice, ffmpeg encoders) and fail without them.
 

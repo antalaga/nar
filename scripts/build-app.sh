@@ -93,6 +93,19 @@ ditto Resources/Sounds "$application/Contents/Resources/Sounds"
 cp Resources/PagesInterop.js "$application/Contents/Resources/PagesInterop.js"
 cp Resources/PDFLib.js Resources/PDFInterop.js "$application/Contents/Resources/"
 if [[ -f Resources/NarIcon.icns ]]; then cp Resources/NarIcon.icns "$application/Contents/Resources/NarIcon.icns"; fi
+# Narplayer (github.com/antalaga/narplayer) is Nar's media player, a separate app. Nar carries a zip of it
+# and installs it from the Welcome page or Set up tools. NARPLAYER_SOURCE is its checkout (default ../Narplayer).
+narplayer_source=${NARPLAYER_SOURCE:-"$PWD/../Narplayer"}
+rm -f "$application/Contents/Resources/Narplayer.zip"
+if [[ -x "$narplayer_source/scripts/build-app.sh" ]]; then
+  narplayer_stage=$(mktemp -d)
+  NARPLAYER_APP_OUTPUT="$narplayer_stage/Narplayer.app" "$narplayer_source/scripts/build-app.sh" "$configuration" >/dev/null
+  ditto -c -k --keepParent "$narplayer_stage/Narplayer.app" "$application/Contents/Resources/Narplayer.zip"
+  plutil -replace NarplayerBundledVersion -string "$(plutil -extract CFBundleVersion raw -o - "$narplayer_stage/Narplayer.app/Contents/Info.plist")" "$application/Contents/Info.plist"
+  rm -rf "$narplayer_stage"
+else
+  print -u2 "Narplayer was not found at $narplayer_source. Nar is built without it; set NARPLAYER_SOURCE to include it."
+fi
 sparkle_embedded="$application/Contents/Frameworks/Sparkle.framework/Versions/B"
 # Sign inside out. The downloader's sandbox entitlements must be retained.
 codesign "${nar_signing_flags[@]}" "$sparkle_embedded/XPCServices/Installer.xpc"

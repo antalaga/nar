@@ -197,7 +197,7 @@ struct SettingsRoot:View {
         registerDownloadShortcut()
         NotificationCenter.default.publisher(for:.showWelcome).sink { [weak self] _ in self?.showWelcome() }.store(in:&updateObservations)
         state.onShowTool = { [weak self] tool in self?.showTool(tool) }
-        state.onPlay = { [weak self] urls in self?.showPlayer(urls) }
+        state.onPlay = { [weak self] urls in Narplayer.open(urls) { self?.state.error=$0 } }
         state.onEPUBOptions = { [weak self] in guard let self else { return };let window=self.makeWindow(title:"Convert to EPUB",size:NSSize(width:530,height:390),view:EPUBOptionsView(state:self.state,inputs:self.state.inputs));self.state.retainToolWindow(window);window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true) }
         state.onJobStarted = { [weak self] in self?.successToast.dismiss();self?.showProgress() }
         state.onSuccess = { [weak self] notice in self?.progressToast.dismiss();self?.successToast.show(notice) }
@@ -206,12 +206,6 @@ struct SettingsRoot:View {
             if UserDefaults.standard.bool(forKey:"hasCompletedWelcome") { showSettings() } else { showWelcome() }
         }
         UserDefaults.standard.set(true,forKey:"hasOpened")
-        // Self-test for the player: --player-smoke OUT FILE...
-        if let index=CommandLine.arguments.firstIndex(of:"--player-smoke"),index+2<CommandLine.arguments.count {
-            let output=URL(fileURLWithPath:CommandLine.arguments[index+1])
-            showPlayer(CommandLine.arguments[(index+2)...].map { URL(fileURLWithPath:$0) })
-            Task { @MainActor in await PlayerProbe.run(output:output) }
-        }
         // Self-test for the Settings window size: --settings-smoke OUT.txt
         if let index=CommandLine.arguments.firstIndex(of:"--settings-smoke"),index+1<CommandLine.arguments.count {
             let output=URL(fileURLWithPath:CommandLine.arguments[index+1])
@@ -342,22 +336,6 @@ struct SettingsRoot:View {
         guard state.working else { return }
         if NSApp.isActive && (state.toolWindows.contains(where:{$0.isVisible && !$0.isMiniaturized}) || downloadWindow?.isVisible == true) { progressToast.dismiss();return }
         progressToast.show(state:state)
-    }
-    /// The player for a mix of photos, videos and sound. A folder plays the media inside it.
-    func showPlayer(_ urls:[URL]) {
-        let items=MediaPlaylist.items(from:urls)
-        guard !items.isEmpty else { state.error="There are no photos, videos or music to play here.";return }
-        let model=PlayerModel(items:items)
-        let window=makeWindow(title:"Nar Player",size:NSSize(width:1100,height:760),view:MediaPlayerView(model:model))
-        // Minimized, it keeps playing. Closed, it stops and lets go of its files.
-        var closing:NSObjectProtocol?
-        closing=NotificationCenter.default.addObserver(forName:NSWindow.willCloseNotification,object:window,queue:.main) { _ in
-            MainActor.assumeIsolated { model.stop();model.stopIndexing() }
-            if let closing { NotificationCenter.default.removeObserver(closing) }
-        }
-        window.appearance=NSAppearance(named:.darkAqua);window.backgroundColor = .black
-        window.collectionBehavior.insert(.fullScreenPrimary);window.contentMinSize=NSSize(width:640,height:420)
-        state.retainToolWindow(window);window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
     }
     func showTool(_ kind:ToolKind) {
         progressToast.dismiss()

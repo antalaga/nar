@@ -7,6 +7,8 @@ struct WelcomeView:View {
     let onDone:()->Void
     let onClose:()->Void
     let onMinimize:()->Void
+    /// The first page shown (the screen audit opens the last one).
+    var startPage=0
     @State private var page=0
     @State private var folderAllowed=false
     @State private var folderError:String?
@@ -47,7 +49,7 @@ struct WelcomeView:View {
         }.frame(width:760,height:520).background(NarPalette.canvas).clipShape(RoundedRectangle(cornerRadius:28,style:.continuous))
             .overlay(RoundedRectangle(cornerRadius:28).strokeBorder(NarPalette.border))
             .tint(.nar).narAnimation(value:page)
-            .onAppear { folderAllowed = !FolderAccessPreferences.grants().isEmpty;readLaunchStatus() }
+            .onAppear { if page != startPage { page=startPage };folderAllowed = !FolderAccessPreferences.grants().isEmpty;readLaunchStatus() }
             .onChange(of:page) { if $0==5 { readLaunchStatus() } }
     }
     @ViewBuilder private var detail:some View {
@@ -65,6 +67,7 @@ struct WelcomeView:View {
             if let folderError { Text(folderError).font(.caption).foregroundStyle(.orange).lineLimit(2) }
         default:
             Text(toolsReady ? "Your tools are ready.":"Download the media and Office tools to convert more file types. You can also do this later in Settings.").font(.system(size:13)).foregroundStyle(.secondary)
+            NarplayerSetupRow(compact:true)
             Toggle("Launch at login",isOn:Binding(get:{launchAtLogin},set:updateLaunch)).toggleStyle(.switch).font(.system(size:12))
             if launchNeedsApproval { Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }.buttonStyle(NarButtonStyle(.secondary,compact:true)) }
             if let launchError { Text(launchError).font(.caption).foregroundStyle(.orange).lineLimit(2) }

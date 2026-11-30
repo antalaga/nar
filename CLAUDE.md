@@ -18,4 +18,5 @@ Nar is a native macOS app. Work on branch `main` (the only branch). Remote `orig
 - Ask before installing anything, deleting files, or pushing to GitHub. Ask before each commit unless told to commit and push.
 - The owner chose to remove the license and third-party notice files. Do not add them back unless the owner asks. (They remain in git history.)
 - Updates are off on purpose: do not add an update feed or key to `Resources/Info.plist`.
+- The media player is the separate app Narplayer (`../Narplayer`, repo `antalaga/narplayer`). Nar has no player of its own. The wheel's Open action opens files in Narplayer (`Sources/NarApp/Narplayer.swift`). `scripts/build-app.sh` embeds a zip of Narplayer; Nar installs it from Welcome or Set up tools. Player changes go in the Narplayer repo.
 - `build/Nar.app` is the build output. `/Applications/Nar.app` is a copy: copy again after a new build, only when the owner asks.

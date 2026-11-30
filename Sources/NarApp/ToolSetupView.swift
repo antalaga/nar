@@ -19,6 +19,7 @@ import NarCore
                     group("Office tools", symbol: "doc.text", ready: model.status.officeReady,
                           detail: "Convert Office documents. About 285 MB to download, about 1 GB installed.",
                           button: "Download office tools", id: "SetupOffice", action: { model.install(.office) })
+                    GroupBox { NarplayerSetupRow().padding(10).frame(maxWidth: .infinity, alignment: .leading) }
                     Link("Versions and licenses", destination: URL(string: "https://github.com/antalaga/nar/blob/nar-custom/docs/dependencies.md")!).font(.callout)
                 }.padding(28)
             }
