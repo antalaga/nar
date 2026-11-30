@@ -63,10 +63,36 @@ import NarCore
         for _ in 0..<50 { if model.info.count >= model.navigator.items.count { break };await sleep(0.1) }
         log.append("details "+model.details(0).replacingOccurrences(of:"\n",with:" | "))
         try? FileManager.default.removeItem(at:folder)
+        // Zoom: the layer of the photo (and the video) really scales, panning stays inside the edges, and 0 resets.
+        func views(_ view:NSView)->[NSView] { [view]+view.subviews.flatMap(views) }
+        if let window=NSApp.windows.first(where:{ $0.isVisible && $0.title.contains("Player") }) {
+            for kind in [PlayItem.Kind.photo,.video] {
+                guard let index=model.navigator.items.firstIndex(where:{ $0.kind == kind }) else { continue }
+                model.jump(to:index);_=await state()
+                model.zoomStep(2);await sleep(0.5)
+                let modelScale=model.zoom.scale
+                let layerScale=views(window.contentView!).compactMap { view -> CGFloat? in
+                    guard let layer=view.layer,view is AnimatedImageView.Container || view is VideoLayerView.LayerView else { return nil }
+                    return layer.sublayerTransform.m11
+                }.first ?? 0
+                model.pan(by:CGSize(width:10_000,height:-10_000))
+                let limit=(model.zoom.scale-1)*model.stageFrame.width/2
+                let inside=abs(model.zoom.offset.width-limit)<0.5
+                if kind == .photo,let view=window.contentView,let picture=view.bitmapImageRepForCachingDisplay(in:view.bounds) {
+                    view.cacheDisplay(in:view.bounds,to:picture);try? picture.representation(using:.png,properties:[:])?.write(to:output.appendingPathExtension("zoom.png"))
+                }
+                model.resetZoom(animated:false);await sleep(0.3)
+                log.append("zoom \(kind.rawValue) → model \(String(format:"%.2f",modelScale)) layer \(String(format:"%.2f",layerScale)) pan-limited=\(inside) reset=\(model.zoom.scale == 1 && model.zoom.offset == .zero)")
+            }
+        }
         // Minimized, the player keeps playing and Nar keeps its Dock icon.
         if let window=NSApp.windows.first(where:{ $0.isVisible && $0.title.contains("Player") }) {
             model.jump(to:model.navigator.items.firstIndex { $0.kind == .video } ?? 0)
             _=await state()
+            // A picture of the window while the video plays, with the time row shown.
+            if let view=window.contentView,let picture=view.bitmapImageRepForCachingDisplay(in:view.bounds) {
+                view.cacheDisplay(in:view.bounds,to:picture);try? picture.representation(using:.png,properties:[:])?.write(to:output.appendingPathExtension("png"))
+            }
             window.miniaturize(nil);await sleep(1.5)
             let moving=model.player.map { $0.rate != 0 } ?? false
             log.append("minimized → dock=\(NSApp.activationPolicy() == .regular ? "shown":"hidden") playing=\(moving)")

@@ -26,6 +26,10 @@ import UniformTypeIdentifiers
     @Published var visual:Int { didSet { UserDefaults.standard.set(visual,forKey:"playerVisual") } }
     /// A short note on screen after a jump, such as "+10 s".
     @Published var jumpNote:String?
+    /// Zoom and pan of the photo or video. A new item starts unzoomed.
+    @Published var zoom=ZoomTransform()
+    /// The stage's size and its frame in the window (top-left origin), for zooming at the pointer.
+    var stageFrame=CGRect.zero
     /// Sound level from 0 to 1, and mute. Both are remembered.
     @Published var volume:Float { didSet { player?.volume=volume;UserDefaults.standard.set(volume,forKey:"playerVolume") } }
     @Published var muted:Bool { didSet { player?.isMuted=muted;UserDefaults.standard.set(muted,forKey:"playerMuted") } }
@@ -149,6 +153,38 @@ import UniformTypeIdentifiers
     }
     func nextVisual() { visual=(visual+1) % Self.visuals }
 
+    // MARK: Zoom
+
+    var canZoom:Bool { item?.kind == .photo || item?.kind == .video }
+    /// Zooms by `factor` around `anchor` (a point in the window, top-left origin), or around the middle.
+    /// The point under the anchor stays where it is, so the picture grows toward the pointer.
+    func zoom(by factor:CGFloat,at anchor:CGPoint?=nil,animated:Bool) {
+        guard canZoom,factor.isFinite,factor>0 else { return }
+        let old=zoom.scale,new=min(ZoomTransform.maximum,max(1,old*factor))
+        guard abs(new-old)>0.0001 else { return }
+        let a=anchor.map { CGPoint(x:$0.x-stageFrame.midX,y:$0.y-stageFrame.midY) } ?? .zero
+        let ratio=new/old
+        var next=ZoomTransform(scale:new,offset:CGSize(width:a.x-(a.x-zoom.offset.width)*ratio,height:a.y-(a.y-zoom.offset.height)*ratio),animated:animated)
+        next.clamp(to:stageFrame.size)
+        zoom=next
+        showNote("\(Int((new*100).rounded())) %")
+    }
+    func zoomStep(_ steps:Int) { zoom(by:pow(1.25,CGFloat(steps)),animated:true) }
+    func resetZoom(animated:Bool=true) {
+        guard zoom.scale != 1 || zoom.offset != .zero else { return }
+        zoom=ZoomTransform(scale:1,offset:.zero,animated:animated);showNote("100 %")
+    }
+    /// Moves a zoomed picture. `delta` is in points, y down.
+    func pan(by delta:CGSize) {
+        guard zoom.scale>1 else { return }
+        var next=ZoomTransform(scale:zoom.scale,offset:CGSize(width:zoom.offset.width+delta.width,height:zoom.offset.height+delta.height),animated:false)
+        next.clamp(to:stageFrame.size);zoom=next
+    }
+    func showNote(_ text:String) {
+        jumpNote=text
+        noteTask?.cancel();noteTask=Task { try? await Task.sleep(nanoseconds:900_000_000);if !Task.isCancelled { jumpNote=nil } }
+    }
+
     /// Shows the current item in the view that fits its kind.
     func load() {
         stop()
@@ -156,6 +192,7 @@ import UniformTypeIdentifiers
         let current=UUID();generation=current
         let cancel=CancellationToken();token=cancel
         title=item.url.deletingPathExtension().lastPathComponent;artist="";artwork=nil;failure=nil;time=0;duration=0;peaks=[]
+        zoom=ZoomTransform()
         switch item.kind {
         case .photo:
             let url=item.url
@@ -224,6 +261,7 @@ struct MediaPlayerView:View {
     @StateObject var model:PlayerModel
     @State private var controlsShown=true
     @State private var overControls=false
+    @State private var dragSoFar=CGSize.zero
     @State private var hideTask:Task<Void,Never>?
     /// The list stays as it was left: open or closed, and its width.
     @State private var listShown=UserDefaults.standard.bool(forKey:"playerListShown")
@@ -242,8 +280,14 @@ struct MediaPlayerView:View {
             ZStack {
                 Color.black
                 content.contentShape(Rectangle())
+                    .background(GeometryReader { proxy in Color.clear.onAppear { model.stageFrame=proxy.frame(in:.global) }.onChange(of:proxy.frame(in:.global)) { model.stageFrame=$0 } })
                     .onTapGesture(count:2) { NSApp.keyWindow?.toggleFullScreen(nil) }
                     .onTapGesture(count:1) { NSApp.keyWindow?.makeFirstResponder(nil);if model.item?.kind == .audio { model.nextVisual() } }
+                    // A zoomed picture follows a drag.
+                    .gesture(DragGesture(minimumDistance:2).onChanged { drag in
+                        let step=CGSize(width:drag.translation.width-dragSoFar.width,height:drag.translation.height-dragSoFar.height)
+                        dragSoFar=drag.translation;model.pan(by:step)
+                    }.onEnded { _ in dragSoFar = .zero },including:model.zoom.scale>1 ? .all:.subviews)
                 if model.preparing { ProgressView().controlSize(.large).tint(.white) }
                 if let failure=model.failure {
                     VStack(spacing:8) { Image(systemName:"exclamationmark.triangle").font(.system(size:30));Text(verbatim:failure).font(.system(size:13)) }.foregroundStyle(.white.opacity(0.8))
@@ -259,7 +303,7 @@ struct MediaPlayerView:View {
         .environment(\.colorScheme,.dark)
         .animation(.easeOut(duration:0.18),value:listShown)
         .onContinuousHover { _ in showControls() }
-        .background(PlayerKeys(onKey:{ handle($0) },onScroll:{ step in
+        .background(PlayerKeys(onKey:{ handle($0) },onZoomEvent:{ event,anchor in zoomEvent(event,anchor:anchor) },onScroll:{ step in
             guard !pointerInList else { return false }
             showControls();if step>0 { model.next() } else { model.previous() };return true
         }))
@@ -271,10 +315,10 @@ struct MediaPlayerView:View {
     @ViewBuilder var content:some View {
         switch model.item?.kind {
         case .photo?:
-            if let image=model.image { AnimatedImageView(image:image) } else { Color.clear }
+            if let image=model.image { AnimatedImageView(image:image,zoom:model.zoom) } else { Color.clear }
         case .video?:
             if let player=model.player {
-                VideoLayerView(player:player,onTime:{ model.time=$0 },onPlayback:{ model.playing=$0 }).id(ObjectIdentifier(player))
+                VideoLayerView(player:player,onTime:{ model.time=$0 },onPlayback:{ model.playing=$0 },zoom:model.zoom).id(ObjectIdentifier(player))
             } else { Color.clear }
         case .audio?:
             ZStack {
@@ -292,12 +336,12 @@ struct MediaPlayerView:View {
         // A button with nothing to do is greyed out and does not react: one item has no previous or next,
         // and shuffle needs at least three items to change the order.
         let count=model.navigator.place.count,canStep=count>1,canShuffle=count>2
-        return VStack(spacing:2) {
-            HStack(spacing:8) {
-                Text(verbatim:clock(model.time)).frame(minWidth:34,alignment:.trailing)
-                Slider(value:Binding(get:{ min(model.time,model.duration) },set:{ model.seek($0) }),in:0...max(0.1,model.duration)).controlSize(.mini)
-                Text(verbatim:clock(model.duration)).frame(minWidth:34,alignment:.leading)
-            }.font(.system(size:10,weight:.medium).monospacedDigit()).foregroundStyle(.white.opacity(0.7)).frame(height:12)
+        return VStack(spacing:4) {
+            HStack(spacing:10) {
+                Text(verbatim:clock(model.time)).frame(minWidth:40,alignment:.trailing)
+                Slider(value:Binding(get:{ min(model.time,model.duration) },set:{ model.seek($0) }),in:0...max(0.1,model.duration)).controlSize(.regular)
+                Text(verbatim:clock(model.duration)).frame(minWidth:40,alignment:.leading)
+            }.font(.system(size:12,weight:.semibold).monospacedDigit()).foregroundStyle(.white.opacity(0.8)).frame(height:22).padding(.horizontal,6)
                 .opacity(timed ? 1:0).allowsHitTesting(timed).accessibilityHidden(!timed)
             HStack(spacing:0) {
                 HStack(spacing:6) {
@@ -319,7 +363,7 @@ struct MediaPlayerView:View {
                 }.frame(maxWidth:.infinity,alignment:.trailing)
             }.buttonStyle(PlayerButtonStyle())
         }
-        .padding(.horizontal,12).padding(.top,5).padding(.bottom,4)
+        .padding(.horizontal,12).padding(.top,10).padding(.bottom,6)
         .background(Material.ultraThin.opacity(0.5),in:RoundedRectangle(cornerRadius:18,style:.continuous))
         .background(Color.black.opacity(0.1),in:RoundedRectangle(cornerRadius:18,style:.continuous))
         .overlay(RoundedRectangle(cornerRadius:18,style:.continuous).strokeBorder(Color.white.opacity(0.12),lineWidth:0.5))
@@ -441,9 +485,32 @@ struct MediaPlayerView:View {
         // is on it or the list or the volume is open. Moving the pointer brings it back.
         hideTask=Task { try? await Task.sleep(nanoseconds:2_800_000_000);guard !Task.isCancelled,!overControls,!listShown,!volumeShown else { return };controlsShown=false }
     }
+    /// Pinch, ⌘ or ⌥ + scroll: zoom at the pointer. Scrolling a zoomed picture moves it.
+    func zoomEvent(_ event:NSEvent,anchor:CGPoint)->Bool {
+        guard model.canZoom,!pointerInList else { return false }
+        switch event.type {
+        case .magnify:
+            model.zoom(by:1+event.magnification,at:anchor,animated:false);return true
+        case .scrollWheel:
+            let precise=event.hasPreciseScrollingDeltas
+            if !event.modifierFlags.intersection([.command,.option]).isEmpty {
+                let dy=event.scrollingDeltaY
+                guard dy != 0 else { return true }
+                // A trackpad zooms smoothly with the fingers; a mouse wheel glides one step per notch.
+                model.zoom(by:precise ? exp(dy*0.01):(dy>0 ? 1.15:1/1.15),at:anchor,animated:!precise);return true
+            }
+            guard model.zoom.scale>1 else { return false }
+            let factor:CGFloat=precise ? 1:12
+            model.pan(by:CGSize(width:event.scrollingDeltaX*factor,height:event.scrollingDeltaY*factor));return true
+        default: return false
+        }
+    }
     func handle(_ key:PlayerKeys.Key)->Bool {
         showControls()
         switch key {
+        case .zoomIn: model.zoomStep(1)
+        case .zoomOut: model.zoomStep(-1)
+        case .zoomReset: model.resetZoom()
         case .next: model.next()
         case .previous: model.previous()
         case .play: model.togglePlay()
@@ -481,23 +548,77 @@ struct PlaylistThumbnail:View {
 /// A photo fitted to the window. A GIF keeps moving.
 struct AnimatedImageView:NSViewRepresentable {
     let image:NSImage
-    func makeNSView(context:Context)->NSImageView {
-        let view=NSImageView();view.imageScaling = .scaleProportionallyUpOrDown;view.animates=true
-        view.setContentCompressionResistancePriority(.defaultLow,for:.horizontal);view.setContentCompressionResistancePriority(.defaultLow,for:.vertical)
-        view.image=image;return view
+    var zoom=ZoomTransform()
+    /// The image view sits in a container whose layer does the zoom, so a GIF keeps moving while zoomed.
+    final class Container:NSView {
+        let imageView=NSImageView()
+        var zoom=ZoomTransform() { didSet { if oldValue != zoom { zoom.apply(to:layer,bounds:bounds) } } }
+        override init(frame:NSRect) {
+            super.init(frame:frame);wantsLayer=true;layer?.masksToBounds=true
+            imageView.imageScaling = .scaleProportionallyUpOrDown;imageView.animates=true;imageView.autoresizingMask=[.width,.height];imageView.frame=bounds
+            addSubview(imageView)
+        }
+        required init?(coder:NSCoder) { fatalError() }
+        override func layout() { super.layout();var still=zoom;still.animated=false;still.apply(to:layer,bounds:bounds) }
+        override func hitTest(_ point:NSPoint)->NSView? { nil }
     }
-    func updateNSView(_ view:NSImageView,context:Context) { if view.image !== image { view.image=image } }
+    func makeNSView(context:Context)->Container {
+        let view=Container();view.setContentCompressionResistancePriority(.defaultLow,for:.horizontal);view.setContentCompressionResistancePriority(.defaultLow,for:.vertical)
+        view.imageView.image=image;return view
+    }
+    func updateNSView(_ view:Container,context:Context) { if view.imageView.image !== image { view.imageView.image=image };view.zoom=zoom }
+}
+
+/// Zoom and pan as a layer transform. The scale is about the middle of the view; the offset is in points, y down.
+struct ZoomTransform:Equatable {
+    static let maximum:CGFloat=8
+    var scale:CGFloat=1
+    var offset=CGSize.zero
+    var animated=false
+    /// Keeps the picture covering the view: it cannot be pushed past its edges.
+    mutating func clamp(to size:CGSize) {
+        let x=max(0,(scale-1)*size.width/2),y=max(0,(scale-1)*size.height/2)
+        offset=CGSize(width:min(x,max(-x,offset.width)),height:min(y,max(-y,offset.height)))
+        if scale <= 1.0001 { scale=1;offset = .zero }
+    }
+    func matrix(bounds:CGRect,anchorPoint:CGPoint,flipped:Bool)->CATransform3D {
+        let a=CGPoint(x:anchorPoint.x*bounds.width,y:anchorPoint.y*bounds.height)
+        let d=CGPoint(x:bounds.midX-a.x,y:bounds.midY-a.y)
+        var m=CATransform3DMakeTranslation(d.x+offset.width,d.y+(flipped ? offset.height:-offset.height),0)
+        m=CATransform3DScale(m,scale,scale,1);return CATransform3DTranslate(m,-d.x,-d.y,0)
+    }
+    /// A view's own layer ignores implicit animation, so a glide is an explicit animation.
+    func apply(to layer:CALayer?,bounds:CGRect) {
+        guard let layer else { return }
+        let target=matrix(bounds:bounds,anchorPoint:layer.anchorPoint,flipped:layer.isGeometryFlipped)
+        CATransaction.begin();CATransaction.setDisableActions(true)
+        if animated {
+            let glide=CABasicAnimation(keyPath:"sublayerTransform")
+            glide.fromValue=NSValue(caTransform3D:layer.presentation()?.sublayerTransform ?? layer.sublayerTransform)
+            glide.toValue=NSValue(caTransform3D:target);glide.duration=0.22;glide.timingFunction=CAMediaTimingFunction(name:.easeOut)
+            layer.add(glide,forKey:"zoom")
+        } else { layer.removeAnimation(forKey:"zoom") }
+        layer.sublayerTransform=target
+        CATransaction.commit()
+    }
 }
 
 /// The player's keys and the mouse wheel. → or scroll down: next. ← or scroll up: previous.
 /// Space: play or pause. ↑ ↓: jump forward or back. F: full screen. Esc: leave full screen or close.
 struct PlayerKeys:NSViewRepresentable {
-    enum Key { case next,previous,play,forward,back,fullScreen,close }
+    enum Key { case next,previous,play,forward,back,fullScreen,close,zoomIn,zoomOut,zoomReset }
     let onKey:(Key)->Bool
+    /// Pinch and scroll events for zooming, with the pointer in window points (top-left origin).
+    var onZoomEvent:(NSEvent,CGPoint)->Bool = { _,_ in false }
     var onScroll:(Int)->Bool = { _ in false }
     final class KeyView:NSView {
         var onKey:((Key)->Bool)?
+        var onZoomEvent:((NSEvent,CGPoint)->Bool)?
         var onScroll:((Int)->Bool)?
+        private func anchor(_ event:NSEvent,in window:NSWindow)->CGPoint {
+            let height=window.contentView?.bounds.height ?? 0
+            return CGPoint(x:event.locationInWindow.x,y:height-event.locationInWindow.y)
+        }
         private var monitors:[Any]=[]
         private var stepper=ScrollStepper(pointsPerStep:60,minimumInterval:0.25)
         override func hitTest(_ point:NSPoint)->NSView? { nil }
@@ -506,8 +627,14 @@ struct PlayerKeys:NSViewRepresentable {
             monitors.forEach(NSEvent.removeMonitor);monitors=[]
             guard window != nil else { return }
             if let keys=NSEvent.addLocalMonitorForEvents(matching:.keyDown,handler:{ [weak self] event in
-                guard let self,let window=self.window,event.window === window,window.isKeyWindow,
-                      event.modifierFlags.intersection([.command,.control,.option]).isEmpty else { return event }
+                guard let self,let window=self.window,event.window === window,window.isKeyWindow else { return event }
+                // + − 0 (also with ⌘, and on the keypad) zoom in, out, and back to the whole picture.
+                if !(window.firstResponder is NSTextView),event.modifierFlags.intersection([.control,.option]).isEmpty {
+                    let zoomKey:Key?
+                    switch event.keyCode { case 24,69:zoomKey = .zoomIn;case 27,78:zoomKey = .zoomOut;case 29,82:zoomKey = .zoomReset;default:zoomKey=nil }
+                    if let zoomKey,self.onKey?(zoomKey) == true { return nil }
+                }
+                guard event.modifierFlags.intersection([.command,.control,.option]).isEmpty else { return event }
                 // While the search field has the cursor, keys type. Esc leaves the field.
                 if window.firstResponder is NSTextView {
                     if event.keyCode == 53 { window.makeFirstResponder(nil);return nil }
@@ -527,8 +654,13 @@ struct PlayerKeys:NSViewRepresentable {
                 guard let key,self.onKey?(key) == true else { return event }
                 return nil
             }) { monitors.append(keys) }
+            if let pinch=NSEvent.addLocalMonitorForEvents(matching:.magnify,handler:{ [weak self] event in
+                guard let self,let window=self.window,event.window === window else { return event }
+                return self.onZoomEvent?(event,self.anchor(event,in:window)) == true ? nil:event
+            }) { monitors.append(pinch) }
             if let wheel=NSEvent.addLocalMonitorForEvents(matching:.scrollWheel,handler:{ [weak self] event in
                 guard let self,let window=self.window,event.window === window else { return event }
+                if self.onZoomEvent?(event,self.anchor(event,in:window)) == true { self.stepper.reset();return nil }
                 let step=self.stepper.step(deltaY:Double(event.scrollingDeltaY),precise:event.hasPreciseScrollingDeltas,momentum:!event.momentumPhase.isEmpty,time:event.timestamp)
                 guard step != 0 else { return event }
                 return self.onScroll?(step) == true ? nil:event
@@ -536,8 +668,8 @@ struct PlayerKeys:NSViewRepresentable {
         }
         deinit { monitors.forEach(NSEvent.removeMonitor) }
     }
-    func makeNSView(context:Context)->KeyView { let view=KeyView();view.onKey=onKey;view.onScroll=onScroll;return view }
-    func updateNSView(_ view:KeyView,context:Context) { view.onKey=onKey;view.onScroll=onScroll }
+    func makeNSView(context:Context)->KeyView { let view=KeyView();view.onKey=onKey;view.onZoomEvent=onZoomEvent;view.onScroll=onScroll;return view }
+    func updateNSView(_ view:KeyView,context:Context) { view.onKey=onKey;view.onZoomEvent=onZoomEvent;view.onScroll=onScroll }
 }
 
 /// The details of one playlist file.

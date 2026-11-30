@@ -12,13 +12,16 @@ struct VideoLayerView:NSViewRepresentable {
     var flip=false
     var onTime:(Double)->Void = {_ in}
     var onPlayback:(Bool)->Void = {_ in}
+    /// The player's zoom and pan (the editors leave it at none).
+    var zoom=ZoomTransform()
     final class LayerView:NSView {
         let playerLayer=AVPlayerLayer()
+        var zoom=ZoomTransform() { didSet { if oldValue != zoom { zoom.apply(to:layer,bounds:bounds) } } }
         var rotation=0 { didSet { if oldValue != rotation { needsLayout=true } } }
         var flip=false { didSet { if oldValue != flip { needsLayout=true } } }
         override init(frame:NSRect) {
             super.init(frame:frame)
-            wantsLayer=true;layer=CALayer();layer?.backgroundColor=NSColor.black.cgColor
+            wantsLayer=true;layer=CALayer();layer?.backgroundColor=NSColor.black.cgColor;layer?.masksToBounds=true
             playerLayer.videoGravity = .resizeAspect;layer?.addSublayer(playerLayer)
         }
         required init?(coder:NSCoder) { fatalError() }
@@ -34,6 +37,7 @@ struct VideoLayerView:NSViewRepresentable {
             if flip { transform=CATransform3DScale(transform,-1,1,1) }
             playerLayer.transform=transform
             CATransaction.commit()
+            if zoom.scale != 1 || zoom.offset != .zero { var still=zoom;still.animated=false;still.apply(to:layer,bounds:bounds) }
         }
     }
     func makeCoordinator()->PlayerView.Coordinator { PlayerView.Coordinator() }
@@ -44,7 +48,7 @@ struct VideoLayerView:NSViewRepresentable {
     }
     func updateNSView(_ view:LayerView,context:Context) {
         if view.playerLayer.player !== player { view.playerLayer.player=player }
-        view.rotation=rotation;view.flip=flip
+        view.rotation=rotation;view.flip=flip;view.zoom=zoom
         context.coordinator.observe(player,onTime:onTime,onPlayback:onPlayback)
     }
     static func dismantleNSView(_ view:LayerView,coordinator:PlayerView.Coordinator) { coordinator.stopObserving();view.playerLayer.player=nil }
