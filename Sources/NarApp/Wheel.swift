@@ -43,8 +43,8 @@ struct WheelItem {
         } else { switch mode {
         case .convert: items=FeatureCatalog.formats(for:inputs).map{WheelItem(title:$0 == "gz" ? "GZIP":$0.uppercased(),operation:.convert($0))}
         case .tools: items=WheelMenus.tools(for:inputs).map{WheelItem(title:FeatureCatalog.toolNames[$0] ?? $0.title,symbol:FeatureCatalog.toolSymbols[$0],operation:.tool($0))}
-        // Play shows only when there is something to play.
-        case .actions: items=FileAction.allCases.filter { $0 != .play || MediaPlaylist.containsMedia(inputs) }.map{WheelItem(title:$0.title,symbol:$0.symbol,action:$0)}
+        // Open shows only when there is a photo, video or song to show.
+        case .actions: items=FileAction.allCases.filter { $0 != .open || MediaPlaylist.containsMedia(inputs) }.map{WheelItem(title:$0.title,symbol:$0.symbol,action:$0)}
         } }
         let exists=panel?.isVisible ?? false
         let desiredSize=CGFloat(320*UserDefaults.standard.double(forKey:"wheelScale"))

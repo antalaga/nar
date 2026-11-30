@@ -5,31 +5,39 @@ import QuickLookThumbnailing
 import UniformTypeIdentifiers
 
 enum FloatShelfEdge:String,CaseIterable { case top,right,bottom,left }
-enum FloatShelfViewMode:Int { case icons,list }
 
+/// Float: a small panel that holds files so they can be dragged into any app later. The files stay where they are.
+/// Open, it is a panel: a top bar to move it, the file list, and buttons. Minimized, it is a small card:
+/// a click opens it, a drag carries all files, and the dotted grip moves it.
 @MainActor final class FloatShelfController:NSWindowController,NSWindowDelegate,NSCollectionViewDataSource,NSCollectionViewDelegate,@preconcurrency QLPreviewPanelDataSource,@preconcurrency QLPreviewPanelDelegate,NSMenuItemValidation,NSMenuDelegate {
     var onClose:(()->Void)?
-    private(set) var isExpanded=false
-    private(set) var viewMode:FloatShelfViewMode = .icons
+    private(set) var isExpanded=true
     private(set) var attachedEdge:FloatShelfEdge?
     var urls:[URL] { items.map(\.url) }
     var selectedURLs:[URL] { selectedIndices.map{items[$0].url} }
+    static let panelWidth:CGFloat=300,cardSize=NSSize(width:150,height:64)
+    static let rowHeight:CGFloat=46,headerHeight:CGFloat=42,footerHeight:CGFloat=112
 
     private var items:[ShelfFile]=[]
     private let surface=ShelfDropSurface()
     private let header=ShelfMoveHeader()
+    private let titleLabel=NSTextField(labelWithString:"")
+    private let minimizeButton=NSButton()
+    private let closeButton=NSButton()
+    private let separator=NSBox()
     private let collection=ShelfCollectionView()
     private let scroll=NSScrollView()
     private let flow=ShelfColumnLayout()
-    private let statusLabel=NSTextField(labelWithString:"")
-    private let collapseButton=NSButton()
-    private let pinButton=NSButton()
-    private let carryGrip=ShelfCarryGrip()
+    private let footer=NSStackView()
+    private let hintLabel=NSTextField(labelWithString:"")
+    private let dragAll=ShelfDragAll()
+    private var airDropButton:NSButton!
+    private var shareButton:NSButton!
+    private var finderButton:NSButton!
+    private var removeButton:NSButton!
+    private var clearButton:NSButton!
+    private let card=ShelfCard()
     private let glass=ShelfBackdrop()
-    private var hoverTask:Task<Void,Never>?
-    private var interacting=false
-    private var headerHeight:NSLayoutConstraint!
-    private var statusHeight:NSLayoutConstraint!
     private var isAdjustingFrame=false
     private let filePreview=FilePreview()
     private var previewItems:[ShelfPreviewItem]=[]
@@ -43,22 +51,24 @@ enum FloatShelfViewMode:Int { case icons,list }
     private var actionURLs:[URL] { selectedURLs.isEmpty ? urls:selectedURLs }
 
     init(urls:[URL]) {
-        let panel=ShelfPanel(contentRect:NSRect(origin:.zero,size:NSSize(width:112,height:136)),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+        let panel=ShelfPanel(contentRect:NSRect(origin:.zero,size:NSSize(width:Self.panelWidth,height:300)),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         super.init(window:panel)
         panel.setAccessibilityRole(.window);panel.setAccessibilitySubrole(.standardWindow)
         panel.title="Float";panel.level = .floating;panel.isFloatingPanel=true;panel.hidesOnDeactivate=false;panel.becomesKeyOnlyIfNeeded=false
-        panel.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary];panel.isReleasedWhenClosed=false;panel.isOpaque=false;panel.backgroundColor = .clear;panel.hasShadow=false;panel.minSize=NSSize(width:112,height:136)
+        panel.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary];panel.isReleasedWhenClosed=false;panel.isOpaque=false;panel.backgroundColor = .clear;panel.hasShadow=true
+        panel.minSize=Self.cardSize
         panel.delegate=self;panel.contentView=surface
         buildContent();append(urls)
         let pointer=NSEvent.mouseLocation,visible=(NSScreen.screens.first{$0.frame.contains(pointer)} ?? NSScreen.main)?.visibleFrame ?? .zero
-        panel.setFrameOrigin(NSPoint(x:max(visible.minX,min(visible.maxX-112,pointer.x+24)),y:max(visible.minY,min(visible.maxY-136,pointer.y-68))))
+        let size=panelSize(in:visible)
+        panel.setFrame(NSRect(x:max(visible.minX,min(visible.maxX-size.width,pointer.x+24)),y:max(visible.minY,min(visible.maxY-size.height,pointer.y-size.height/2)),width:size.width,height:size.height),display:false)
         panel.onKey={ [weak self] in self?.handleKey($0) ?? false }
         languageObserver=NotificationCenter.default.addObserver(forName:.narLanguageChanged,object:nil,queue:.main){ [weak self] _ in Task { @MainActor in self?.updateLabels() } }
     }
     deinit { if let languageObserver { NotificationCenter.default.removeObserver(languageObserver) } }
     required init?(coder:NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func showWindow(_ sender:Any?) {
-        super.showWindow(sender);window?.makeKeyAndOrderFront(sender);window?.makeFirstResponder(isExpanded ? collection:carryGrip)
+        super.showWindow(sender);window?.makeKeyAndOrderFront(sender);window?.makeFirstResponder(isExpanded ? collection:card)
     }
 
     func append(_ urls:[URL]) {
@@ -88,121 +98,147 @@ enum FloatShelfViewMode:Int { case icons,list }
             case .bottom:frame.origin.y=visible.minY
             }
             frame.origin.x=max(visible.minX,min(visible.maxX-frame.width,frame.minX));frame.origin.y=max(visible.minY,min(visible.maxY-frame.height,frame.minY))
-            // Leave a small count tab visible while the stack is tucked at the top edge.
-            if !isExpanded,edge == .top { frame.origin.y=visible.maxY-frame.height+96 }
+            // A minimized card at the top edge tucks up and leaves a small tab visible.
+            if !isExpanded,edge == .top { frame.origin.y=visible.maxY-frame.height+40 }
             setFrame(frame,animate:true)
         }
         updateLabels()
     }
 
+    // MARK: Layout
+
     private func buildContent() {
         glass.material = .popover;glass.blendingMode = .behindWindow;glass.state = .active
-        glass.wantsLayer=true;glass.layer?.cornerRadius=24;glass.layer?.masksToBounds=true
-        glass.autoresizingMask=[.width,.height];surface.addSubview(glass)
+        glass.wantsLayer=true;glass.layer?.cornerRadius=14;glass.layer?.masksToBounds=true
+        glass.autoresizingMask=[.width,.height];glass.frame=surface.bounds;surface.addSubview(glass)
         surface.onFilesDropped={ [weak self] urls in self?.append(urls) }
-        surface.onHover={ [weak self] inside in self?.scheduleHover(inside) }
-        header.onMoving={ [weak self] active in self?.interacting=active;self?.hoverTask?.cancel() }
-        header.onMoveEnded={ [weak self] in self?.snapAfterMove();self?.scheduleHover(false) }
-        let close=button("xmark.circle.fill",help:L10n.text("Close Float without deleting files"),action:#selector(closeShelf))
-        close.setAccessibilityIdentifier("float.close")
-        pinButton.image=NSImage(systemSymbolName:"ellipsis.circle",accessibilityDescription:L10n.text("Float options"))
-        pinButton.bezelStyle = .inline;pinButton.isBordered=false;pinButton.target=self;pinButton.action=#selector(showOptions)
-        pinButton.toolTip=L10n.text("Float options");pinButton.setAccessibilityIdentifier("float.options")
-        for control in [close,pinButton] { control.translatesAutoresizingMaskIntoConstraints=false;header.addSubview(control) }
-        carryGrip.urls={ [weak self] in self?.urls ?? [] }
-        carryGrip.contextMenu={ [weak self] in self?.makeContextMenu() }
-        carryGrip.onClick={ [weak self] in self?.toggleExpanded() }
-        carryGrip.onDragBegan={ [weak self] in self?.draggedIDs=Set(self?.items.map(\.id) ?? []) }
-        carryGrip.onDragEnded={ [weak self] in self?.interacting=false;self?.refreshAfterDrag();self?.scheduleHover(false) }
-        carryGrip.onInteraction={ [weak self] in self?.interacting=$0;self?.hoverTask?.cancel() }
-        carryGrip.onMoveEnded={ [weak self] in self?.snapAfterMove() }
-        carryGrip.setAccessibilityIdentifier("float.carry");carryGrip.translatesAutoresizingMaskIntoConstraints=false;header.addSubview(carryGrip)
-        collapseButton.font = .systemFont(ofSize:11,weight:.medium);collapseButton.alignment = .center
-        collapseButton.bezelStyle = .inline;collapseButton.isBordered=false;collapseButton.target=self;collapseButton.action=#selector(toggleExpanded)
-        collapseButton.setAccessibilityIdentifier("float.collapse");collapseButton.translatesAutoresizingMaskIntoConstraints=false;header.addSubview(collapseButton)
-        // The count and chevron form one centered, generous click target.
-        NSLayoutConstraint.activate([
-            close.leadingAnchor.constraint(equalTo:header.leadingAnchor,constant:9),close.topAnchor.constraint(equalTo:header.topAnchor,constant:9),
-            pinButton.trailingAnchor.constraint(equalTo:header.trailingAnchor,constant:-9),pinButton.topAnchor.constraint(equalTo:header.topAnchor,constant:9),
-            carryGrip.centerXAnchor.constraint(equalTo:header.centerXAnchor),carryGrip.topAnchor.constraint(equalTo:header.topAnchor,constant:8),carryGrip.widthAnchor.constraint(equalToConstant:100),carryGrip.heightAnchor.constraint(equalToConstant:100),
-            collapseButton.centerXAnchor.constraint(equalTo:header.centerXAnchor),collapseButton.topAnchor.constraint(equalTo:carryGrip.bottomAnchor,constant:2),collapseButton.widthAnchor.constraint(equalToConstant:104),collapseButton.heightAnchor.constraint(equalToConstant:24)
-        ])
-        close.identifier=NSUserInterfaceItemIdentifier("float.closeControl")
-        header.translatesAutoresizingMaskIntoConstraints=false;surface.addSubview(header);headerHeight=header.heightAnchor.constraint(equalToConstant:126)
-        flow.minimumInteritemSpacing=0;flow.minimumLineSpacing=4;flow.sectionInset=NSEdgeInsets(top:8,left:10,bottom:10,right:10)
+        surface.onDropHighlight={ [weak self] active in self?.glass.highlight=active }
+        header.onMoveEnded={ [weak self] in self?.snapAfterMove() }
+        header.toolTip=L10n.text("Drag here to move Float")
+
+        titleLabel.font = .systemFont(ofSize:13,weight:.semibold);titleLabel.lineBreakMode = .byTruncatingTail
+        for (control,symbol,action,id) in [(minimizeButton,"minus.circle.fill",#selector(minimize),"float.collapse"),(closeButton,"xmark.circle.fill",#selector(closeShelf),"float.close")] {
+            control.image=NSImage(systemSymbolName:symbol,accessibilityDescription:nil)?.withSymbolConfiguration(.init(pointSize:15,weight:.regular))
+            control.bezelStyle = .inline;control.isBordered=false;control.target=self;control.action=action;control.contentTintColor = .secondaryLabelColor
+            control.setAccessibilityIdentifier(id)
+        }
+        for view in [titleLabel,minimizeButton,closeButton] as [NSView] { view.translatesAutoresizingMaskIntoConstraints=false;header.addSubview(view) }
+        header.translatesAutoresizingMaskIntoConstraints=false;surface.addSubview(header)
+        separator.boxType = .separator;separator.translatesAutoresizingMaskIntoConstraints=false;surface.addSubview(separator)
+
+        flow.itemHeight=Self.rowHeight;flow.minimumLineSpacing=2;flow.sectionInset=NSEdgeInsets(top:6,left:8,bottom:6,right:8)
         collection.collectionViewLayout=flow;collection.dataSource=self;collection.delegate=self;collection.isSelectable=true;collection.allowsMultipleSelection=true;collection.allowsEmptySelection=true;collection.backgroundColors=[.clear]
         collection.register(ShelfCollectionItem.self,forItemWithIdentifier:NSUserInterfaceItemIdentifier("FloatFile"))
         collection.registerForDraggedTypes([.fileURL]);collection.setDraggingSourceOperationMask([.copy,.move,.link],forLocal:false);collection.setDraggingSourceOperationMask([.copy,.move],forLocal:true)
         collection.onDoubleClick={ [weak self] in self?.openSelection() }
         collection.onKey={ [weak self] event in self?.handleKey(event) ?? false }
         collection.contextMenu={ [weak self] in self?.makeContextMenu() }
-        collection.frame=NSRect(x:0,y:0,width:156,height:230);collection.autoresizingMask=[.width]
-        collection.setAccessibilityIdentifier("float.files");collection.setAccessibilityLabel(L10n.text("Files in Float"))
+        collection.frame=NSRect(x:0,y:0,width:Self.panelWidth,height:200);collection.autoresizingMask=[.width]
+        collection.setAccessibilityIdentifier("float.files")
         scroll.documentView=collection;scroll.hasVerticalScroller=true;scroll.hasHorizontalScroller=false;scroll.autohidesScrollers=true;scroll.drawsBackground=false;scroll.borderType = .noBorder
         scroll.translatesAutoresizingMaskIntoConstraints=false;surface.addSubview(scroll)
-        statusLabel.font = .systemFont(ofSize:9);statusLabel.textColor = .secondaryLabelColor;statusLabel.alignment = .center
-        statusLabel.translatesAutoresizingMaskIntoConstraints=false;surface.addSubview(statusLabel);statusHeight=statusLabel.heightAnchor.constraint(equalToConstant:0)
+
+        hintLabel.font = .systemFont(ofSize:11);hintLabel.textColor = .secondaryLabelColor;hintLabel.alignment = .center;hintLabel.lineBreakMode = .byTruncatingTail
+        dragAll.urls={ [weak self] in self?.urls ?? [] }
+        dragAll.onDragBegan={ [weak self] in self?.draggedIDs=Set(self?.items.map(\.id) ?? []) }
+        dragAll.onDragEnded={ [weak self] in self?.refreshAfterDrag() }
+        dragAll.onClick={ [weak self] in self?.flashHint("Drag this button onto an app or a folder to carry all files.") }
+        dragAll.setAccessibilityIdentifier("float.dragAll")
+        airDropButton=footerButton("AirDrop","dot.radiowaves.left.and.right",#selector(sendAirDrop))
+        shareButton=footerButton("Share","square.and.arrow.up",#selector(shareSelection))
+        finderButton=footerButton("Finder","folder",#selector(revealSelection))
+        removeButton=footerButton("Remove","minus.circle",#selector(removeSelection))
+        clearButton=footerButton("Clear","trash.slash",#selector(clearShelf))
+        let rowOne=row([dragAll,airDropButton,shareButton]),rowTwo=row([finderButton,removeButton,clearButton])
+        footer.orientation = .vertical;footer.alignment = .centerX;footer.spacing=6;footer.edgeInsets=NSEdgeInsets(top:6,left:10,bottom:10,right:10)
+        for view in [hintLabel,rowOne,rowTwo] as [NSView] { footer.addArrangedSubview(view) }
+        hintLabel.widthAnchor.constraint(equalTo:footer.widthAnchor,constant:-20).isActive=true
+        footer.translatesAutoresizingMaskIntoConstraints=false;surface.addSubview(footer)
+
+        card.urls={ [weak self] in self?.urls ?? [] }
+        card.onClick={ [weak self] in self?.setExpanded(true) }
+        card.onDragBegan={ [weak self] in self?.draggedIDs=Set(self?.items.map(\.id) ?? []) }
+        card.onDragEnded={ [weak self] in self?.refreshAfterDrag() }
+        card.onMoveEnded={ [weak self] in self?.snapAfterMove() }
+        card.contextMenu={ [weak self] in self?.makeContextMenu() }
+        card.setAccessibilityIdentifier("float.carry");card.translatesAutoresizingMaskIntoConstraints=false;surface.addSubview(card)
+
+        // The panel parts attach to the window only while open; hidden, they would still hold its size.
+        panelConstraints=[
+            header.leadingAnchor.constraint(equalTo:surface.leadingAnchor),header.trailingAnchor.constraint(equalTo:surface.trailingAnchor),header.topAnchor.constraint(equalTo:surface.topAnchor),
+            separator.leadingAnchor.constraint(equalTo:surface.leadingAnchor),separator.trailingAnchor.constraint(equalTo:surface.trailingAnchor),
+            scroll.leadingAnchor.constraint(equalTo:surface.leadingAnchor),scroll.trailingAnchor.constraint(equalTo:surface.trailingAnchor),
+            footer.leadingAnchor.constraint(equalTo:surface.leadingAnchor),footer.trailingAnchor.constraint(equalTo:surface.trailingAnchor),footer.bottomAnchor.constraint(equalTo:surface.bottomAnchor)
+        ]
         NSLayoutConstraint.activate([
-            header.leadingAnchor.constraint(equalTo:surface.leadingAnchor),header.trailingAnchor.constraint(equalTo:surface.trailingAnchor),header.topAnchor.constraint(equalTo:surface.topAnchor),headerHeight,
-            scroll.leadingAnchor.constraint(equalTo:surface.leadingAnchor),scroll.trailingAnchor.constraint(equalTo:surface.trailingAnchor),scroll.topAnchor.constraint(equalTo:header.bottomAnchor),scroll.bottomAnchor.constraint(equalTo:statusLabel.topAnchor),
-            statusLabel.leadingAnchor.constraint(equalTo:surface.leadingAnchor,constant:8),statusLabel.trailingAnchor.constraint(equalTo:surface.trailingAnchor,constant:-8),statusLabel.bottomAnchor.constraint(equalTo:surface.bottomAnchor),statusHeight
+            header.heightAnchor.constraint(equalToConstant:Self.headerHeight),
+            titleLabel.leadingAnchor.constraint(equalTo:header.leadingAnchor,constant:14),titleLabel.centerYAnchor.constraint(equalTo:header.centerYAnchor),titleLabel.trailingAnchor.constraint(lessThanOrEqualTo:minimizeButton.leadingAnchor,constant:-8),
+            closeButton.trailingAnchor.constraint(equalTo:header.trailingAnchor,constant:-10),closeButton.centerYAnchor.constraint(equalTo:header.centerYAnchor),
+            minimizeButton.trailingAnchor.constraint(equalTo:closeButton.leadingAnchor,constant:-4),minimizeButton.centerYAnchor.constraint(equalTo:header.centerYAnchor),
+            separator.topAnchor.constraint(equalTo:header.bottomAnchor),
+            scroll.topAnchor.constraint(equalTo:separator.bottomAnchor),scroll.bottomAnchor.constraint(equalTo:footer.topAnchor),
+            footer.heightAnchor.constraint(equalToConstant:Self.footerHeight),
+            card.leadingAnchor.constraint(equalTo:surface.leadingAnchor),card.trailingAnchor.constraint(equalTo:surface.trailingAnchor),card.topAnchor.constraint(equalTo:surface.topAnchor),card.bottomAnchor.constraint(equalTo:surface.bottomAnchor)
         ])
-        updatePresentation()
+        updatePresentation();updateLabels()
     }
+    private func footerButton(_ title:String,_ symbol:String,_ action:Selector)->NSButton {
+        let button=NSButton(title:L10n.text(title),image:NSImage(systemSymbolName:symbol,accessibilityDescription:nil) ?? NSImage(),target:self,action:action)
+        button.imagePosition = .imageLeading;button.bezelStyle = .rounded;button.controlSize = .small;button.font = .systemFont(ofSize:11)
+        button.identifier=NSUserInterfaceItemIdentifier(title);button.setAccessibilityIdentifier("float."+title.lowercased())
+        return button
+    }
+    private func row(_ views:[NSView])->NSStackView {
+        let stack=NSStackView(views:views);stack.orientation = .horizontal;stack.distribution = .fillEqually;stack.spacing=6
+        stack.translatesAutoresizingMaskIntoConstraints=false;stack.widthAnchor.constraint(equalToConstant:Self.panelWidth-20).isActive=true
+        for view in views { view.heightAnchor.constraint(equalToConstant:28).isActive=true }
+        return stack
+    }
+    private var panelConstraints:[NSLayoutConstraint]=[]
     private func updatePresentation() {
-        glass.isHidden = !isExpanded;glass.frame=surface.bounds
-        scroll.isHidden = !isExpanded;statusLabel.isHidden = !isExpanded;pinButton.isHidden = !isExpanded
-        header.subviews.first{$0.identifier?.rawValue=="float.closeControl"}?.isHidden = !isExpanded
-        headerHeight.constant=isExpanded ? 140:136;statusHeight.constant=isExpanded ? 22:0
-        collapseButton.wantsLayer=true;collapseButton.layer?.cornerRadius=11
-        collapseButton.layer?.backgroundColor=(isExpanded ? NSColor.clear:NSColor.windowBackgroundColor.withAlphaComponent(0.9)).cgColor
-        window?.hasShadow=isExpanded
-    }
-    private func scheduleHover(_ inside:Bool) {
-        hoverTask?.cancel()
-        hoverTask=Task { [weak self] in
-            try? await Task.sleep(nanoseconds:inside ? 200_000_000:650_000_000)
-            guard !Task.isCancelled,let self,!self.interacting,NSEvent.pressedMouseButtons==0,let window=self.window else { return }
-            let isInside=window.frame.contains(NSEvent.mouseLocation)
-            if inside && isInside { self.setExpanded(true) }
-            else if !inside && !isInside { self.setExpanded(false) }
-        }
-    }
-    @objc private func showOptions(_ sender:NSButton) {
-        interacting=true;hoverTask?.cancel()
-        makeContextMenu().popUp(positioning:nil,at:NSPoint(x:0,y:sender.bounds.minY),in:sender)
-        interacting=false;scheduleHover(false)
-    }
-    private func button(_ symbol:String,help:String,action:Selector)->NSButton {
-        let result=NSButton(image:NSImage(systemSymbolName:symbol,accessibilityDescription:help)!,target:self,action:action)
-        result.bezelStyle = .inline;result.isBordered=false;result.toolTip=help;result.widthAnchor.constraint(equalToConstant:20).isActive=true;return result
+        for view in [header,separator,scroll,footer] as [NSView] { view.isHidden = !isExpanded }
+        if isExpanded { NSLayoutConstraint.activate(panelConstraints) } else { NSLayoutConstraint.deactivate(panelConstraints) }
+        card.isHidden=isExpanded
+        glass.layer?.cornerRadius=isExpanded ? 14:16
     }
     private func reload(preserving ids:Set<UUID>=[]) {
-        flow.itemHeight=viewMode == .list ? 48:108
         collection.reloadData();collection.selectionIndexPaths=Set(items.enumerated().filter{ids.contains($0.element.id)}.map{IndexPath(item:$0.offset,section:0)})
         flow.invalidateLayout();updateLabels();updatePreviewIfVisible()
     }
+    private var hintOverride:String?
+    private var hintTask:Task<Void,Never>?
+    private func flashHint(_ text:String) {
+        hintOverride=L10n.text(text);updateLabels();hintTask?.cancel()
+        hintTask=Task { [weak self] in try? await Task.sleep(nanoseconds:3_000_000_000);guard !Task.isCancelled else { return };self?.hintOverride=nil;self?.updateLabels() }
+    }
     private func updateLabels() {
         let selected=selectedIndices.count,count=items.count
-        collapseButton.title=(isExpanded ? "⌃  ":"⌄  ")+L10n.text(count==1 ? "1 item":"\(count) items")
-        statusLabel.stringValue=L10n.text(selected>0 ? "\(selected) selected":"Space · Preview")
-        collection.emptyMessage=count==0 ? L10n.text("Drop files here"):""
-        carryGrip.fileURLs=urls;carryGrip.needsDisplay=true
-        carryGrip.setAccessibilityLabel(L10n.text(isExpanded ? "Collapse Float":"Expand Float"))
-        carryGrip.toolTip=L10n.text("Drag the stack to carry all files. Drag the paperclip to move Float.")
-        collapseButton.toolTip=L10n.text(isExpanded ? "Collapse Float":"Expand Float")
-        collapseButton.setAccessibilityLabel(L10n.text(isExpanded ? "Collapse Float":"Expand Float")+" · \(count)")
-        // Set here, not once in buildContent, so a language switch relabels them too.
-        if let close=header.subviews.first(where:{$0.identifier?.rawValue=="float.closeControl"}) as? NSButton {
-            close.toolTip=L10n.text("Close Float without deleting files");close.image?.accessibilityDescription=close.toolTip
-        }
-        pinButton.toolTip=L10n.text("Float options");pinButton.image?.accessibilityDescription=pinButton.toolTip
+        titleLabel.stringValue="Float · "+L10n.text(count==1 ? "1 file":"\(count) files")
+        hintLabel.stringValue=hintOverride ?? L10n.text(selected>0 ? (selected==1 ? "1 selected · the buttons use it":"\(selected) selected · the buttons use them"):(count==0 ? "Files stay where they are.":"Drop files here to add · Space to preview"))
+        collection.emptyMessage=count==0 ? L10n.text("Drop files here to keep them at hand.\nThen drag them out to any app."):""
+        card.fileURLs=urls;card.needsDisplay=true
+        for button in [airDropButton,shareButton,finderButton,clearButton] { button?.isEnabled=count>0 }
+        removeButton?.isEnabled=selected>0
+        dragAll.isEnabled=count>0
+        minimizeButton.toolTip=L10n.text("Minimize to a small card");minimizeButton.setAccessibilityLabel(minimizeButton.toolTip)
+        closeButton.toolTip=L10n.text("Close Float (the files are not deleted)");closeButton.setAccessibilityLabel(closeButton.toolTip)
+        airDropButton?.toolTip=L10n.text("Send with AirDrop");shareButton?.toolTip=L10n.text("Share with another app")
+        finderButton?.toolTip=L10n.text("Show in Finder");removeButton?.toolTip=L10n.text("Take the selected files out of Float (the files stay)")
+        clearButton?.toolTip=L10n.text("Take all files out of Float (the files stay)")
+        dragAll.toolTip=L10n.text("Drag onto an app or a folder to carry all files")
+        card.toolTip=L10n.text("Click to open. Drag to carry all files. Drag the dots to move.")
         collection.setAccessibilityLabel(L10n.text("Files in Float"))
-        window?.title="Float · \(count)";window?.invalidateShadow()
+        window?.title="Float · \(count)"
+    }
+    private func panelSize(in visible:NSRect)->NSSize {
+        let list=items.isEmpty ? 140:CGFloat(min(items.count,6))*(Self.rowHeight+2)+12
+        return NSSize(width:Self.panelWidth,height:min(visible.height-16,Self.headerHeight+1+list+Self.footerHeight))
     }
     private func setFrame(_ frame:NSRect,animate:Bool) {
-        isAdjustingFrame=true;defer { isAdjustingFrame=false }
-        window?.setFrame(frame,display:true,animate:animate && NarMotion.enabled)
+        guard let window else { return }
+        guard animate,NarMotion.enabled else { isAdjustingFrame=true;window.setFrame(frame,display:true);isAdjustingFrame=false;return }
+        isAdjustingFrame=true
+        NSAnimationContext.runAnimationGroup({ context in context.duration=0.18;window.animator().setFrame(frame,display:true) },completionHandler:{ [weak self] in self?.isAdjustingFrame=false })
     }
     private func snapAfterMove() {
         guard let window,let screen=window.screen ?? NSScreen.main else { return }
@@ -222,32 +258,30 @@ enum FloatShelfViewMode:Int { case icons,list }
         if let edge=attachedEdge,!isAdjustingFrame { attach(to:edge) }
     }
     func windowWillClose(_ notification:Notification) {
-        guard !isClosed else { return };isClosed=true;hoverTask?.cancel();filePreview.close()
+        guard !isClosed else { return };isClosed=true;hintTask?.cancel();filePreview.close()
         if QLPreviewPanel.sharedPreviewPanelExists(),let panel=QLPreviewPanel.shared(),panel.delegate === self { panel.orderOut(nil);panel.delegate=nil;panel.dataSource=nil }
         for item in items { item.releaseScope() };items=[];previewItems=[]
         onClose?()
     }
 
     @objc private func closeShelf() { close() }
-    @objc private func toggleExpanded() { setExpanded(!isExpanded) }
+    @objc private func minimize() { setExpanded(false) }
     func setExpanded(_ value:Bool,forceLayout:Bool=false) {
         guard (isExpanded != value || forceLayout),let window else { return }
-        hoverTask?.cancel();let old=window.frame;isExpanded=value
+        let old=window.frame;isExpanded=value
         (window as? ShelfPanel)?.allowsTucking = attachedEdge == .top && !value
         updatePresentation()
         let visible=(window.screen ?? NSScreen.main)?.visibleFrame ?? old
-        let height=min(visible.height-16,CGFloat(162+max(1,min(items.count,5))*(viewMode == .icons ? 112:52)))
-        let size=value ? NSSize(width:viewMode == .icons ? 156:284,height:height):NSSize(width:112,height:136)
-        var origin=NSPoint(x:old.midX-size.width/2,y:old.maxY-size.height)
+        let size=value ? panelSize(in:visible):Self.cardSize
+        var origin=NSPoint(x:old.minX,y:old.maxY-size.height)
         if attachedEdge == .right { origin.x=old.maxX-size.width }
         if attachedEdge == .bottom { origin.y=old.minY }
         origin.x=max(visible.minX,min(visible.maxX-size.width,origin.x));origin.y=max(visible.minY,min(visible.maxY-size.height,origin.y))
-        setFrame(NSRect(origin:origin,size:size),animate:true)
+        setFrame(NSRect(origin:origin,size:size),animate:!forceLayout)
         if let edge=attachedEdge { attach(to:edge) }
         updateLabels();surface.layoutSubtreeIfNeeded();flow.invalidateLayout()
-        window.makeFirstResponder(value ? collection:carryGrip)
+        window.makeFirstResponder(value ? collection:card)
     }
-    @objc private func showPinMenu(_ sender:NSButton) { let menu=pinMenu();menu.popUp(positioning:nil,at:NSPoint(x:0,y:sender.bounds.minY),in:sender) }
     private func pinMenu()->NSMenu {
         let menu=NSMenu(title:"Attach to Edge")
         for edge in FloatShelfEdge.allCases {
@@ -257,11 +291,13 @@ enum FloatShelfViewMode:Int { case icons,list }
     }
     @objc private func pinChoice(_ sender:NSMenuItem) { attach(to:(sender.representedObject as? String).flatMap(FloatShelfEdge.init(rawValue:))) }
 
+    // MARK: Files
+
     func numberOfSections(in collectionView:NSCollectionView)->Int { 1 }
     func collectionView(_ collectionView:NSCollectionView,numberOfItemsInSection section:Int)->Int { items.count }
     func collectionView(_ collectionView:NSCollectionView,itemForRepresentedObjectAt indexPath:IndexPath)->NSCollectionViewItem {
         let item=collectionView.makeItem(withIdentifier:NSUserInterfaceItemIdentifier("FloatFile"),for:indexPath) as! ShelfCollectionItem
-        item.configure(url:items[indexPath.item].url,mode:viewMode);return item
+        item.configure(url:items[indexPath.item].url);return item
     }
     func collectionView(_ collectionView:NSCollectionView,didSelectItemsAt indexPaths:Set<IndexPath>) { updateLabels();updatePreviewIfVisible() }
     func collectionView(_ collectionView:NSCollectionView,didDeselectItemsAt indexPaths:Set<IndexPath>) { updateLabels();updatePreviewIfVisible() }
@@ -274,9 +310,11 @@ enum FloatShelfViewMode:Int { case icons,list }
     func collectionView(_ collectionView:NSCollectionView,validateDrop draggingInfo:NSDraggingInfo,proposedIndexPath proposedDropIndexPath:AutoreleasingUnsafeMutablePointer<NSIndexPath>,dropOperation proposedDropOperation:UnsafeMutablePointer<NSCollectionView.DropOperation>)->NSDragOperation {
         if let source=draggingInfo.draggingSource as? NSCollectionView,source === collectionView { return [] }
         guard !ShelfDropSurface.fileURLs(draggingInfo.draggingPasteboard).isEmpty else { return [] }
+        glass.highlight=true
         proposedDropIndexPath.pointee=IndexPath(item:items.count,section:0) as NSIndexPath;proposedDropOperation.pointee = .before;return .copy
     }
     func collectionView(_ collectionView:NSCollectionView,acceptDrop draggingInfo:NSDraggingInfo,indexPath:IndexPath,dropOperation:NSCollectionView.DropOperation)->Bool {
+        glass.highlight=false
         let values=ShelfDropSurface.fileURLs(draggingInfo.draggingPasteboard);guard !values.isEmpty else { return false };append(values);return true
     }
     private func refreshAfterDrag() {
@@ -294,7 +332,7 @@ enum FloatShelfViewMode:Int { case icons,list }
         let command=event.modifierFlags.contains(.command)
         if command {
             switch event.charactersIgnoringModifiers?.lowercased() {
-            case "a":setExpanded(true);collection.selectAll(nil);return true
+            case "a":setExpanded(true);collection.selectAll(nil);updateLabels();return true
             case "c":if event.modifierFlags.contains(.option) { copyPaths() } else { copyFiles() };return true
             case "v":append(ShelfDropSurface.fileURLs(.general));return true
             case "o":openSelection();return true
@@ -303,9 +341,9 @@ enum FloatShelfViewMode:Int { case icons,list }
             }
         }
         if event.keyCode==49 { showQuickLook();return true }
-        if event.keyCode==36 || event.keyCode==76 { openSelection();return true }
+        if event.keyCode==36 || event.keyCode==76 { if isExpanded { openSelection() } else { setExpanded(true) };return true }
         if event.keyCode==51 || event.keyCode==117 { removeSelection();return true }
-        // A held Escape is one press: its auto-repeat must not also collapse the shelf.
+        // A held Escape is one press: its auto-repeat must not also minimize the panel.
         if event.keyCode==53 { if event.isARepeat { return true };if !collection.selectionIndexPaths.isEmpty { collection.selectionIndexPaths=[];updateLabels() } else { setExpanded(false) };return true }
         guard !event.modifierFlags.contains(.control),!event.modifierFlags.contains(.option),let value=event.characters,!value.isEmpty,value.unicodeScalars.allSatisfy({CharacterSet.alphanumerics.contains($0) || $0==" "}) else { return false }
         let time=ProcessInfo.processInfo.systemUptime,query=Self.typeSelectKey(value)
@@ -329,42 +367,39 @@ enum FloatShelfViewMode:Int { case icons,list }
 
     private func makeContextMenu()->NSMenu {
         let menu=NSMenu(title:"Float");menu.delegate=self
-        let commands:[(String,Selector)]=[("Open",#selector(openSelection)),("Quick Look",#selector(showQuickLook)),("Show in Finder",#selector(revealSelection)),("Copy",#selector(copyFiles)),("Copy Path",#selector(copyPaths)),("Share…",#selector(shareSelection)),("Remove from Float",#selector(removeSelection))]
+        let commands:[(String,Selector)]=[("Open",#selector(openSelection)),("Quick Look",#selector(showQuickLook)),("Show in Finder",#selector(revealSelection)),("Copy",#selector(copyFiles)),("Copy Path",#selector(copyPaths)),("AirDrop",#selector(sendAirDrop)),("Share…",#selector(shareSelection)),("Remove from Float",#selector(removeSelection))]
         for (title,action) in commands { let item=NSMenuItem(title:L10n.text(title),action:action,keyEquivalent:"");item.target=self;menu.addItem(item) }
         menu.addItem(.separator())
-        for (title,mode) in [("Icons",FloatShelfViewMode.icons),("List",.list)] {
-            let item=NSMenuItem(title:L10n.text(title),action:#selector(selectViewMode),keyEquivalent:"");item.target=self;item.tag=mode.rawValue;item.state=viewMode==mode ? .on:.off;menu.addItem(item)
-        }
         let add=NSMenuItem(title:L10n.text("Add Files…"),action:#selector(chooseFiles),keyEquivalent:"");add.target=self;menu.addItem(add)
         let clear=NSMenuItem(title:L10n.text("Clear Float"),action:#selector(clearShelf),keyEquivalent:"");clear.target=self;menu.addItem(clear)
         let pin=NSMenuItem(title:L10n.text("Attach to Edge"),action:nil,keyEquivalent:"");pin.submenu=pinMenu();menu.addItem(pin)
         return menu
     }
-    @objc private func selectViewMode(_ sender:NSMenuItem) {
-        setViewMode(FloatShelfViewMode(rawValue:sender.tag) ?? .icons)
-    }
-    func setViewMode(_ mode:FloatShelfViewMode) {
-        let selected=Set(selectedIndices.map{items[$0].id});viewMode=mode
-        if isExpanded { setExpanded(false) }
-        reload(preserving:selected);setExpanded(true)
-    }
-    func menuWillOpen(_ menu:NSMenu) { interacting=true;hoverTask?.cancel() }
-    func menuDidClose(_ menu:NSMenu) { interacting=false;scheduleHover(false) }
+    func menuWillOpen(_ menu:NSMenu) {}
+    func menuDidClose(_ menu:NSMenu) {}
     func validateMenuItem(_ menuItem:NSMenuItem)->Bool {
-        if menuItem.action == #selector(chooseFiles) || menuItem.action == #selector(selectViewMode) { return true }
+        if menuItem.action == #selector(chooseFiles) || menuItem.action == #selector(pinChoice) { return true }
         if menuItem.action == #selector(removeSelection) { return !selectedIndices.isEmpty }
-        if menuItem.action == #selector(pinChoice) { return true }
         return !items.isEmpty
     }
+
+    // MARK: Actions (the selection, or every file when nothing is selected)
+
     @objc private func openSelection() {
-        for url in actionURLs { if !NSWorkspace.shared.open(url) { statusLabel.stringValue=L10n.text("Could not open \(url.lastPathComponent).") } }
+        for url in actionURLs { if !NSWorkspace.shared.open(url) { flashHint("Could not open \(url.lastPathComponent).") } }
     }
     @objc private func revealSelection() { if !actionURLs.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(actionURLs) } }
     @objc private func copyFiles() { NSPasteboard.general.clearContents();NSPasteboard.general.writeObjects(actionURLs.map{$0 as NSURL}) }
     @objc private func copyPaths() { NSPasteboard.general.clearContents();NSPasteboard.general.setString(actionURLs.map(\.path).joined(separator:"\n"),forType:.string) }
+    @objc private func sendAirDrop() {
+        guard !actionURLs.isEmpty else { return }
+        if let service=NSSharingService(named:.sendViaAirDrop),service.canPerform(withItems:actionURLs) { service.perform(withItems:actionURLs) }
+        else { flashHint("AirDrop is unavailable on this Mac.") }
+    }
     @objc private func shareSelection() {
         guard !actionURLs.isEmpty else { return }
-        sharingPicker=NSSharingServicePicker(items:actionURLs);sharingPicker?.show(relativeTo:carryGrip.bounds,of:carryGrip,preferredEdge:.minY)
+        let anchor:NSView=isExpanded ? (shareButton ?? surface):card
+        sharingPicker=NSSharingServicePicker(items:actionURLs);sharingPicker?.show(relativeTo:anchor.bounds,of:anchor,preferredEdge:.minY)
     }
     @objc private func chooseFiles() {
         let panel=NSOpenPanel();panel.canChooseDirectories=true;panel.canChooseFiles=true;panel.allowsMultipleSelection=true;panel.prompt=L10n.text("Add to Float")
@@ -372,6 +407,7 @@ enum FloatShelfViewMode:Int { case icons,list }
     }
     @objc private func removeSelection() {
         let selected=Set(selectedIndices)
+        guard !selected.isEmpty else { return }
         for index in selected { items[index].releaseScope() }
         items=items.enumerated().filter{!selected.contains($0.offset)}.map(\.element);reload();if isExpanded { setExpanded(true,forceLayout:true) }
     }
@@ -414,47 +450,45 @@ private final class ShelfPanel:NSPanel {
     override var canBecomeKey:Bool { true }
     override var canBecomeMain:Bool { false }
 }
+/// The panel's glass. While files are dragged over it, an accent border shows they can be dropped.
 @MainActor private final class ShelfBackdrop:NSVisualEffectView {
-    private let tint=CAGradientLayer()
-    override init(frame frameRect:NSRect) { super.init(frame:frameRect);wantsLayer=true;layer?.addSublayer(tint);updateTint() }
+    var highlight=false { didSet { if oldValue != highlight { updateBorder() } } }
+    override init(frame frameRect:NSRect) { super.init(frame:frameRect);wantsLayer=true;updateBorder() }
     required init?(coder:NSCoder) { super.init(coder:coder) }
-    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance();updateTint() }
-    override func layout() { super.layout();tint.frame=bounds }
-    private func updateTint() {
-        let dark=effectiveAppearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua
-        tint.colors=dark ? [NSColor(srgbRed:0.31,green:0.14,blue:0.13,alpha:0.75).cgColor,NSColor(srgbRed:0.19,green:0.09,blue:0.08,alpha:0.8).cgColor]:[NSColor(srgbRed:0.98,green:0.89,blue:0.71,alpha:0.72).cgColor,NSColor(srgbRed:0.85,green:0.91,blue:0.79,alpha:0.72).cgColor]
-        tint.startPoint=CGPoint(x:0.5,y:1);tint.endPoint=CGPoint(x:0.5,y:0)
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance();updateBorder() }
+    private func updateBorder() {
+        layer?.borderWidth=highlight ? 2.5:0.5
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.borderColor=(highlight ? NarPalette.gold:NSColor.separatorColor).cgColor
+            layer?.backgroundColor=(highlight ? NarPalette.gold.withAlphaComponent(0.08):NSColor.clear).cgColor
+        }
     }
 }
 @MainActor private final class ShelfMoveHeader:NSView {
     var onMoveEnded:(()->Void)?
-    var onMoving:((Bool)->Void)?
-    override func mouseDown(with event:NSEvent) { onMoving?(true);window?.performDrag(with:event);onMoving?(false);onMoveEnded?() }
+    override func mouseDown(with event:NSEvent) { window?.performDrag(with:event);onMoveEnded?() }
 }
 @MainActor private final class ShelfDropSurface:NSView {
-    var onHover:((Bool)->Void)?
-    private var tracking:NSTrackingArea?
-    override func updateTrackingAreas() {
-        if let tracking { removeTrackingArea(tracking) };let area=NSTrackingArea(rect:.zero,options:[.mouseEnteredAndExited,.activeAlways,.inVisibleRect],owner:self,userInfo:nil);tracking=area;addTrackingArea(area);super.updateTrackingAreas()
-    }
-    override func mouseEntered(with event:NSEvent) { onHover?(true) }
-    override func mouseExited(with event:NSEvent) { onHover?(false) }
     var onFilesDropped:(([URL])->Void)?
+    var onDropHighlight:((Bool)->Void)?
     override init(frame frameRect:NSRect) { super.init(frame:frameRect);registerForDraggedTypes([.fileURL]) }
     required init?(coder:NSCoder) { super.init(coder:coder);registerForDraggedTypes([.fileURL]) }
     static func fileURLs(_ pasteboard:NSPasteboard)->[URL] { (pasteboard.readObjects(forClasses:[NSURL.self],options:[.urlReadingFileURLsOnly:true]) as? [URL]) ?? [] }
-    override func draggingEntered(_ sender:NSDraggingInfo)->NSDragOperation { Self.fileURLs(sender.draggingPasteboard).isEmpty ? []:.copy }
+    override func draggingEntered(_ sender:NSDraggingInfo)->NSDragOperation {
+        let ok = !Self.fileURLs(sender.draggingPasteboard).isEmpty && !(sender.draggingSource is ShelfCard) && !(sender.draggingSource is ShelfDragAll)
+        onDropHighlight?(ok);return ok ? .copy:[]
+    }
     override func draggingUpdated(_ sender:NSDraggingInfo)->NSDragOperation { draggingEntered(sender) }
+    override func draggingExited(_ sender:NSDraggingInfo?) { onDropHighlight?(false) }
+    override func draggingEnded(_ sender:NSDraggingInfo) { onDropHighlight?(false) }
     override func prepareForDragOperation(_ sender:NSDraggingInfo)->Bool { !Self.fileURLs(sender.draggingPasteboard).isEmpty }
-    override func performDragOperation(_ sender:NSDraggingInfo)->Bool { let urls=Self.fileURLs(sender.draggingPasteboard);guard !urls.isEmpty else { return false };onFilesDropped?(urls);return true }
+    override func performDragOperation(_ sender:NSDraggingInfo)->Bool { onDropHighlight?(false);let urls=Self.fileURLs(sender.draggingPasteboard);guard !urls.isEmpty else { return false };onFilesDropped?(urls);return true }
 }
-/// A vertical shelf never wraps into a second column. Unlike a flow layout,
-/// it can resize through compact intermediate widths without stale item metrics.
+/// One column of rows; it never wraps into a second column.
 @MainActor private final class ShelfColumnLayout:NSCollectionViewLayout {
-    var itemHeight:CGFloat=108
-    var minimumInteritemSpacing:CGFloat=0
-    var minimumLineSpacing:CGFloat=4
-    var sectionInset=NSEdgeInsets(top:8,left:10,bottom:10,right:10)
+    var itemHeight:CGFloat=46
+    var minimumLineSpacing:CGFloat=2
+    var sectionInset=NSEdgeInsets(top:6,left:8,bottom:6,right:8)
     private var attributes:[NSCollectionViewLayoutAttributes]=[]
     private var contentSize=NSSize.zero
     override func prepare() {
@@ -492,44 +526,47 @@ private final class ShelfPanel:NSPanel {
     }
     override func draw(_ dirtyRect:NSRect) {
         super.draw(dirtyRect)
-        if !emptyMessage.isEmpty {
-            let paragraph=NSMutableParagraphStyle();paragraph.alignment = .center
-            (emptyMessage as NSString).draw(in:NSRect(x:15,y:bounds.midY-10,width:max(0,bounds.width-30),height:35),withAttributes:[.font:NSFont.systemFont(ofSize:12),.foregroundColor:NSColor.secondaryLabelColor,.paragraphStyle:paragraph])
-        }
+        guard !emptyMessage.isEmpty else { return }
+        let symbol=NSImage(systemSymbolName:"tray.and.arrow.down",accessibilityDescription:nil)?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize:26,weight:.light).applying(.init(paletteColors:[.tertiaryLabelColor])))
+        let area=visibleRect
+        symbol?.draw(in:NSRect(x:area.midX-16,y:area.midY-38,width:32,height:28),from:.zero,operation:.sourceOver,fraction:1,respectFlipped:true,hints:nil)
+        let paragraph=NSMutableParagraphStyle();paragraph.alignment = .center
+        (emptyMessage as NSString).draw(in:NSRect(x:16,y:area.midY-4,width:max(0,area.width-32),height:40),withAttributes:[.font:NSFont.systemFont(ofSize:12),.foregroundColor:NSColor.secondaryLabelColor,.paragraphStyle:paragraph])
     }
 }
+/// A file row: thumbnail, name, and size · folder.
 @MainActor private final class ShelfCollectionItem:NSCollectionViewItem {
     private let icon=NSImageView()
-    private let name=NSTextField(wrappingLabelWithString:"")
+    private let name=NSTextField(labelWithString:"")
     private let detail=NSTextField(labelWithString:"")
     private var url:URL?
-    private var mode:FloatShelfViewMode = .icons
     private var thumbnailRequest:QLThumbnailGenerator.Request?
     override var isSelected:Bool { didSet { updateSelection() } }
     override func loadView() {
-        view=NSView();view.wantsLayer=true;view.layer?.cornerRadius=13;view.layer?.borderWidth=1
+        view=NSView();view.wantsLayer=true;view.layer?.cornerRadius=8;view.layer?.borderWidth=1
         icon.imageScaling = .scaleProportionallyUpOrDown
-        name.font = .systemFont(ofSize:11);name.maximumNumberOfLines=2;name.isSelectable=false;name.lineBreakMode = .byWordWrapping
-        detail.font = .systemFont(ofSize:9);detail.textColor = .secondaryLabelColor;detail.lineBreakMode = .byTruncatingMiddle
+        name.font = .systemFont(ofSize:12,weight:.medium);name.lineBreakMode = .byTruncatingMiddle
+        detail.font = .systemFont(ofSize:10);detail.textColor = .secondaryLabelColor;detail.lineBreakMode = .byTruncatingMiddle
         view.addSubview(icon);view.addSubview(name);view.addSubview(detail)
         view.setAccessibilityElement(true);view.setAccessibilityRole(.button)
     }
     override func viewDidLayout() {
         super.viewDidLayout()
-        if mode == .icons {
-            icon.frame=NSRect(x:(view.bounds.width-60)/2,y:43,width:60,height:60)
-            name.alignment = .center;name.frame=NSRect(x:4,y:3,width:max(0,view.bounds.width-8),height:35);detail.isHidden=true
-        } else {
-            icon.frame=NSRect(x:7,y:8,width:32,height:32);name.alignment = .left;name.frame=NSRect(x:49,y:24,width:max(0,view.bounds.width-57),height:17)
-            detail.isHidden=false;detail.frame=NSRect(x:49,y:7,width:max(0,view.bounds.width-57),height:14)
-        }
+        let h=view.bounds.height
+        icon.frame=NSRect(x:6,y:(h-34)/2,width:34,height:34)
+        name.frame=NSRect(x:48,y:h/2+1,width:max(0,view.bounds.width-56),height:17)
+        detail.frame=NSRect(x:48,y:h/2-16,width:max(0,view.bounds.width-56),height:14)
     }
-    func configure(url:URL,mode:FloatShelfViewMode) {
-        _=view;self.url=url;self.mode=mode
+    func configure(url:URL) {
+        _=view;self.url=url
         if let request=thumbnailRequest { QLThumbnailGenerator.shared.cancel(request) }
-        name.stringValue=url.lastPathComponent;detail.stringValue=url.deletingLastPathComponent().path;icon.image=NSWorkspace.shared.icon(forFile:url.path)
-        view.toolTip=url.path;view.setAccessibilityLabel(url.lastPathComponent);view.needsLayout=true;updateSelection()
-        let request=QLThumbnailGenerator.Request(fileAt:url,size:NSSize(width:96,height:96),scale:NSScreen.main?.backingScaleFactor ?? 2,representationTypes:.all)
+        name.stringValue=url.lastPathComponent
+        let values=try? url.resourceValues(forKeys:[.fileSizeKey,.isDirectoryKey])
+        let size=values?.isDirectory == true ? L10n.text("Folder"):values?.fileSize.map { ByteCountFormatter.string(fromByteCount:Int64($0),countStyle:.file) }
+        detail.stringValue=[size,url.deletingLastPathComponent().lastPathComponent].compactMap { $0 }.joined(separator:" · ")
+        icon.image=NSWorkspace.shared.icon(forFile:url.path)
+        view.toolTip=(url.path as NSString).abbreviatingWithTildeInPath;view.setAccessibilityLabel(url.lastPathComponent);view.needsLayout=true;updateSelection()
+        let request=QLThumbnailGenerator.Request(fileAt:url,size:NSSize(width:68,height:68),scale:NSScreen.main?.backingScaleFactor ?? 2,representationTypes:.all)
         thumbnailRequest=request
         QLThumbnailGenerator.shared.generateBestRepresentation(for:request) { [weak self] representation,_ in
             DispatchQueue.main.async { guard let self,self.url==url,let representation else { return };self.icon.image=representation.nsImage }
@@ -542,33 +579,46 @@ private final class ShelfPanel:NSPanel {
         view.setAccessibilitySelected(isSelected)
     }
 }
-/// The files are the drag target; the visible paperclip is a separate window grip.
-@MainActor private final class ShelfCarryGrip:NSView,NSDraggingSource {
+
+/// Starts a drag of all given files, with small thumbnails under the pointer.
+@MainActor private func beginFilesDrag(_ urls:[URL],from view:NSView,event:NSEvent,thumbnails:[URL:NSImage],source:NSDraggingSource) {
+    let point=view.convert(event.locationInWindow,from:nil)
+    let items=urls.enumerated().map { index,url in
+        let item=NSDraggingItem(pasteboardWriter:url as NSURL),image=(thumbnails[url] ?? NSWorkspace.shared.icon(forFile:url.path)).copy() as! NSImage;image.size=NSSize(width:42,height:42)
+        item.setDraggingFrame(NSRect(x:point.x-21+CGFloat(index%5)*3,y:point.y-21+CGFloat(index%5)*3,width:42,height:42),contents:image);return item
+    }
+    view.beginDraggingSession(with:items,event:event,source:source)
+}
+
+/// The minimized Float: a stack of thumbnails and the count. Click: open. Drag: carry all files.
+/// The dots on the right move the card.
+@MainActor private final class ShelfCard:NSView,NSDraggingSource {
     var urls:(()->[URL])?
     var onDragBegan:(()->Void)?
     var onDragEnded:(()->Void)?
-    var contextMenu:(()->NSMenu?)?
-    override func menu(for event:NSEvent)->NSMenu? { contextMenu?() }
     var onClick:(()->Void)?
-    var onInteraction:((Bool)->Void)?
     var onMoveEnded:(()->Void)?
+    var contextMenu:(()->NSMenu?)?
     var fileURLs:[URL]=[] { didSet { if oldValue != fileURLs { loadThumbnails() } } }
     private var thumbnails:[URL:NSImage]=[:]
     private var requests:[QLThumbnailGenerator.Request]=[]
     private var origin=NSPoint.zero
     private var sessionActive=false
     private var moved=false
+    static let gripWidth:CGFloat=22
     override var acceptsFirstResponder:Bool { true }
     override init(frame frameRect:NSRect) {
         super.init(frame:frameRect);setAccessibilityElement(true);setAccessibilityRole(.button)
-        setAccessibilityLabel(L10n.text("Expand Float"))
+        setAccessibilityLabel(L10n.text("Open Float"))
     }
     required init?(coder:NSCoder) { super.init(coder:coder) }
     override func accessibilityPerformPress()->Bool { onClick?();return true }
+    override func menu(for event:NSEvent)->NSMenu? { contextMenu?() }
+    override func resetCursorRects() { addCursorRect(NSRect(x:bounds.maxX-Self.gripWidth,y:0,width:Self.gripWidth,height:bounds.height),cursor:.openHand) }
     private func loadThumbnails() {
         for request in requests { QLThumbnailGenerator.shared.cancel(request) };requests=[];thumbnails=[:]
         for url in fileURLs.suffix(3) {
-            let request=QLThumbnailGenerator.Request(fileAt:url,size:NSSize(width:96,height:96),scale:window?.backingScaleFactor ?? 2,representationTypes:.all)
+            let request=QLThumbnailGenerator.Request(fileAt:url,size:NSSize(width:72,height:72),scale:window?.backingScaleFactor ?? 2,representationTypes:.all)
             requests.append(request)
             QLThumbnailGenerator.shared.generateBestRepresentation(for:request) { [weak self] result,_ in
                 DispatchQueue.main.async { guard let self,self.fileURLs.suffix(3).contains(url),let result else { return };self.thumbnails[url]=result.nsImage;self.needsDisplay=true }
@@ -577,45 +627,78 @@ private final class ShelfPanel:NSPanel {
         needsDisplay=true
     }
     override func draw(_ dirtyRect:NSRect) {
-        let visible=Array(fileURLs.suffix(3))
+        let visible=Array(fileURLs.suffix(3)),stackCenter=NSPoint(x:36,y:bounds.midY)
         if visible.isEmpty {
-            NSImage(systemSymbolName:"tray.and.arrow.down",accessibilityDescription:nil)?.draw(in:NSRect(x:24,y:20,width:52,height:52))
+            NSImage(systemSymbolName:"tray.and.arrow.down",accessibilityDescription:nil)?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize:22,weight:.light).applying(.init(paletteColors:[.secondaryLabelColor])))?.draw(in:NSRect(x:stackCenter.x-15,y:stackCenter.y-13,width:30,height:26))
         }
         for (index,url) in visible.enumerated() {
             NSGraphicsContext.saveGraphicsState()
-            let offset=CGFloat(visible.count-index-1),transform=AffineTransform(translationByX:bounds.midX,byY:bounds.midY-3)
-            var rotated=transform;rotated.rotate(byDegrees:offset * -7);rotated.translate(x:-36+offset * -2,y:-36-offset * 2)
-            (rotated as NSAffineTransform).concat()
-            let rect=NSRect(x:0,y:0,width:72,height:72)
-            let shadow=NSShadow();shadow.shadowColor=NSColor.black.withAlphaComponent(0.2);shadow.shadowBlurRadius=3;shadow.shadowOffset=NSSize(width:0,height:-1);shadow.set()
-            let icon=thumbnails[url] ?? NSWorkspace.shared.icon(forFile:url.path)
-            icon.draw(in:rect,from:.zero,operation:.sourceOver,fraction:1,respectFlipped:true,hints:[.interpolation:NSImageInterpolation.high])
+            let offset=CGFloat(visible.count-index-1)
+            var transform=AffineTransform(translationByX:stackCenter.x,byY:stackCenter.y);transform.rotate(byDegrees:offset * -8);transform.translate(x:-20-offset*2,y:-20-offset*2)
+            (transform as NSAffineTransform).concat()
+            let shadow=NSShadow();shadow.shadowColor=NSColor.black.withAlphaComponent(0.25);shadow.shadowBlurRadius=2;shadow.shadowOffset=NSSize(width:0,height:-1);shadow.set()
+            (thumbnails[url] ?? NSWorkspace.shared.icon(forFile:url.path)).draw(in:NSRect(x:0,y:0,width:40,height:40),from:.zero,operation:.sourceOver,fraction:1,respectFlipped:true,hints:[.interpolation:NSImageInterpolation.high])
             NSGraphicsContext.restoreGraphicsState()
         }
-        // A silver wire clip keeps the stack recognizable without a surrounding window.
-        let clip=NSBezierPath();clip.move(to:NSPoint(x:76,y:29));clip.line(to:NSPoint(x:57,y:72))
-        clip.curve(to:NSPoint(x:78,y:81),controlPoint1:NSPoint(x:47,y:94),controlPoint2:NSPoint(x:70,y:101))
-        clip.line(to:NSPoint(x:94,y:43));clip.curve(to:NSPoint(x:81,y:37),controlPoint1:NSPoint(x:102,y:26),controlPoint2:NSPoint(x:87,y:22))
-        clip.line(to:NSPoint(x:66,y:72));clip.lineCapStyle = .round
-        NSColor.black.withAlphaComponent(0.24).setStroke();clip.lineWidth=4.5;clip.stroke()
-        NSColor(srgbRed:0.76,green:0.79,blue:0.77,alpha:1).setStroke();clip.lineWidth=2.6;clip.stroke()
-        NSColor.white.withAlphaComponent(0.8).setStroke();clip.lineWidth=0.7;clip.stroke()
+        let count=fileURLs.count
+        let number=NSAttributedString(string:"\(count)",attributes:[.font:NSFont.systemFont(ofSize:20,weight:.bold),.foregroundColor:NSColor.labelColor])
+        let word=NSAttributedString(string:L10n.text(count==1 ? "file":"files"),attributes:[.font:NSFont.systemFont(ofSize:11),.foregroundColor:NSColor.secondaryLabelColor])
+        number.draw(at:NSPoint(x:70,y:bounds.midY-2))
+        word.draw(at:NSPoint(x:71,y:bounds.midY-17))
+        // Two columns of dots: the move grip.
+        NSColor.tertiaryLabelColor.setFill()
+        for column in 0..<2 { for row in 0..<3 {
+            NSBezierPath(ovalIn:NSRect(x:bounds.maxX-15+CGFloat(column)*5,y:bounds.midY-8+CGFloat(row)*6,width:3,height:3)).fill()
+        } }
     }
-    override func mouseDown(with event:NSEvent) { origin=convert(event.locationInWindow,from:nil);moved=false;onInteraction?(true) }
-    override func mouseUp(with event:NSEvent) { onInteraction?(false);if !moved && !sessionActive { onClick?() } }
+    override func mouseDown(with event:NSEvent) { origin=convert(event.locationInWindow,from:nil);moved=false }
+    override func mouseUp(with event:NSEvent) { if !moved && !sessionActive { onClick?() } }
     override func mouseDragged(with event:NSEvent) {
         let point=convert(event.locationInWindow,from:nil),values=urls?() ?? []
         guard !sessionActive,hypot(point.x-origin.x,point.y-origin.y)>3 else { return };moved=true
-        if origin.x>62 && origin.y>40 {
-            window?.performDrag(with:event);onInteraction?(false);onMoveEnded?();return
-        }
-        guard !values.isEmpty else { return }
-        let items=values.enumerated().map { index,url in
-            let item=NSDraggingItem(pasteboardWriter:url as NSURL),image=(thumbnails[url] ?? NSWorkspace.shared.icon(forFile:url.path)).copy() as! NSImage;image.size=NSSize(width:42,height:42)
-            item.setDraggingFrame(NSRect(x:point.x+CGFloat(index%5)*3,y:point.y+CGFloat(index%5)*3,width:42,height:42),contents:image);return item
-        }
-        sessionActive=true;onDragBegan?();beginDraggingSession(with:items,event:event,source:self)
+        if origin.x>bounds.maxX-Self.gripWidth || values.isEmpty { window?.performDrag(with:event);onMoveEnded?();return }
+        sessionActive=true;onDragBegan?();beginFilesDrag(values,from:self,event:event,thumbnails:thumbnails,source:self)
     }
     func draggingSession(_ session:NSDraggingSession,sourceOperationMaskFor context:NSDraggingContext)->NSDragOperation { [.copy,.move,.link] }
-    func draggingSession(_ session:NSDraggingSession,endedAt screenPoint:NSPoint,operation:NSDragOperation) { sessionActive=false;onInteraction?(false);onDragEnded?() }
+    func draggingSession(_ session:NSDraggingSession,endedAt screenPoint:NSPoint,operation:NSDragOperation) { sessionActive=false;onDragEnded?() }
+}
+
+/// A button-like handle: drag it onto an app or a folder to carry all files.
+@MainActor private final class ShelfDragAll:NSView,NSDraggingSource {
+    var urls:(()->[URL])?
+    var onDragBegan:(()->Void)?
+    var onDragEnded:(()->Void)?
+    var onClick:(()->Void)?
+    var isEnabled=true { didSet { needsDisplay=true } }
+    private var origin=NSPoint.zero
+    private var sessionActive=false
+    private var moved=false
+    private var pressed=false { didSet { needsDisplay=true } }
+    override init(frame frameRect:NSRect) {
+        super.init(frame:frameRect);setAccessibilityElement(true);setAccessibilityRole(.button);setAccessibilityLabel(L10n.text("Drag all"))
+    }
+    required init?(coder:NSCoder) { super.init(coder:coder) }
+    override func resetCursorRects() { if isEnabled { addCursorRect(bounds,cursor:.openHand) } }
+    override func accessibilityPerformPress()->Bool { onClick?();return true }
+    override func draw(_ dirtyRect:NSRect) {
+        let shape=NSBezierPath(roundedRect:bounds.insetBy(dx:0.5,dy:2.5),xRadius:6,yRadius:6)
+        NarPalette.gold.withAlphaComponent(isEnabled ? (pressed ? 0.32:0.18):0.07).setFill();shape.fill()
+        NarPalette.gold.withAlphaComponent(isEnabled ? 0.6:0.2).setStroke();shape.lineWidth=1;shape.stroke()
+        let color=isEnabled ? NSColor.labelColor:NSColor.tertiaryLabelColor
+        let title=NSAttributedString(string:L10n.text("Drag all"),attributes:[.font:NSFont.systemFont(ofSize:11,weight:.semibold),.foregroundColor:color])
+        let symbol=NSImage(systemSymbolName:"hand.draw",accessibilityDescription:nil)?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize:11,weight:.semibold).applying(.init(paletteColors:[color])))
+        let iconWidth:CGFloat=symbol == nil ? 0:16,total=iconWidth+title.size().width
+        var x=bounds.midX-total/2
+        if let symbol { symbol.draw(in:NSRect(x:x,y:bounds.midY-7,width:13,height:13));x+=iconWidth }
+        title.draw(at:NSPoint(x:x,y:bounds.midY-title.size().height/2))
+    }
+    override func mouseDown(with event:NSEvent) { origin=convert(event.locationInWindow,from:nil);moved=false;pressed=true }
+    override func mouseUp(with event:NSEvent) { pressed=false;if !moved && !sessionActive { onClick?() } }
+    override func mouseDragged(with event:NSEvent) {
+        let point=convert(event.locationInWindow,from:nil),values=urls?() ?? []
+        guard isEnabled,!sessionActive,!values.isEmpty,hypot(point.x-origin.x,point.y-origin.y)>3 else { return }
+        moved=true;pressed=false;sessionActive=true;onDragBegan?();beginFilesDrag(values,from:self,event:event,thumbnails:[:],source:self)
+    }
+    func draggingSession(_ session:NSDraggingSession,sourceOperationMaskFor context:NSDraggingContext)->NSDragOperation { [.copy,.move,.link] }
+    func draggingSession(_ session:NSDraggingSession,endedAt screenPoint:NSPoint,operation:NSDragOperation) { sessionActive=false;onDragEnded?() }
 }

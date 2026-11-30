@@ -133,6 +133,7 @@ struct SettingsRoot:View {
     }
     private func terminateIfWorkStopped() {
         guard state.termination.canTerminate(working:state.working || toolSetupWorking) else { return }
+        NarQuit.allowed=true
         NSApp.terminate(nil)
         // Only reached when the quit was refused. SIGTERM must still end Nar, so take its default action.
         ProcessRunner.terminateAll();signal(SIGTERM,SIG_DFL);raise(SIGTERM)
@@ -369,7 +370,18 @@ struct SettingsRoot:View {
     func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply {
         // Sparkle can resume an earlier install without the postponement callback.
         // Never terminate a conversion before it has committed its results.
-        (state.working || toolSetupWorking) ? .terminateCancel:.terminateNow
+        if state.working || toolSetupWorking { NarQuit.allowed=false;return .terminateCancel }
+        // Quit from the Dock or ⌘Q closes Nar's windows; Nar keeps running for the wheel.
+        // Only Settings › Quit Nar, a logout or shutdown, a signal, or a self-test really quits.
+        if NarQuit.allowed || NarQuit.systemIsQuitting || NarQuit.selfTest { return .terminateNow }
+        closeAllWindows();return .terminateCancel
+    }
+    /// Closes every Nar window and Float. The menu bar item, the wheel and the drag watcher stay.
+    func closeAllWindows() {
+        for shelf in state.floatShelves { shelf.close() }
+        for window in NSApp.windows where (window.isVisible || window.isMiniaturized) && window.canBecomeMain && (window is ToolPanel || (window.styleMask.contains(.titled) && !(window is NSPanel))) {
+            window.close()
+        }
     }
     /// A Dock click brings Nar's open windows forward. Settings opens only when no Nar window is open.
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool {
@@ -421,4 +433,18 @@ final class ToolPanel:NSPanel {
     override func validateUserInterfaceItem(_ item:NSValidatedUserInterfaceItem)->Bool {
         item.action == #selector(performClose(_:)) ? styleMask.contains(.closable):super.validateUserInterfaceItem(item)
     }
+}
+
+/// Whether a quit request really ends Nar. See AppDelegate.applicationShouldTerminate.
+@MainActor enum NarQuit {
+    /// Set by Settings › Quit Nar (and the SIGTERM handler) right before it quits.
+    static var allowed=false
+    /// Self-test and audit runs end themselves with terminate.
+    static let selfTest=CommandLine.arguments.dropFirst().contains { $0.hasPrefix("--") && $0 != "--background" }
+    /// A logout, restart or shutdown sends its quit with a reason; the Dock's Quit does not.
+    static var systemIsQuitting:Bool {
+        guard let event=NSAppleEventManager.shared().currentAppleEvent,event.eventClass == kCoreEventClass,event.eventID == kAEQuitApplication else { return false }
+        return event.attributeDescriptor(forKeyword:kAEQuitReason) != nil
+    }
+    static func quit() { allowed=true;NSApp.terminate(nil) }
 }

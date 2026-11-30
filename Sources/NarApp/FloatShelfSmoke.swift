@@ -60,32 +60,36 @@ import AppKit
         let originals=try ([text]+images).map{try Data(contentsOf:$0)}
         let shelf=FloatShelfController(urls:[text]+images);self.shelf=shelf;shelf.showWindow(nil);await pause()
         let window=shelf.window!,views=children(window.contentView!)
-        try check(!shelf.isExpanded && abs(window.frame.width-112)<1,"Float starts as a compact stack without window chrome")
-        try capture("mac-float-stack.png")
-        let stack=views.first{$0.accessibilityIdentifier()=="float.carry"}!
-        try check(stack.accessibilityPerformPress(),"Stack exposes a native accessibility press action");await pause()
-        try check(shelf.isExpanded && abs(window.frame.width-156)<1,"Press opens a slim vertical shelf")
+        try check(shelf.isExpanded && abs(window.frame.width-FloatShelfController.panelWidth)<1,"Float opens as a panel")
+        let buttons=views.compactMap { $0 as? NSButton }.map(\.title)
+        for title in ["AirDrop","Share","Finder","Remove","Clear"] { try check(buttons.contains(L10n.text(title)),"The \(title) button is visible") }
+        try check(views.contains { $0.accessibilityIdentifier()=="float.dragAll" },"The Drag all handle is visible")
         let collection=views.compactMap{$0 as? NSCollectionView}.first!
         collection.layoutSubtreeIfNeeded()
         let frames=(0..<4).compactMap{collection.layoutAttributesForItem(at:IndexPath(item:$0,section:0))?.frame}
-        try check(frames.count==4 && Set(frames.map{Int($0.minX)}).count==1,"All files occupy one centered thumbnail column")
-        try capture("mac-float-expanded.png")
-        shelf.append([images[0]]);try check(shelf.urls.count==4,"Dropping an existing path does not duplicate the stack")
+        try check(frames.count==4 && Set(frames.map{Int($0.minX)}).count==1,"All files are rows in one list")
+        try capture("mac-float-panel.png")
+        let remove=views.compactMap { $0 as? NSButton }.first { $0.title==L10n.text("Remove") }!
+        try check(!remove.isEnabled,"Remove waits for a selection")
+        shelf.append([images[0]]);try check(shelf.urls.count==4,"Dropping an existing path does not duplicate a file")
         await key(0,"a",flags:.command);try check(shelf.selectedURLs.count==4,"Command+A selects all files")
-        await key(53,"\u{1b}");try check(shelf.isExpanded && shelf.selectedURLs.isEmpty,"First Escape clears selection")
-        await key(53,"\u{1b}");try check(!shelf.isExpanded,"Second Escape returns to the stack")
-        shelf.attach(to:.top);await pause()
-        try check(window.frame.maxY>(window.screen?.visibleFrame.maxY ?? 0),"Top edge attachment leaves a small visible tab")
+        try check(remove.isEnabled,"Remove works with a selection")
+        try capture("mac-float-selected.png")
+        await key(53,"\u{1b}");try check(shelf.isExpanded && shelf.selectedURLs.isEmpty,"First Escape clears the selection")
+        await key(53,"\u{1b}");try check(!shelf.isExpanded && abs(window.frame.width-FloatShelfController.cardSize.width)<1,"Second Escape minimizes to a card (\(shelf.isExpanded) \(window.frame.size))")
+        try capture("mac-float-card.png")
+        let card=views.first{$0.accessibilityIdentifier()=="float.carry"}!
+        try check(card.accessibilityPerformPress(),"The card opens with a press");await pause()
+        try check(shelf.isExpanded,"Pressing the card opens the panel")
+        shelf.setExpanded(false);shelf.attach(to:.top);await pause()
+        try check(window.frame.maxY>(window.screen?.visibleFrame.maxY ?? 0),"A card at the top edge tucks up and leaves a tab")
         shelf.setExpanded(true);await pause()
-        try check(abs(window.frame.maxY-(window.screen?.visibleFrame.maxY ?? 0))<1,"Opening a tucked stack brings the full shelf on screen")
-        shelf.attach(to:nil);shelf.setViewMode(.list);await pause()
-        try check(shelf.viewMode == .list && abs(window.frame.width-284)<1,"List mode stays available from Float options")
-        try capture("mac-float-list.png")
-        shelf.setViewMode(.icons);await pause()
+        try check(abs(window.frame.maxY-(window.screen?.visibleFrame.maxY ?? 0))<1,"Opening a tucked card brings the full panel on screen")
+        shelf.attach(to:nil)
         await key(0,"a",flags:.command);await key(51,"\u{7f}")
         try check(shelf.urls.isEmpty,"Delete removes only the selected Float references")
         for (index,url) in ([text]+images).enumerated() { try check(try Data(contentsOf:url)==originals[index],"Original \(url.lastPathComponent) remains byte-for-byte intact") }
-        shelf.setExpanded(false);await pause();try capture("mac-float-empty.png")
+        await pause();try capture("mac-float-empty.png")
     }
 }
 

@@ -12,7 +12,7 @@ import NarCore
         for _ in 0..<100 { if model != nil { break };await sleep(0.1) }
         guard let model else { try? Data("no player".utf8).write(to:output);NSApp.terminate(nil);return }
         // The test changes the owner's player settings; it puts them back at the end.
-        let saved=(UserDefaults.standard.object(forKey:"playerVisual"),UserDefaults.standard.object(forKey:"playerFilter"),UserDefaults.standard.object(forKey:"playerShuffle"))
+        let saved=(UserDefaults.standard.object(forKey:"playerVisual"),UserDefaults.standard.object(forKey:"playerFilter"),UserDefaults.standard.object(forKey:"playerShuffle"),UserDefaults.standard.object(forKey:"playerVolume"),UserDefaults.standard.object(forKey:"playerMuted"))
         func state() async -> String {
             for _ in 0..<150 { if !model.preparing,(model.image != nil || model.player != nil || model.failure != nil) { break };await sleep(0.1) }
             await sleep(1.2)
@@ -45,7 +45,25 @@ import NarCore
             model.search=query;log.append("search \(query) → \(model.listed.map { model.navigator.items[$0].url.lastPathComponent })")
         }
         model.search=""
-        for (key,value) in [("playerVisual",saved.0),("playerFilter",saved.1),("playerShuffle",saved.2)] {
+        // Volume reaches the player; Add keeps the current item; removing the current item moves on.
+        model.volume=0.4;model.muted=true
+        log.append("volume \(model.player?.volume ?? -1) muted=\(model.player?.isMuted ?? false)")
+        model.muted=false
+        let playing=model.item?.url.lastPathComponent ?? "-",count=model.navigator.items.count
+        if let first=model.navigator.items.first?.url { model.add([first]) }
+        log.append("add same file → \(model.navigator.items.count-count) new")
+        let folder=FileManager.default.temporaryDirectory.appendingPathComponent("nar-player-smoke",isDirectory:true)
+        try? FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        let copy=folder.appendingPathComponent("added copy.\(model.navigator.items[0].url.pathExtension)")
+        try? FileManager.default.removeItem(at:copy);try? FileManager.default.copyItem(at:model.navigator.items[0].url,to:copy)
+        model.add([copy])
+        log.append("add new file → \(model.navigator.items.count) items, still \(model.item?.url.lastPathComponent ?? "-") (was \(playing))")
+        if let current=model.navigator.current { model.remove([current]) }
+        log.append("remove current → "+(await state()))
+        for _ in 0..<50 { if model.info.count >= model.navigator.items.count { break };await sleep(0.1) }
+        log.append("details "+model.details(0).replacingOccurrences(of:"\n",with:" | "))
+        try? FileManager.default.removeItem(at:folder)
+        for (key,value) in [("playerVisual",saved.0),("playerFilter",saved.1),("playerShuffle",saved.2),("playerVolume",saved.3),("playerMuted",saved.4)] {
             if let value { UserDefaults.standard.set(value,forKey:key) } else { UserDefaults.standard.removeObject(forKey:key) }
         }
         try? Data(log.joined(separator:"\n").utf8).write(to:output)

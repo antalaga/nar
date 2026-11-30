@@ -67,4 +67,32 @@ final class PlayNavigatorTests:XCTestCase {
         XCTAssertTrue(PlaySearch.matches("  ",["anything"]))
         XCTAssertEqual(PlaySearch.pathFields(URL(fileURLWithPath:"/Music/Andalusi/Ibn Baya/03 Song.mp3")),["03 Song.mp3","Andalusi","Ibn Baya"])
     }
+    func testAppendKeepsTheCurrentItemAndSkipsDuplicates() {
+        var navigator=PlayNavigator(items:Array(items.prefix(3)))
+        navigator.next()
+        XCTAssertEqual(navigator.append([items[0],items[5],items[6]]),2)
+        XCTAssertEqual(navigator.items.count,5)
+        XCTAssertEqual(navigator.current,1)
+        XCTAssertEqual(navigator.place.count,5)
+    }
+    func testRemoveMovesToTheNextItemWhenTheCurrentOneGoes() {
+        var navigator=PlayNavigator(items:items)
+        navigator.jump(to:3)
+        XCTAssertFalse(navigator.remove([0,1]))
+        XCTAssertEqual(navigator.item,items[3])
+        XCTAssertTrue(navigator.remove([1]))   // items[3] was at 1 now
+        XCTAssertEqual(navigator.item,items[4])
+        var atEnd=PlayNavigator(items:items)
+        atEnd.jump(to:7)
+        XCTAssertTrue(atEnd.remove([7]))
+        XCTAssertEqual(atEnd.item,items[6])
+        var filtered=PlayNavigator(items:items,filter:.videos)
+        XCTAssertTrue(filtered.remove([3,4]))
+        XCTAssertEqual(filtered.filter,.all)
+        XCTAssertEqual(filtered.items.count,6)
+        XCTAssertNotNil(filtered.item)
+        var empty=PlayNavigator(items:Array(items.prefix(1)))
+        XCTAssertTrue(empty.remove([0]))
+        XCTAssertNil(empty.item)
+    }
 }

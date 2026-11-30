@@ -73,7 +73,7 @@ public enum MediaPlaylist {
 /// follows the same path forward again before it picks new ones. Repeat wraps around (in order) or starts
 /// a new round (shuffle); without it the arrows stop at the end.
 public struct PlayNavigator:Sendable {
-    public let items:[PlayItem]
+    public private(set) var items:[PlayItem]
     public private(set) var filter:PlayFilter = .all
     public private(set) var shuffle=false
     public var repeats=true
@@ -132,6 +132,36 @@ public struct PlayNavigator:Sendable {
         let list=visible
         current=shuffle ? list[random(list.count)]:(list.first { $0>(current ?? -1) } ?? list.first)
         restartHistory()
+    }
+    /// Adds items at the end. Files already in the list are not added again. Returns how many were added.
+    @discardableResult public mutating func append(_ new:[PlayItem])->Int {
+        var known=Set(items.map(\.url.standardizedFileURL))
+        let fresh=new.filter { known.insert($0.url.standardizedFileURL).inserted }
+        items+=fresh
+        if current == nil { current=visible.first;restartHistory() }
+        return fresh.count
+    }
+    /// Takes items out of the list (the files stay). When the current item goes, the next one in the list
+    /// becomes current (or the one before, at the end). Returns true when the current item changed.
+    @discardableResult public mutating func remove(_ indices:Set<Int>)->Bool {
+        let gone=indices.filter { items.indices.contains($0) }
+        guard !gone.isEmpty else { return false }
+        let old=current
+        let lostCurrent=old.map { gone.contains($0) } ?? false
+        // The item to land on, in old numbers: the next kept visible one, else the last kept visible one before.
+        var landing=old
+        if lostCurrent,let old {
+            let kept=visible.filter { !gone.contains($0) }
+            landing=kept.first { $0>old } ?? kept.last { $0<old }
+        }
+        func shifted(_ index:Int)->Int { index-gone.filter { $0<index }.count }
+        items=items.enumerated().filter { !gone.contains($0.offset) }.map(\.element)
+        if !items.contains(where:{ filter.allows($0.kind) }) { filter = .all }
+        current=landing.map(shifted) ?? visible.first
+        history=history.filter { !gone.contains($0) }.map(shifted)
+        seen=Set(seen.filter { !gone.contains($0) }.map(shifted))
+        if let current,let at=history.firstIndex(of:current) { position=at } else { restartHistory() }
+        return lostCurrent
     }
     public mutating func jump(to index:Int) { guard items.indices.contains(index) else { return };current=index;restartHistory() }
 

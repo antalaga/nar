@@ -133,16 +133,12 @@ import NarCore
         // Not a tool job: its error must not show in the editor of the last one.
         if !working { activeTool=nil;activeInputs=[] }
         switch action {
-        case .play:
+        case .open:
             onPlay?(urls)
         case .copyPath:
             NSPasteboard.general.clearContents()
             if NSPasteboard.general.setString(urls.map(\.path).joined(separator:"\n"),forType:.string) { reportSuccess(.action("File paths copied.",files:urls)) }
             else { error="Could not copy the selected file paths." }
-        case .copy:
-            NSPasteboard.general.clearContents()
-            if NSPasteboard.general.writeObjects(urls as [NSURL]) { reportSuccess(.action("Files copied.",files:urls)) }
-            else { error="Could not copy the selected files." }
         case .airDrop:
             if let service=NSSharingService(named:.sendViaAirDrop),service.canPerform(withItems:urls) { sharingService=service;service.delegate=self;service.perform(withItems:urls) }
             else { error="AirDrop is unavailable on this Mac." }
@@ -217,7 +213,8 @@ extension AppState:NSSharingServiceDelegate {
 }
 
 enum FileAction:String,CaseIterable {
-    case play,airDrop,float,copy,move,copyPath,terminal
-    var title:String { switch self { case .play:return "Play";case .airDrop:return "AirDrop";case .float:return "Float";case .copy:return "Copy";case .move:return "Move";case .copyPath:return "Copy Path";case .terminal:return "Terminal" } }
-    var symbol:String { switch self { case .play:return "play.circle";case .airDrop:return "dot.radiowaves.left.and.right";case .float:return "rectangle.on.rectangle";case .copy:return "doc.on.doc";case .move:return "folder";case .copyPath:return "link";case .terminal:return "terminal" } }
+    /// Open shows photos, videos and music in Nar's player.
+    case open,airDrop,float,move,copyPath,terminal
+    var title:String { switch self { case .open:return "Open";case .airDrop:return "AirDrop";case .float:return "Float";case .move:return "Move";case .copyPath:return "Copy Path";case .terminal:return "Terminal" } }
+    var symbol:String { switch self { case .open:return "play.rectangle";case .airDrop:return "dot.radiowaves.left.and.right";case .float:return "rectangle.on.rectangle";case .move:return "folder";case .copyPath:return "link";case .terminal:return "terminal" } }
 }

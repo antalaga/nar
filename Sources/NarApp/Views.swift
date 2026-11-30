@@ -129,7 +129,7 @@ struct SettingsView:View {
                 HStack(spacing:12) {
                     Text("Nar runs in the background, so the wheel is ready in Finder. Open Nar again to see this window.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                     Spacer()
-                    Button("Quit Nar") { NSApp.terminate(nil) }
+                    Button("Quit Nar") { NarQuit.quit() }
                 }.padding(10)
             }
         }.padding(26).frame(maxWidth:680) }.frame(maxWidth:.infinity)

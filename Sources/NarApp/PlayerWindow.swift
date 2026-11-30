@@ -4,6 +4,7 @@ import AVFoundation
 import ImageIO
 import QuickLookThumbnailing
 import NarCore
+import UniformTypeIdentifiers
 
 /// Plays a mix of photos, videos and sound, one after another.
 /// → or scroll down: next. ← or scroll up: previous. Space: play or pause. ↑ ↓: jump forward or back.
@@ -25,11 +26,14 @@ import NarCore
     @Published var visual:Int { didSet { UserDefaults.standard.set(visual,forKey:"playerVisual") } }
     /// A short note on screen after a jump, such as "+10 s".
     @Published var jumpNote:String?
+    /// Sound level from 0 to 1, and mute. Both are remembered.
+    @Published var volume:Float { didSet { player?.volume=volume;UserDefaults.standard.set(volume,forKey:"playerVolume") } }
+    @Published var muted:Bool { didSet { player?.isMuted=muted;UserDefaults.standard.set(muted,forKey:"playerMuted") } }
     /// The playlist search: names, folders, and song and video tags, inside the chosen filter.
     @Published var search=""
-    /// Title, artist and album of each song or video, read once when the search is first used.
-    @Published private var tags:[Int:String]=[:]
-    private var tagsTask:Task<Void,Never>?
+    /// What the playlist shows for each file: title, artist, album, length, size. Read in the background.
+    @Published private(set) var info:[URL:ItemInfo]=[:]
+    private var infoTask:Task<Void,Never>?
     static let visuals=7
     private var proxy:MediaPreviewResult?
     private var token=CancellationToken()
@@ -41,27 +45,22 @@ import NarCore
     /// `visual` picks the song view without saving it (for the screen audit).
     init(items:[PlayItem],visual:Int?=nil) {
         let defaults=UserDefaults.standard
-        navigator=PlayNavigator(items:items,filter:.all,shuffle:defaults.bool(forKey:"playerShuffle"),repeats:defaults.object(forKey:"playerRepeat") as? Bool ?? true)
+        navigator=PlayNavigator(items:items,filter:.all,shuffle:defaults.bool(forKey:"playerShuffle"),repeats:true)
         self.visual=(visual ?? defaults.integer(forKey:"playerVisual")) % Self.visuals
+        volume=defaults.object(forKey:"playerVolume") as? Float ?? 1
+        muted=defaults.bool(forKey:"playerMuted")
     }
     var item:PlayItem? { navigator.item }
     var shuffle:Bool {
         get { navigator.shuffle }
         set { navigator.setShuffle(newValue);UserDefaults.standard.set(newValue,forKey:"playerShuffle");objectWillChange.send() }
     }
-    var repeats:Bool {
-        get { navigator.repeats }
-        set { navigator.repeats=newValue;UserDefaults.standard.set(newValue,forKey:"playerRepeat");objectWillChange.send() }
-    }
     var filter:PlayFilter {
         get { navigator.filter }
         set { let before=navigator.current;navigator.setFilter(newValue);if navigator.current != before { load() } }
     }
-    var counter:String {
-        let place=navigator.place
-        let kind=item.map { ["photo":"Photo","video":"Video","audio":"Audio"][$0.kind.rawValue] ?? "" } ?? ""
-        return "\(place.index) / \(place.count) · \(L10n.text(kind))"
-    }
+    /// "3 / 12": the place in the list. The arrows go around: after the last item comes the first.
+    var counter:String { let place=navigator.place;return "\(place.index) / \(place.count)" }
 
     func next() { if navigator.next() { load() } }
     func previous() { if navigator.previous() { load() } }
@@ -71,30 +70,62 @@ import NarCore
         if !navigator.filter.allows(navigator.items[index].kind) { navigator.setFilter(.all) }
         navigator.jump(to:index);load()
     }
-    /// The rows of the playlist: the filtered items, or every item that matches the search.
+    /// The rows of the playlist: the filtered items that match the search.
     var listed:[Int] {
         let query=search.trimmingCharacters(in:.whitespaces)
         guard !query.isEmpty else { return navigator.visible }
-        return navigator.visible.filter { PlaySearch.matches(query,PlaySearch.pathFields(navigator.items[$0].url)+[tags[$0] ?? ""]) }
+        return navigator.visible.filter { index in
+            let url=navigator.items[index].url,tags=info[url]
+            return PlaySearch.matches(query,PlaySearch.pathFields(url)+[tags?.title,tags?.artist,tags?.album].compactMap { $0 })
+        }
     }
-    func stopIndexing() { tagsTask?.cancel() }
-    func indexTags() {
-        guard tagsTask == nil else { return }
-        let entries=Array(navigator.items.enumerated()).filter { $0.element.kind != .photo }
-        tagsTask=Task { [weak self] in
-            var found:[Int:String]=[:]
-            for (n,(index,entry)) in entries.enumerated() {
+    /// The name a row shows: the song or video title from its tags, else the file name.
+    func title(_ index:Int)->String {
+        let url=navigator.items[index].url
+        return info[url]?.title ?? url.deletingPathExtension().lastPathComponent
+    }
+    /// The details a row shows when the pointer rests on it.
+    func details(_ index:Int)->String {
+        let entry=navigator.items[index],about=info[entry.url]
+        var lines=[entry.url.lastPathComponent]
+        let who=[about?.artist,about?.album].compactMap { $0 }.filter { !$0.isEmpty }
+        if !who.isEmpty { lines.append(who.joined(separator:" · ")) }
+        var facts:[String]=[]
+        if let size=about?.pixels { facts.append("\(size.width) × \(size.height)") }
+        if let seconds=about?.duration,seconds>0 { facts.append(Self.clock(seconds)) }
+        if let bytes=about?.bytes { facts.append(ByteCountFormatter.string(fromByteCount:bytes,countStyle:.file)) }
+        if !facts.isEmpty { lines.append(facts.joined(separator:" · ")) }
+        lines.append((entry.url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath)
+        return lines.joined(separator:"\n")
+    }
+    static func clock(_ seconds:Double)->String { let s=Int(max(0,seconds));return s >= 3600 ? String(format:"%d:%02d:%02d",s/3600,s%3600/60,s%60):String(format:"%d:%02d",s/60,s%60) }
+
+    /// Adds files at the end of the list; the current item keeps playing.
+    func add(_ urls:[URL]) {
+        let before=navigator.current
+        guard navigator.append(MediaPlaylist.items(from:urls))>0 else { return }
+        objectWillChange.send()
+        if before == nil { load() }
+        readInfo()
+    }
+    /// Takes items out of the list. The files stay where they are.
+    func remove(_ indices:Set<Int>) {
+        if navigator.remove(indices) { load() } else { objectWillChange.send() }
+    }
+    func stopIndexing() { infoTask?.cancel();infoTask=nil }
+    /// Reads the details of every file not read yet, a few at a time.
+    func readInfo() {
+        guard infoTask == nil else { return }
+        infoTask=Task { [weak self] in
+            while let self,!Task.isCancelled {
+                let missing=self.navigator.items.filter { self.info[$0.url] == nil }.prefix(30)
+                if missing.isEmpty { break }
+                var found:[URL:ItemInfo]=[:]
+                for entry in missing { found[entry.url]=await ItemInfo.read(entry) }
                 if Task.isCancelled { return }
-                let asset=AVURLAsset(url:entry.url)
-                var words:[String]=[]
-                if let metadata=try? await asset.load(.commonMetadata) {
-                    for item in metadata where [.commonKeyTitle,.commonKeyArtist,.commonKeyAlbumName,.commonKeyCreator].contains(item.commonKey) {
-                        if let value=try? await item.load(.stringValue) { words.append(value) }
-                    }
-                }
-                if !words.isEmpty { found[index]=words.joined(separator:" ") }
-                if n%40 == 39 || n == entries.count-1 { self?.tags.merge(found) { $1 };found=[:] }
+                self.info.merge(found) { $1 }
             }
+            self?.infoTask=nil
         }
     }
 
@@ -142,7 +173,7 @@ import NarCore
                     let prepared=try await MediaPreviewEngine.prepare(item.url,token:cancel)
                     guard generation == current else { prepared.removeTemporaryFiles();return }
                     proxy=prepared;preparing=false
-                    let player=AVPlayer(url:prepared.playbackURL);self.player=player
+                    let player=AVPlayer(url:prepared.playbackURL);player.volume=volume;player.isMuted=muted;self.player=player
                     endObserver=NotificationCenter.default.addObserver(forName:.AVPlayerItemDidPlayToEndTime,object:player.currentItem,queue:.main) { [weak self] _ in
                         Task { @MainActor in self?.next() }
                     }
@@ -193,13 +224,18 @@ struct MediaPlayerView:View {
     @StateObject var model:PlayerModel
     @State private var controlsShown=true
     @State private var hideTask:Task<Void,Never>?
-    @State private var listShown=false
+    /// The list stays as it was left: open or closed, and its width.
+    @State private var listShown=UserDefaults.standard.bool(forKey:"playerListShown")
+    @State private var listWidth=CGFloat(min(560,max(220,UserDefaults.standard.object(forKey:"playerListWidth") as? Double ?? 300)))
+    @State private var widthAtStart:CGFloat=0
+    @State private var resizing=false
+    @State private var dropTarget=false
     /// Opens with the playlist shown (for the screen audit).
     var openList=false
     @State private var pointerInList=false
     var body:some View {
         HStack(spacing:0) {
-            if listShown { playlist.frame(width:300).transition(.move(edge:.leading)) }
+            if listShown { playlist.frame(width:listWidth).transition(.move(edge:.leading)) }
             ZStack {
                 Color.black
                 content.contentShape(Rectangle())
@@ -227,6 +263,7 @@ struct MediaPlayerView:View {
         .onAppear { model.load();showControls();if openList { var plain=Transaction();plain.disablesAnimations=true;withTransaction(plain) { listShown=true } };if PlayerProbe.active { PlayerProbe.model=model } }
         .onDisappear { model.stop();model.stopIndexing() }
         .onChange(of:model.item?.url) { _ in showControls() }
+        .onChange(of:listShown) { shown in if !openList { UserDefaults.standard.set(shown,forKey:"playerListShown") } }
     }
     @ViewBuilder var content:some View {
         switch model.item?.kind {
@@ -256,14 +293,14 @@ struct MediaPlayerView:View {
             }
             HStack(spacing:14) {
                 toggle("list.bullet",on:listShown,help:"Playlist") { listShown.toggle() }
-                Text(verbatim:model.counter).font(.system(size:12,weight:.medium).monospacedDigit()).frame(minWidth:110,alignment:.leading)
+                Text(verbatim:model.counter).font(.system(size:12,weight:.medium).monospacedDigit()).frame(minWidth:60,alignment:.leading)
                 Spacer()
                 Button { model.previous() } label:{ Image(systemName:"backward.fill").frame(width:28,height:24) }.help(L10n.text("Previous (← or scroll up)"))
                 Button { model.togglePlay() } label:{ Image(systemName:model.playing ? "pause.fill":"play.fill").font(.system(size:18)).frame(width:36,height:28) }.help(L10n.text("Play or pause (Space)")).disabled(model.item?.kind == .photo)
                 Button { model.next() } label:{ Image(systemName:"forward.fill").frame(width:28,height:24) }.help(L10n.text("Next (→ or scroll down)"))
                 Spacer()
+                volumeControl
                 toggle("shuffle",on:model.shuffle,help:"Shuffle") { model.shuffle.toggle() }
-                toggle("repeat",on:model.repeats,help:"Repeat") { model.repeats.toggle() }
                 Button { NSApp.keyWindow?.toggleFullScreen(nil) } label:{ Image(systemName:"arrow.up.left.and.arrow.down.right").frame(width:24,height:24) }.help(L10n.text("Full screen (F or double-click)"))
             }.buttonStyle(.plain)
         }
@@ -284,6 +321,8 @@ struct MediaPlayerView:View {
                         Button { model.search="" } label:{ Image(systemName:"xmark.circle.fill").foregroundStyle(.white.opacity(0.55)) }.buttonStyle(.plain).help(L10n.text("Clear the search"))
                     }
                 }.padding(.horizontal,10).padding(.vertical,7).background(Color.white.opacity(0.09),in:RoundedRectangle(cornerRadius:8,style:.continuous))
+                    .frame(maxWidth:.infinity)
+                    .modifier(TrailingButton { chooseFiles() })
                 // Only the kinds that are in the selection; nothing to choose when there is one kind.
                 if !model.navigator.filters.isEmpty {
                     Picker("Show",selection:Binding(get:{ model.filter },set:{ model.filter=$0 })) {
@@ -299,17 +338,7 @@ struct MediaPlayerView:View {
                 ScrollView {
                     LazyVStack(alignment:.leading,spacing:2) {
                         ForEach(model.listed,id:\.self) { index in
-                            let entry=model.navigator.items[index],current=model.navigator.current == index
-                            Button { NSApp.keyWindow?.makeFirstResponder(nil);model.jump(to:index) } label:{
-                                HStack(spacing:10) {
-                                    PlaylistThumbnail(url:entry.url,kind:entry.kind).frame(width:44,height:32).clipShape(RoundedRectangle(cornerRadius:5))
-                                    Text(verbatim:entry.url.deletingPathExtension().lastPathComponent).font(.system(size:12,weight:current ? .semibold:.regular)).lineLimit(1)
-                                    Spacer(minLength:0)
-                                    if current { Image(systemName:"speaker.wave.2.fill").font(.system(size:10)).foregroundStyle(Color.nar) }
-                                }.padding(.horizontal,10).padding(.vertical,5)
-                                    .background(current ? Color.white.opacity(0.12):Color.clear,in:RoundedRectangle(cornerRadius:8))
-                                    .contentShape(Rectangle())
-                            }.buttonStyle(.plain).id(index)
+                            PlaylistRow(model:model,index:index).id(index)
                         }
                     }.padding(8)
                 }.onAppear { if let current=model.navigator.current { proxy.scrollTo(current,anchor:.center) } }
@@ -318,11 +347,62 @@ struct MediaPlayerView:View {
         }
         .foregroundStyle(.white)
         .background(Color(white:0.09))
+        .overlay(alignment:.trailing) { resizeHandle }
         .onHover { pointerInList=$0 }
-        .onChange(of:model.search) { text in if !text.isEmpty { model.indexTags() } }
+        // Files dropped on the list join it at the end.
+        .onDrop(of:[UTType.fileURL],isTargeted:$dropTarget) { providers in
+            Self.fileURLs(providers) { urls in model.add(urls) };return true
+        }
+        .overlay { if dropTarget { RoundedRectangle(cornerRadius:10).strokeBorder(Color.nar,lineWidth:2).padding(4).allowsHitTesting(false) } }
+        .onAppear { model.readInfo() }
+        .onChange(of:model.search) { text in if !text.isEmpty { model.readInfo() } }
+    }
+    /// A thin strip on the list's edge: drag it to make the list wider or narrower.
+    var resizeHandle:some View {
+        Rectangle().fill(Color.white.opacity(resizing ? 0.25:0.001)).frame(width:6)
+            .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+            .gesture(DragGesture(minimumDistance:1,coordinateSpace:.global)
+                .onChanged { drag in
+                    if !resizing { resizing=true;widthAtStart=listWidth }
+                    listWidth=min(Self.widest,max(Self.narrowest,widthAtStart+drag.translation.width))
+                }
+                .onEnded { _ in resizing=false;UserDefaults.standard.set(Double(listWidth),forKey:"playerListWidth") })
+            .help(L10n.text("Drag to resize the list"))
+    }
+    static let narrowest:CGFloat=220,widest:CGFloat=560
+    /// Adds photos, videos, music or folders to the end of the list.
+    func chooseFiles() {
+        let panel=NSOpenPanel();panel.canChooseFiles=true;panel.canChooseDirectories=true;panel.allowsMultipleSelection=true
+        panel.prompt=L10n.text("Add");panel.message=L10n.text("Choose photos, videos, music or folders to add to the list.")
+        let done:(NSApplication.ModalResponse)->Void={ response in if response == .OK { model.add(panel.urls) } }
+        if let window=NSApp.keyWindow { panel.beginSheetModal(for:window,completionHandler:done) } else { done(panel.runModal()) }
+    }
+    static func fileURLs(_ providers:[NSItemProvider],_ done:@escaping @MainActor ([URL])->Void) {
+        let group=DispatchGroup(),lock=NSLock();var urls:[URL]=[]
+        for provider in providers where provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            group.enter()
+            _=provider.loadObject(ofClass:URL.self) { url,_ in if let url { lock.lock();urls.append(url);lock.unlock() };group.leave() }
+        }
+        group.notify(queue:.main) { MainActor.assumeIsolated { done(urls) } }
     }
     static func filterTitle(_ filter:PlayFilter)->String {
         switch filter { case .all:return "All";case .photos:return "Photos";case .audio:return "Audio";case .videos:return "Videos" }
+    }
+    /// A speaker button that mutes, and a short slider. Hidden for photos.
+    @ViewBuilder var volumeControl:some View {
+        if model.item?.kind != .photo {
+            HStack(spacing:6) {
+                Button { model.muted.toggle() } label:{
+                    Image(systemName:speakerSymbol).font(.system(size:13,weight:.semibold)).frame(width:22,height:24)
+                }.help(L10n.text(model.muted ? "Sound on":"Mute"))
+                Slider(value:Binding(get:{ Double(model.muted ? 0:model.volume) },set:{ model.volume=Float($0);if model.muted,$0>0 { model.muted=false } }),in:0...1)
+                    .controlSize(.mini).frame(width:80).accessibilityLabel(L10n.text("Volume"))
+            }
+        }
+    }
+    var speakerSymbol:String {
+        if model.muted || model.volume<0.01 { return "speaker.slash.fill" }
+        return model.volume<0.34 ? "speaker.wave.1.fill":model.volume<0.67 ? "speaker.wave.2.fill":"speaker.wave.3.fill"
     }
     func toggle(_ symbol:String,on:Bool,help:String,action:@escaping ()->Void)->some View {
         Button(action:action) {
@@ -430,4 +510,93 @@ struct PlayerKeys:NSViewRepresentable {
     }
     func makeNSView(context:Context)->KeyView { let view=KeyView();view.onKey=onKey;view.onScroll=onScroll;return view }
     func updateNSView(_ view:KeyView,context:Context) { view.onKey=onKey;view.onScroll=onScroll }
+}
+
+/// The details of one playlist file.
+struct ItemInfo:Sendable {
+    var title:String?
+    var artist:String?
+    var album:String?
+    var duration:Double?
+    var pixels:(width:Int,height:Int)?
+    var bytes:Int64?
+    static func read(_ item:PlayItem) async -> ItemInfo {
+        var info=ItemInfo()
+        info.bytes=(try? item.url.resourceValues(forKeys:[.fileSizeKey]).fileSize).map(Int64.init)
+        if item.kind == .photo {
+            if let source=CGImageSourceCreateWithURL(item.url as CFURL,nil),
+               let properties=CGImageSourceCopyPropertiesAtIndex(source,0,nil) as? [CFString:Any],
+               let width=properties[kCGImagePropertyPixelWidth] as? Int,let height=properties[kCGImagePropertyPixelHeight] as? Int {
+                let turned=((properties[kCGImagePropertyOrientation] as? Int) ?? 1)>4
+                info.pixels=turned ? (height,width):(width,height)
+            }
+            return info
+        }
+        let asset=AVURLAsset(url:item.url)
+        if let time=try? await asset.load(.duration),time.seconds.isFinite { info.duration=time.seconds }
+        if let metadata=try? await asset.load(.commonMetadata) {
+            for entry in metadata {
+                guard let value=try? await entry.load(.stringValue) else { continue }
+                let text=value.trimmingCharacters(in:.whitespacesAndNewlines)
+                guard !text.isEmpty else { continue }
+                switch entry.commonKey {
+                case .commonKeyTitle?: info.title=text
+                case .commonKeyArtist?: info.artist=text
+                case .commonKeyAlbumName?: info.album=text
+                default: break
+                }
+            }
+        }
+        return info
+    }
+}
+
+/// Puts a small + button after the search field.
+struct TrailingButton:ViewModifier {
+    let action:()->Void
+    func body(content:Content)->some View {
+        HStack(spacing:8) {
+            content
+            Button(action:action) {
+                Image(systemName:"plus").font(.system(size:13,weight:.semibold)).frame(width:30,height:30)
+                    .background(Color.white.opacity(0.09),in:RoundedRectangle(cornerRadius:8,style:.continuous))
+            }.buttonStyle(.plain).help(L10n.text("Add files to the list"))
+        }
+    }
+}
+
+/// One row of the playlist: thumbnail and title. Resting the pointer on it shows the details;
+/// a × button on the right takes it out of the list (the file stays).
+struct PlaylistRow:View {
+    @ObservedObject var model:PlayerModel
+    let index:Int
+    @State private var hovering=false
+    var body:some View {
+        // A removed item can be drawn once more before the list updates.
+        if model.navigator.items.indices.contains(index) { row(model.navigator.items[index]) }
+    }
+    func row(_ entry:PlayItem)->some View {
+        let current=model.navigator.current == index
+        return Button { NSApp.keyWindow?.makeFirstResponder(nil);model.jump(to:index) } label:{
+            HStack(spacing:10) {
+                PlaylistThumbnail(url:entry.url,kind:entry.kind).frame(width:44,height:32).clipShape(RoundedRectangle(cornerRadius:5))
+                Text(verbatim:model.title(index)).font(.system(size:12,weight:current ? .semibold:.regular)).lineLimit(1)
+                Spacer(minLength:0)
+                if hovering {
+                    Button { model.remove([index]) } label:{ Image(systemName:"xmark").font(.system(size:10,weight:.bold)).frame(width:20,height:20).foregroundStyle(.white.opacity(0.7)) }
+                        .buttonStyle(.plain).help(L10n.text("Remove from the list (the file stays)"))
+                } else if current {
+                    Image(systemName:entry.kind == .photo ? "eye.fill":"speaker.wave.2.fill").font(.system(size:10)).foregroundStyle(Color.nar)
+                }
+            }.padding(.horizontal,10).padding(.vertical,5)
+                .background(current ? Color.white.opacity(0.12):hovering ? Color.white.opacity(0.05):Color.clear,in:RoundedRectangle(cornerRadius:8))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+            .help(model.details(index))
+            .onHover { hovering=$0 }
+            .contextMenu {
+                Button(L10n.text("Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([entry.url]) }
+                Button(L10n.text("Remove from the List")) { model.remove([index]) }
+            }
+    }
 }
