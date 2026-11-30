@@ -223,6 +223,7 @@ import UniformTypeIdentifiers
 struct MediaPlayerView:View {
     @StateObject var model:PlayerModel
     @State private var controlsShown=true
+    @State private var overControls=false
     @State private var hideTask:Task<Void,Never>?
     /// The list stays as it was left: open or closed, and its width.
     @State private var listShown=UserDefaults.standard.bool(forKey:"playerListShown")
@@ -251,7 +252,7 @@ struct MediaPlayerView:View {
                     Text(verbatim:note).font(.system(size:22,weight:.semibold,design:.rounded)).foregroundStyle(.white)
                         .padding(.horizontal,18).padding(.vertical,10).background(.ultraThinMaterial,in:Capsule())
                 }
-                VStack { Spacer();controls.opacity(controlsShown ? 1:0) }
+                VStack { Spacer();controls.opacity(controlsShown ? 1:0).allowsHitTesting(controlsShown) }
             }.frame(minWidth:0,maxWidth:.infinity).clipped()
         }
         .background(Color.black.ignoresSafeArea())
@@ -288,12 +289,15 @@ struct MediaPlayerView:View {
         // Every control keeps its place for photos, videos and songs: the slim time row is always there
         // (hidden for photos), and the two sides share the width equally so the middle stays centered.
         let timed=model.item.map { $0.kind != .photo } == true && model.duration>0
-        return VStack(spacing:4) {
+        // A button with nothing to do is greyed out and does not react: one item has no previous or next,
+        // and shuffle needs at least three items to change the order.
+        let count=model.navigator.place.count,canStep=count>1,canShuffle=count>2
+        return VStack(spacing:2) {
             HStack(spacing:8) {
                 Text(verbatim:clock(model.time)).frame(minWidth:34,alignment:.trailing)
                 Slider(value:Binding(get:{ min(model.time,model.duration) },set:{ model.seek($0) }),in:0...max(0.1,model.duration)).controlSize(.mini)
                 Text(verbatim:clock(model.duration)).frame(minWidth:34,alignment:.leading)
-            }.font(.system(size:10,weight:.medium).monospacedDigit()).foregroundStyle(.white.opacity(0.7)).frame(height:16)
+            }.font(.system(size:10,weight:.medium).monospacedDigit()).foregroundStyle(.white.opacity(0.7)).frame(height:12)
                 .opacity(timed ? 1:0).allowsHitTesting(timed).accessibilityHidden(!timed)
             HStack(spacing:0) {
                 HStack(spacing:6) {
@@ -301,26 +305,27 @@ struct MediaPlayerView:View {
                     Text(verbatim:model.counter).font(.system(size:13,weight:.semibold).monospacedDigit()).foregroundStyle(.white.opacity(0.85)).padding(.leading,4)
                 }.frame(maxWidth:.infinity,alignment:.leading)
                 HStack(spacing:10) {
-                    Button { model.previous() } label:{ Image(systemName:"backward.fill").font(.system(size:19)).frame(width:46,height:40) }
-                        .help(L10n.text("Previous (← or scroll up)"))
-                    Button { model.togglePlay() } label:{ Image(systemName:model.playing ? "pause.fill":"play.fill").font(.system(size:26)).frame(width:54,height:46) }
-                        .help(L10n.text("Play or pause (Space)")).disabled(model.item?.kind == .photo)
-                    Button { model.next() } label:{ Image(systemName:"forward.fill").font(.system(size:19)).frame(width:46,height:40) }
-                        .help(L10n.text("Next (→ or scroll down)"))
+                    Button { model.previous() } label:{ Image(systemName:"backward.fill").font(.system(size:18)).frame(width:42,height:34) }
+                        .help(L10n.text("Previous (← or scroll up)")).disabled(!canStep)
+                    Button { model.togglePlay() } label:{ Image(systemName:model.playing ? "pause.fill":"play.fill").font(.system(size:24)).frame(width:48,height:38) }
+                        .help(L10n.text("Play or pause (Space)")).disabled(model.item == nil || model.item?.kind == .photo)
+                    Button { model.next() } label:{ Image(systemName:"forward.fill").font(.system(size:18)).frame(width:42,height:34) }
+                        .help(L10n.text("Next (→ or scroll down)")).disabled(!canStep)
                 }
                 HStack(spacing:6) {
                     volumeControl
-                    toggle("shuffle",on:model.shuffle,help:"Shuffle") { model.shuffle.toggle() }
+                    toggle("shuffle",on:model.shuffle && canShuffle,help:"Shuffle") { model.shuffle.toggle() }.disabled(!canShuffle)
                     toggle("arrow.up.left.and.arrow.down.right",on:false,help:"Full screen (F or double-click)") { NSApp.keyWindow?.toggleFullScreen(nil) }
                 }.frame(maxWidth:.infinity,alignment:.trailing)
             }.buttonStyle(PlayerButtonStyle())
         }
-        .padding(.horizontal,14).padding(.top,8).padding(.bottom,8)
-        .background(Material.ultraThin.opacity(0.72),in:RoundedRectangle(cornerRadius:22,style:.continuous))
-        .background(Color.black.opacity(0.18),in:RoundedRectangle(cornerRadius:22,style:.continuous))
-        .overlay(RoundedRectangle(cornerRadius:22,style:.continuous).strokeBorder(Color.white.opacity(0.12),lineWidth:0.5))
-        .shadow(color:.black.opacity(0.35),radius:18,y:6)
-        .frame(maxWidth:760)
+        .padding(.horizontal,12).padding(.top,5).padding(.bottom,4)
+        .background(Material.ultraThin.opacity(0.5),in:RoundedRectangle(cornerRadius:18,style:.continuous))
+        .background(Color.black.opacity(0.1),in:RoundedRectangle(cornerRadius:18,style:.continuous))
+        .overlay(RoundedRectangle(cornerRadius:18,style:.continuous).strokeBorder(Color.white.opacity(0.12),lineWidth:0.5))
+        .shadow(color:.black.opacity(0.25),radius:14,y:4)
+        .onHover { overControls=$0;if !$0 { showControls() } }
+        .frame(maxWidth:680)
         .padding(.horizontal,20).padding(.bottom,18)
         .animation(.easeOut(duration:0.2),value:controlsShown)
     }
@@ -407,7 +412,7 @@ struct MediaPlayerView:View {
     var volumeControl:some View {
         let sound=model.item?.kind != .photo
         return Button { volumeShown.toggle() } label:{
-            Image(systemName:speakerSymbol).font(.system(size:16,weight:.semibold)).frame(width:38,height:34)
+            Image(systemName:speakerSymbol).font(.system(size:16,weight:.semibold)).frame(width:36,height:32)
         }.help(L10n.text("Volume")).accessibilityLabel(L10n.text("Volume"))
             .opacity(sound ? 1:0).disabled(!sound)
             .popover(isPresented:$volumeShown,arrowEdge:.top) {
@@ -425,14 +430,16 @@ struct MediaPlayerView:View {
         return model.volume<0.34 ? "speaker.wave.1.fill":model.volume<0.67 ? "speaker.wave.2.fill":"speaker.wave.3.fill"
     }
     func toggle(_ symbol:String,on:Bool,help:String,action:@escaping ()->Void)->some View {
-        Button(action:action) { Image(systemName:symbol).font(.system(size:16,weight:.semibold)).frame(width:38,height:34) }
+        Button(action:action) { Image(systemName:symbol).font(.system(size:16,weight:.semibold)).frame(width:36,height:32) }
             .buttonStyle(PlayerButtonStyle(on:on)).help(L10n.text(help)).accessibilityLabel(L10n.text(help)).accessibilityAddTraits(on ? .isSelected:[])
     }
     func clock(_ seconds:Double)->String { let s=Int(max(0,seconds));return s >= 3600 ? String(format:"%d:%02d:%02d",s/3600,s%3600/60,s%60):String(format:"%d:%02d",s/60,s%60) }
-    /// The controls show on mouse movement and fade after a few quiet seconds while something plays.
+    /// The controls show on mouse movement and fade after a few quiet seconds.
     func showControls() {
         controlsShown=true;hideTask?.cancel()
-        hideTask=Task { try? await Task.sleep(nanoseconds:2_800_000_000);guard !Task.isCancelled,model.playing,!listShown,!volumeShown else { return };controlsShown=false }
+        // The same for photos, videos and songs: the bar fades after a few quiet seconds, unless the pointer
+        // is on it or the list or the volume is open. Moving the pointer brings it back.
+        hideTask=Task { try? await Task.sleep(nanoseconds:2_800_000_000);guard !Task.isCancelled,!overControls,!listShown,!volumeShown else { return };controlsShown=false }
     }
     func handle(_ key:PlayerKeys.Key)->Bool {
         showControls()

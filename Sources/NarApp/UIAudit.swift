@@ -7,7 +7,7 @@ import NarUpdates
 struct UIAuditOptions {
     static let scenes=["download","settings.general","settings.shortcuts","settings.formats","wheel.pdf-multiple","editor.crop-image","editor.annotate-image","editor.frame-image"]
     var output:URL
-    static let supportedScenes=scenes+["pdf.password"]+photoScenes+videoScenes+["editor.audio","player","player.song"]
+    static let supportedScenes=scenes+["pdf.password"]+photoScenes+videoScenes+["editor.audio","player","player.song","player.single"]
     /// Review scenes for the photo tools; run them with --scenes.
     static let photoScenes=["editor.edit-image","editor.redact-image","editor.compress-image","editor.metadata-image","reader.text"]
     /// Review scenes for the video tools. They need ffmpeg to make the sample video.
@@ -169,6 +169,9 @@ struct UIAuditError:LocalizedError { let message:String;init(_ message:String){s
             view=AnyView(ToolEditor(state:state,tool:tool));size=NSSize(width:1000,height:760)
         case "player":
             let files=[fixtures["image"],fixtures["video"],fixtures["audio"]].compactMap { $0 }
+            view=AnyView(MediaPlayerView(model:PlayerModel(items:MediaPlaylist.items(from:files))));size=NSSize(width:1000,height:640)
+        case "player.single":
+            let files=[fixtures["image"]].compactMap { $0 }
             view=AnyView(MediaPlayerView(model:PlayerModel(items:MediaPlaylist.items(from:files))));size=NSSize(width:1000,height:640)
         case "player.song":
             let files=[fixtures["audio"],fixtures["image"],fixtures["video"]].compactMap { $0 }
