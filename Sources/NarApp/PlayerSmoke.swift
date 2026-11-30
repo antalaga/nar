@@ -63,6 +63,15 @@ import NarCore
         for _ in 0..<50 { if model.info.count >= model.navigator.items.count { break };await sleep(0.1) }
         log.append("details "+model.details(0).replacingOccurrences(of:"\n",with:" | "))
         try? FileManager.default.removeItem(at:folder)
+        // Minimized, the player keeps playing and Nar keeps its Dock icon.
+        if let window=NSApp.windows.first(where:{ $0.isVisible && $0.title.contains("Player") }) {
+            model.jump(to:model.navigator.items.firstIndex { $0.kind == .video } ?? 0)
+            _=await state()
+            window.miniaturize(nil);await sleep(1.5)
+            let moving=model.player.map { $0.rate != 0 } ?? false
+            log.append("minimized → dock=\(NSApp.activationPolicy() == .regular ? "shown":"hidden") playing=\(moving)")
+            window.deminiaturize(nil);await sleep(1)
+        } else { log.append("minimized → no player window") }
         for (key,value) in [("playerVisual",saved.0),("playerFilter",saved.1),("playerShuffle",saved.2),("playerVolume",saved.3),("playerMuted",saved.4)] {
             if let value { UserDefaults.standard.set(value,forKey:key) } else { UserDefaults.standard.removeObject(forKey:key) }
         }

@@ -245,12 +245,15 @@ struct SettingsRoot:View {
             state.inputs=CommandLine.arguments[(index+1)...].map{URL(fileURLWithPath:$0)};state.onOpenWheel?()
         }
     }
+    /// Settings and other titled windows, and the tool windows (borderless panels such as Metadata), shown or
+    /// minimized. A minimized window cannot become main, so that check applies only to shown ones.
+    static func isOpenNarWindow(_ window:NSWindow)->Bool {
+        guard window is ToolPanel || (window.styleMask.contains(.titled) && !(window is NSPanel)) else { return false }
+        return window.isMiniaturized || (window.isVisible && window.canBecomeMain)
+    }
     func updateDockPresence() {
         // A running job keeps Nar in the Dock too, so its progress is one click away even when the card is hidden.
-        let open=state.working || NSApp.windows.contains { window in
-            // Settings and other titled windows, and the tool windows (borderless panels such as Metadata).
-            (window.isVisible || window.isMiniaturized) && window.canBecomeMain && (window is ToolPanel || (window.styleMask.contains(.titled) && !(window is NSPanel)))
-        }
+        let open=state.working || NSApp.windows.contains(where:Self.isOpenNarWindow)
         let policy:NSApplication.ActivationPolicy=open ? .regular:.accessory
         guard NSApp.activationPolicy() != policy else { return }
         NSApp.setActivationPolicy(policy)
@@ -386,15 +389,11 @@ struct SettingsRoot:View {
     /// Closes every Nar window and Float. The menu bar item, the wheel and the drag watcher stay.
     func closeAllWindows() {
         for shelf in state.floatShelves { shelf.close() }
-        for window in NSApp.windows where (window.isVisible || window.isMiniaturized) && window.canBecomeMain && (window is ToolPanel || (window.styleMask.contains(.titled) && !(window is NSPanel))) {
-            window.close()
-        }
+        for window in NSApp.windows where Self.isOpenNarWindow(window) { window.close() }
     }
     /// A Dock click brings Nar's open windows forward. Settings opens only when no Nar window is open.
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool)->Bool {
-        let open=NSApp.windows.filter { window in
-            (window.isVisible || window.isMiniaturized) && window.canBecomeMain && (window is ToolPanel || (window.styleMask.contains(.titled) && !(window is NSPanel)))
-        }
+        let open=NSApp.windows.filter(Self.isOpenNarWindow)
         // A job in progress: show its card again.
         if state.working { progressToast.reveal(state:state) }
         guard !open.isEmpty else { if !state.working { showSettings() };return false }
