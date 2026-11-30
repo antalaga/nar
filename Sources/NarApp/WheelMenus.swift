@@ -7,10 +7,13 @@ enum WheelMenus {
     static let photoSections:Set<ToolKind>=[.annotateImage,.frameImage,.cropImage,.redactImage]
     /// Edit Video has these as sections, so the wheel does not list them again for one video.
     static let videoSections:Set<ToolKind>=[.trimVideo,.cropVideo,.changeVideoSpeed,.redactVideo,.muteVideo]
+    /// Edit Audio has these as sections, so the wheel does not list them again for one sound file.
+    static let audioSections:Set<ToolKind>=[.trimAudio,.normalizeAudio,.audioChannels,.redactAudio]
     static func tools(for urls:[URL])->[ToolKind] {
         var tools=FeatureCatalog.tools(for:urls)
         if tools.contains(.editImage) { tools=tools.filter { !photoSections.contains($0) } }
         if tools.contains(.editVideo) { tools=tools.filter { !videoSections.contains($0) } }
+        if tools.contains(.editAudio) { tools=tools.filter { !audioSections.contains($0) } }
         return tools
     }
     static let orderKey="wheelScrollOrder"

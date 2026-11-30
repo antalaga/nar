@@ -42,6 +42,8 @@ import NarCore
             toast.setFrame(resized,display:true)
         }
     }
+    /// Shows the card again after the person hid it.
+    func reveal(state:AppState) { hidden=false;hiddenObservation=nil;if panel == nil { show(state:state) } else { panel?.orderFrontRegardless() } }
     func hide(state:AppState) {
         hidden=true;dismiss()
         hiddenObservation=state.$working.filter { !$0 }.first().receive(on:RunLoop.main).sink { [weak self] _ in self?.hidden=false;self?.hiddenObservation=nil }

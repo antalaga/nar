@@ -173,6 +173,15 @@ struct SettingsRoot:View {
                 DispatchQueue.main.asyncAfter(deadline:.now()+0.15) { self?.updateDockPresence() }
             }.store(in:&updateObservations)
         }
+        // The Dock icon shows how far the job is.
+        state.$working.removeDuplicates().receive(on:DispatchQueue.main).sink { [weak self] working in
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.15) { self?.updateDockPresence() }
+            if !working { NSApp.dockTile.badgeLabel=nil }
+        }.store(in:&updateObservations)
+        state.$progress.combineLatest(state.$working).throttle(for:.milliseconds(500),scheduler:DispatchQueue.main,latest:true).sink { [weak self] progress,working in
+            guard let self,working else { return }
+            NSApp.dockTile.badgeLabel=self.state.progressIsDeterminate ? "\(Int((progress*100).rounded()))%":"…"
+        }.store(in:&updateObservations)
         updater.start()
         NotificationCenter.default.publisher(for:.showToolSetup).sink { [weak self] _ in self?.showToolSetup() }.store(in:&updateObservations)
         wheel=WheelController(state:state)
@@ -229,7 +238,8 @@ struct SettingsRoot:View {
         }
     }
     func updateDockPresence() {
-        let open=NSApp.windows.contains { window in
+        // A running job keeps Nar in the Dock too, so its progress is one click away even when the card is hidden.
+        let open=state.working || NSApp.windows.contains { window in
             // Settings and other titled windows, and the tool windows (borderless panels such as Metadata).
             (window.isVisible || window.isMiniaturized) && window.canBecomeMain && (window is ToolPanel || (window.styleMask.contains(.titled) && !(window is NSPanel)))
         }
@@ -330,7 +340,7 @@ struct SettingsRoot:View {
         }
         let view=ToolEditor(state:state,tool:kind)
         let kind=ToolEditor.editorTool(for:kind,inputs:state.inputs).tool
-        let preview=[ToolKind.editImage,.editVideo,.annotateImage,.cropImage,.frameImage,.redactImage,.createCollage,.cropVideo,.trimVideo,.changeVideoSpeed,.splitVideo,.videoSnapshots,.redactVideo,.trimAudio,.normalizeAudio,.audioChannels,.redactAudio,.audioToVideo].contains(kind)
+        let preview=[ToolKind.editImage,.editVideo,.editAudio,.annotateImage,.cropImage,.frameImage,.redactImage,.createCollage,.cropVideo,.trimVideo,.changeVideoSpeed,.splitVideo,.videoSnapshots,.redactVideo,.trimAudio,.normalizeAudio,.audioChannels,.redactAudio,.audioToVideo].contains(kind)
         // Compress shows a preview pane for images only.
         let compressImage=kind == .compress && state.inputs.count == 1 && state.inputs.first.map{FileCategory.detect($0) == .image} == true
         let window=makeToolWindow(title:FeatureCatalog.toolNames[kind] ?? kind.title,size:NSSize(width:preview || compressImage ? 1000:kind == .organizePDF ? 780:600,height:kind == .compress && !compressImage ? 630:760),view:view)
@@ -350,7 +360,9 @@ struct SettingsRoot:View {
         let open=NSApp.windows.filter { window in
             (window.isVisible || window.isMiniaturized) && window.canBecomeMain && (window is ToolPanel || (window.styleMask.contains(.titled) && !(window is NSPanel)))
         }
-        guard !open.isEmpty else { showSettings();return false }
+        // A job in progress: show its card again.
+        if state.working { progressToast.reveal(state:state) }
+        guard !open.isEmpty else { if !state.working { showSettings() };return false }
         for window in open { if window.isMiniaturized { window.deminiaturize(nil) } else { window.orderFront(nil) } }
         (open.first { $0.isKeyWindow } ?? open.last)?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps:true)

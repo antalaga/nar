@@ -91,7 +91,7 @@ public enum MediaPreviewEngine {
     /// Export into an owned temporary folder, then prepare a native player-compatible preview.
     /// Use this for Original / Processed comparison without creating exports beside the source.
     public static func processedPreview(_ kind: ToolKind, input: URL, options: OperationOptions = .init(), token: CancellationToken = .init()) async throws -> MediaPreviewResult {
-        let supported: Set<ToolKind> = [.normalizeAudio, .muteVideo, .trimVideo, .cropVideo, .changeVideoSpeed, .splitVideo, .audioToVideo, .trimAudio, .audioChannels, .redactVideo, .redactAudio, .editVideo]
+        let supported: Set<ToolKind> = [.normalizeAudio, .muteVideo, .trimVideo, .cropVideo, .changeVideoSpeed, .splitVideo, .audioToVideo, .trimAudio, .audioChannels, .redactVideo, .redactAudio, .editVideo, .editAudio]
         guard supported.contains(kind) else { throw NarError.unsupported("This operation does not produce a single media preview.") }
         if kind == .splitVideo, !options.joinSplitClips { throw NarError.invalidInput("Choose Export One Video to preview the retained clips together.") }
         try checkCancellation(token)

@@ -29,11 +29,13 @@ enum PhotoSection:String,CaseIterable,Identifiable {
 
 extension ToolEditor {
     /// Crop, Mark up, Redact and Add BG open Edit Photo at their section when one photo is selected.
-    static func editorTool(for tool:ToolKind,inputs:[URL])->(tool:ToolKind,section:PhotoSection?,videoSection:VideoSection?) {
-        if let section=PhotoSection.forTool(tool),inputs.count == 1,inputs.first.map({ FileCategory.detect($0) == .image }) == true { return (.editImage,section,nil) }
+    static func editorTool(for tool:ToolKind,inputs:[URL])->(tool:ToolKind,section:PhotoSection?,videoSection:VideoSection?,audioSection:AudioSection?) {
+        if let section=PhotoSection.forTool(tool),inputs.count == 1,inputs.first.map({ FileCategory.detect($0) == .image }) == true { return (.editImage,section,nil,nil) }
+        // Trim, Volume, Mono or stereo and Mute parts open Edit Audio at their part when one sound file is selected.
+        if let part=AudioSection.forTool(tool),inputs.count == 1,inputs.first.map({ FileCategory.detect($0) == .audio }) == true { return (.editAudio,nil,nil,part) }
         // Trim, Crop, Redact and Speed open Edit Video at their part when one video is selected.
-        if let part=VideoSection.forTool(tool),inputs.count == 1,inputs.first.map({ FileCategory.detect($0) == .video }) == true { return (.editVideo,nil,part) }
-        return (tool,nil,nil)
+        if let part=VideoSection.forTool(tool),inputs.count == 1,inputs.first.map({ FileCategory.detect($0) == .video }) == true { return (.editVideo,nil,part,nil) }
+        return (tool,nil,nil,nil)
     }
     var photoEditor:Bool { tool == .editImage }
     var activeSection:PhotoSection? { photoEditor ? section:nil }

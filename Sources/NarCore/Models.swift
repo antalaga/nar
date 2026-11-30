@@ -38,7 +38,7 @@ public enum ToolKind: String, Codable, CaseIterable, Sendable {
     case normalizeAudio, muteVideo, trimVideo, splitPDF, organizePDF, extractArchive
     case createPDF, mergePDF, cropVideo, changeVideoSpeed, joinVideos, videoSnapshots
     case splitVideo, audioToVideo, trimAudio, audioChannels, createCollage
-    case redactImage, redactVideo, redactAudio, readQRCode, editVideo
+    case redactImage, redactVideo, redactAudio, readQRCode, editVideo, editAudio
     public var title: String {
         switch self {
         case .compress: return "Compress"
@@ -67,6 +67,7 @@ public enum ToolKind: String, Codable, CaseIterable, Sendable {
         case .redactImage: return "Redact Image"
         case .redactVideo: return "Redact Video"
         case .editVideo: return "Edit Video"
+        case .editAudio: return "Edit Audio"
         case .redactAudio: return "Redact Audio"
         case .readQRCode: return "Read Text"
         }
@@ -245,6 +246,10 @@ public struct OperationOptions: Codable, Sendable {
     public var fadeOut: Double? = nil
     /// Edit Video: leave the sound out.
     public var removeAudio: Bool? = nil
+    /// Edit Audio: make quiet and loud parts even (the usual -16 LUFS loudness).
+    public var normalizeLoudness: Bool? = nil
+    /// Edit Audio: 1 for mono, 2 for stereo; nil keeps the recording's channels.
+    public var outputChannels: Int? = nil
     /// Edit Video: sound level, where 1 is as recorded and 2 sounds clearly louder (four times the signal, +12 dB).
     public var volume: Double? = nil
     /// Edit Video: text shown over the picture.

@@ -267,14 +267,8 @@ struct WebDownloadView:View {
                                 }
                                 JobProgressBar(state:state)
                             }
-                            if !run.saved.isEmpty {
-                                ScrollView {
-                                    VStack(alignment:.leading,spacing:3) {
-                                        ForEach(Array(run.saved.enumerated()),id:\.offset) { _,name in
-                                            Label { Text(verbatim:name).lineLimit(1) } icon:{ Image(systemName:"checkmark").foregroundStyle(NarPalette.goldInk) }.font(.system(size:11))
-                                        }
-                                    }.frame(maxWidth:.infinity,alignment:.leading)
-                                }.frame(maxHeight:150)
+                            if !model.downloading,!run.saved.isEmpty {
+                                Label { LText(run.saved.count == 1 ? "1 item saved.":"\(run.saved.count) items saved.") } icon:{ Image(systemName:"checkmark.circle.fill").foregroundStyle(NarPalette.goldInk) }.font(.system(size:12,weight:.semibold))
                             }
                         }.padding(14).narCard()
                     } else if model.downloading {

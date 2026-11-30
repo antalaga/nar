@@ -67,16 +67,26 @@ extension ToolEditor {
 
     var transportBar:some View {
         HStack(spacing:8) {
-            Button { seek(max(0,playhead-1/frameRate)) } label:{ Image(systemName:"backward.frame.fill").frame(width:22,height:20) }.buttonStyle(NarButtonStyle(.secondary)).help(L10n.text("Previous frame (⇧←)")).accessibilityLabel(L10n.text("Previous frame"))
+            Button { seek(max(0,playhead-(category == .audio ? 5:1/frameRate))) } label:{ Image(systemName:category == .audio ? "gobackward.5":"backward.frame.fill").frame(width:22,height:20) }.buttonStyle(NarButtonStyle(.secondary)).help(L10n.text("Previous frame (⇧←)")).accessibilityLabel(L10n.text("Previous frame"))
             Button(action:togglePlayback) { Image(systemName:isPlaying ? "pause.fill":"play.fill").font(.system(size:15)).frame(width:30,height:20) }.buttonStyle(NarButtonStyle(.primary)).help(L10n.text("Play or pause (Space)")).accessibilityLabel(L10n.text(isPlaying ? "Pause":"Play"))
-            Button { seek(min(playbackDuration,playhead+1/frameRate)) } label:{ Image(systemName:"forward.frame.fill").frame(width:22,height:20) }.buttonStyle(NarButtonStyle(.secondary)).help(L10n.text("Next frame (⇧→)")).accessibilityLabel(L10n.text("Next frame"))
+            Button { seek(min(playbackDuration,playhead+(category == .audio ? 5:1/frameRate))) } label:{ Image(systemName:category == .audio ? "goforward.5":"forward.frame.fill").frame(width:22,height:20) }.buttonStyle(NarButtonStyle(.secondary)).help(L10n.text("Next frame (⇧→)")).accessibilityLabel(L10n.text("Next frame"))
             Text(verbatim:"\(timeLabel(playhead)) / \(timeLabel(playbackDuration))").font(.system(size:12,weight:.medium).monospacedDigit()).foregroundStyle(.secondary).padding(.leading,4)
             Spacer(minLength:8)
             transportActions.buttonStyle(NarButtonStyle(.secondary))
         }.zIndex(1)
     }
     @ViewBuilder var transportActions:some View {
-        if videoEditor {
+        if audioEditor {
+            if processedPlayback { Button { playOriginal(play:false) } label:{ LText("Back to editing") } }
+            else {
+                if audioSection == .trim {
+                    Button { markStart() } label:{ Image(systemName:"arrow.right.to.line") }.help(L10n.text("Start here (I)")).accessibilityLabel(L10n.text("Start here"))
+                    Button { markEnd() } label:{ Image(systemName:"arrow.left.to.line") }.help(L10n.text("End here (O)")).accessibilityLabel(L10n.text("End here"))
+                    Button { playSelectedRange() } label:{ Image(systemName:"play.square") }.help(L10n.text("Play only the part you keep (⇧Space)")).accessibilityLabel(L10n.text("Play part"))
+                }
+                Button { processedPreview() } label:{ Label { LText(previewBusy ? "Preparing…":"Preview result") } icon:{ Image(systemName:"ear") } }.disabled(previewBusy || !canApply)
+            }
+        } else if videoEditor {
             if processedPlayback { Button { playOriginal(play:false) } label:{ LText("Back to editing") } }
             else {
                 if videoSection == .trim {

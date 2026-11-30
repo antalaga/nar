@@ -241,6 +241,7 @@ public enum MediaEngine {
                 case .audioChannels: results += try channels(input, info: info, options: options, token: token, progress: itemProgress)
                 case .redactVideo: results += try redactVideo(input, info: info, options: options, token: token, progress: itemProgress)
                 case .editVideo: results += try editVideo(input, info: info, options: options, token: token, progress: itemProgress)
+                case .editAudio: results += try editAudio(input, info: info, options: options, token: token, progress: itemProgress)
                 case .redactAudio: results += try redactAudio(input, info: info, options: options, token: token, progress: itemProgress)
                 default: throw NarError.unsupported("\(kind.title) does not operate on audio or video files.")
                 }
@@ -678,6 +679,49 @@ public enum MediaEngine {
         var arguments = inputs + ["-filter_complex", graph.joined(separator: ";")] + maps + videoEncoding(ext, quality: options.quality, sourceAudio: info.audio)
         if !keepSound { arguments += ["-an"] }
         try render(keepingQuickTimeKeys(arguments, info: info, ext: ext, options: options), to: out, token: token, duration: length / options.speed, progress: progress)
+        return [out]
+    }
+
+    /// Edit Audio, in one pass: muted parts (in the recording's own times), the trim and its fades,
+    /// silence removal, volume, even loudness, speed, and mono or stereo.
+    private static func editAudio(_ input: URL, info: MediaInfo, options: OperationOptions, token: CancellationToken, progress: @escaping ProgressHandler = {_,_ in}) throws -> [URL] {
+        try requireAudio(info)
+        guard options.speed.isFinite, options.speed >= 0.25, options.speed <= 4 else { throw NarError.invalidInput("Speed must be between 0.25× and 4×.") }
+        let interval = try timeRange(options.start, options.end, duration: info.duration)
+        let length = interval.1 - interval.0
+        let ext = audioExtension(input)
+        let out = try outputURL(input, ext: ext, suffix: " Edited", options: options)
+        var filters: [String] = []
+        if !options.audioRedactions.isEmpty {
+            let parts = try options.audioRedactions.map { try timeRange($0.start, $0.end, duration: info.duration) }
+            let inside = parts.map { "between(t,\(decimal($0.0)),\(decimal($0.1)))" }.joined(separator: "+")
+            if options.audioMode.lowercased() == "bleep" {
+                let exprs = (0..<max(1, info.audio?.channels ?? 2)).map { "if(\(inside),0.18*sin(2*PI*1000*t),val(\($0)))" }.joined(separator: "|")
+                filters.append("aeval=exprs='\(exprs)':c=same")
+            } else {
+                filters.append("volume=0:enable='\(inside)'")
+            }
+        }
+        filters += ["atrim=start=\(decimal(interval.0)):end=\(decimal(interval.1))", "asetpts=PTS-STARTPTS"]
+        if let fade = options.fadeIn, fade.isFinite, fade > 0 { filters.append("afade=t=in:st=0:d=\(decimal(min(fade, length)))") }
+        if let fade = options.fadeOut, fade.isFinite, fade > 0 { let d = min(fade, length); filters.append("afade=t=out:st=\(decimal(length - d)):d=\(decimal(d))") }
+        if options.trimSilence {
+            let threshold = decimal(options.silenceThresholdDb)
+            filters.append("silenceremove=start_periods=1:start_duration=0.02:start_threshold=\(threshold)dB,areverse,silenceremove=start_periods=1:start_duration=0.02:start_threshold=\(threshold)dB,areverse")
+        }
+        if let volume = options.volume, volume.isFinite, volume >= 0, abs(volume - 1) > 0.001 {
+            filters.append("volume=\(decimal(min(4, volume) * min(4, volume)))")
+            if volume > 1 { filters.append("alimiter=limit=0.95:level=false") }
+        }
+        if options.normalizeLoudness == true { filters.append("loudnorm=I=-16:LRA=11:TP=-1.5") }
+        if abs(options.speed - 1) > 0.0001 { filters.append(tempoFilter(options.speed)) }
+        var arguments = ["-i", input.path, "-map", "0:a:0"] + (albumArtArguments(info, ext: ext, options: options) ?? ["-vn"]) + ["-af", filters.joined(separator: ",")]
+        let channels = options.outputChannels.flatMap { [1, 2].contains($0) ? $0 : nil }
+        if let channels { arguments += ["-ac", String(channels)] }
+        // loudnorm upsamples to 192 kHz; keep the recording's own rate.
+        arguments += ["-ar", String(info.audio?.sampleRate ?? 48000)]
+        arguments += audioEncoding(ext, quality: options.quality, source: info.audio, channels: channels, pcmCodec: try pcmCodec(for: ext, source: info.audio, setting: options.audioSampleDepth), compressionPreset: options.compressionPreset)
+        try render(arguments, to: out, token: token, duration: options.trimSilence ? nil : length / options.speed, progress: progress)
         return [out]
     }
 
