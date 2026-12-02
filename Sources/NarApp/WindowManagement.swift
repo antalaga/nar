@@ -2,15 +2,18 @@ import AppKit
 import ApplicationServices
 import NarCore
 
+/// Drawn like the SF Symbols "rectangle.…inset.filled" family, which has no two-thirds shapes.
+/// It fills the icon slot, so it scales with the wheel like the other wheels' icons.
 enum WindowPlacementGlyph {
     static func draw(_ placement:WindowPlacement,in slot:NSRect,color:NSColor) {
-        let rect=NSRect(x:slot.midX-12,y:slot.midY-8,width:24,height:16)
-        let outline=NSBezierPath(roundedRect:rect,xRadius:2,yRadius:2)
-        color.setStroke();outline.lineWidth=1.3;outline.stroke()
-        let range=placement.horizontalRange
-        color.withAlphaComponent(0.7).setFill()
-        NSBezierPath(rect:NSRect(x:rect.minX+2+(rect.width-4)*range.lowerBound,y:rect.minY+2,
-                                width:(rect.width-4)*(range.upperBound-range.lowerBound),height:rect.height-4)).fill()
+        let width=min(slot.width,slot.height/0.76)*0.82,height=width*0.76,line=max(1,width*0.065)
+        let outer=NSRect(x:slot.midX-width/2,y:slot.midY-height/2,width:width,height:height).insetBy(dx:line/2,dy:line/2)
+        let outline=NSBezierPath(roundedRect:outer,xRadius:height*0.17,yRadius:height*0.17)
+        color.setStroke();outline.lineWidth=line;outline.stroke()
+        let inner=outer.insetBy(dx:line*1.7,dy:line*1.7),range=placement.horizontalRange
+        let fill=NSRect(x:inner.minX+inner.width*range.lowerBound,y:inner.minY,
+                        width:inner.width*(range.upperBound-range.lowerBound),height:inner.height)
+        color.setFill();NSBezierPath(roundedRect:fill,xRadius:height*0.06,yRadius:height*0.06).fill()
     }
 }
 
@@ -22,6 +25,8 @@ enum WindowPlacementGlyph {
         let initialFrame:CGRect
         let origin:NSPoint
         var intent=WindowDragIntent()
+        /// A scroll during the drag asks for the wheel, like a held ⇧ or ⌘ (and like a file drag).
+        var scrolled=false
     }
     private var timer:Timer?
     private var target:Target?
@@ -35,6 +40,8 @@ enum WindowPlacementGlyph {
     private var accessibilityTrusted=false
     private var nextAccessibilityCheck:TimeInterval=0
     private var placementTask:Task<Void,Never>?
+    private var stepper=ScrollStepper()
+    private var scrollMonitors:[Any]=[]
     private let fileWheelIsVisible:()->Bool
     var onNotice:((String)->Void)?
 
@@ -44,9 +51,28 @@ enum WindowPlacementGlyph {
             Task { @MainActor in self?.tick() }
         }
         RunLoop.main.add(timer!,forMode:.common)
+        // Over other apps the global monitor sees the scroll; over Nar's own windows the local one does.
+        if let global=NSEvent.addGlobalMonitorForEvents(matching:.scrollWheel,handler:{ [weak self] event in MainActor.assumeIsolated { _=self?.scrolled(event) } }) { scrollMonitors.append(global) }
+        if let local=NSEvent.addLocalMonitorForEvents(matching:.scrollWheel,handler:{ [weak self] event in
+            let used=MainActor.assumeIsolated { self?.scrolled(event) == true }
+            return used ? nil:event
+        }) { scrollMonitors.append(local) }
     }
 
-    func stop() { placementTask?.cancel();timer?.invalidate();timer=nil;cancel();target=nil }
+    func stop() {
+        placementTask?.cancel();timer?.invalidate();timer=nil;cancel();target=nil
+        scrollMonitors.forEach(NSEvent.removeMonitor);scrollMonitors=[]
+    }
+
+    /// A scroll step while a window is held opens the wheel. Returns true when the scroll was used.
+    private func scrolled(_ event:NSEvent)->Bool {
+        guard wasDown,var candidate=target,!candidate.intent.cancelled else { return false }
+        let step=stepper.step(deltaY:Double(event.scrollingDeltaY),precise:event.hasPreciseScrollingDeltas,
+                              momentum:!event.momentumPhase.isEmpty,time:event.timestamp)
+        if step != 0,!candidate.scrolled { candidate.scrolled=true;target=candidate;tick() }
+        // Only a window that is already moving takes the scroll from the app below it.
+        return wheelPanel?.isVisible == true
+    }
 
     static var permissionName:String {
         ProcessInfo.processInfo.operatingSystemVersion.majorVersion>=27 ? "Device Control and Data Access":"Accessibility"
@@ -87,7 +113,7 @@ enum WindowPlacementGlyph {
             } else { cancel();target=nil }
             return
         }
-        if !wasDown { placementTask?.cancel();target=capture(at:point) }
+        if !wasDown { placementTask?.cancel();stepper.reset();target=capture(at:point) }
         guard var candidate=target else { return }
         if CGEventSource.keyState(.combinedSessionState,key:53) {
             candidate.intent.cancel();target=candidate;cancel();return
@@ -103,7 +129,7 @@ enum WindowPlacementGlyph {
                     abs(frame.width-candidate.initialFrame.width)>2 || abs(frame.height-candidate.initialFrame.height)>2
         let accepts=candidate.intent.accepts(pointerDistance:hypot(point.x-candidate.origin.x,point.y-candidate.origin.y),
                                              frameChanged:changed,freshFileDrag:freshFile,
-                                             requested:!flags.intersection([.shift,.command]).isEmpty)
+                                             requested:candidate.scrolled || !flags.intersection([.shift,.command]).isEmpty)
         target=candidate
         if accepts,wheelPanel?.isVisible != true { show(at:point) }
         guard wheelPanel?.isVisible == true,let wheel,let panel=wheelPanel else { return }
@@ -158,26 +184,19 @@ enum WindowPlacementGlyph {
     private func show(at point:NSPoint) {
         WheelFeedback.shared.prepare()
         if wheelPanel==nil {
-            let size=CGFloat(320*UserDefaults.standard.double(forKey:"wheelScale"))
-            let panel=NSPanel(contentRect:NSRect(x:0,y:0,width:size,height:size),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
-            panel.title="Nar Window Management";panel.isOpaque=false;panel.backgroundColor = .clear
-            panel.level = .statusBar;panel.ignoresMouseEvents=true;panel.hasShadow=false
-            panel.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary];panel.hidesOnDeactivate=false
-            let effect=NSVisualEffectView(frame:NSRect(x:0,y:0,width:size,height:size))
-            effect.material = .popover;effect.blendingMode = .behindWindow;effect.state = .active
-            effect.wantsLayer=true;effect.layer?.cornerRadius=size/2;effect.layer?.masksToBounds=true
-            let view=WheelView(frame:effect.bounds);view.autoresizingMask=[.width,.height]
+            // The same panel and wheel as the file wheel; only the petals differ.
+            let panel=NSPanel(contentRect:WheelPanelStyle.frame,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+            let view=WheelPanelStyle.build(panel)
+            panel.title="Nar Window Management";panel.ignoresMouseEvents=true
             view.centerTitle="Arrange window";view.mode = .tools
-            view.items=WindowPlacement.allCases.map { WheelItem(title:$0.title,symbol:"rectangle",windowPlacement:$0) }
+            view.items=WindowPlacement.wheel.map { WheelItem(title:$0.title,symbol:"rectangle",windowPlacement:$0) }
             view.onCancel={ [weak self] in self?.cancel();self?.target?.intent.cancel() }
-            effect.addSubview(view);panel.contentView=effect;wheelPanel=panel;wheel=view
+            wheelPanel=panel;wheel=view
         }
-        guard let panel=wheelPanel,let screen=screen(at:point) else { cancel();return }
-        let area=screen.visibleFrame
-        panel.setFrameOrigin(NSPoint(x:min(max(area.minX+4,point.x-panel.frame.width/2),area.maxX-panel.frame.width-4),
-                                     y:min(max(area.minY+4,point.y-panel.frame.height/2),area.maxY-panel.frame.height-4)))
+        guard let panel=wheelPanel else { cancel();return }
+        WheelPanelStyle.place(panel,at:point)
         wheel?.selected=nil;wheel?.needsDisplay=true;wheel?.updateAccessibility()
-        panel.orderFrontRegardless()
+        WheelPanelStyle.reveal(panel,fadeIn:true)
     }
 
     private func currentPlacement(at point:NSPoint)->WindowPlacement? {

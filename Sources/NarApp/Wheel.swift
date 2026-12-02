@@ -13,6 +13,40 @@ struct WheelItem {
     var windowPlacement:WindowPlacement? = nil
 }
 
+/// The one look for every Nar wheel (files, web media, windows): a round glass panel above
+/// other windows, with the wheel size and theme from Settings, that fades in at the pointer.
+@MainActor enum WheelPanelStyle {
+    static var size:CGFloat { CGFloat(320*UserDefaults.standard.double(forKey:"wheelScale")) }
+    static var frame:NSRect { NSRect(x:0,y:0,width:size,height:size) }
+    /// Sets up a new borderless panel and returns the wheel inside it.
+    static func build(_ panel:NSPanel)->WheelView {
+        panel.backgroundColor = .clear;panel.isOpaque=false;panel.hasShadow=false;panel.level = .statusBar
+        panel.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary];panel.hidesOnDeactivate=false
+        let size=panel.frame.width
+        let effect=NSVisualEffectView(frame:NSRect(x:0,y:0,width:size,height:size));effect.material = .popover;effect.blendingMode = .behindWindow;effect.state = .active;effect.wantsLayer=true;effect.layer?.cornerRadius=size/2;effect.layer?.masksToBounds=true
+        let view=WheelView(frame:effect.bounds);view.autoresizingMask=[.width,.height];effect.addSubview(view);panel.contentView=effect
+        return view
+    }
+    /// For a hidden panel: takes the current wheel size and centers the panel on the point, inside its screen.
+    static func place(_ panel:NSPanel,at point:NSPoint) {
+        let size=Self.size
+        if abs(panel.frame.width-size)>0.5 { panel.setContentSize(NSSize(width:size,height:size));panel.contentView?.layer?.cornerRadius=size/2 }
+        let screen=NSScreen.screens.first(where:{$0.frame.contains(point)}) ?? NSScreen.main
+        let visible=screen?.visibleFrame ?? NSRect(x:0,y:0,width:1440,height:900)
+        let x=min(max(visible.minX+4,point.x-panel.frame.width/2),visible.maxX-panel.frame.width-4)
+        let y=min(max(visible.minY+4,point.y-panel.frame.height/2),visible.maxY-panel.frame.height-4)
+        panel.setFrameOrigin(NSPoint(x:x,y:y))
+    }
+    /// Applies the theme and brings the panel to the front; a panel that was hidden fades in.
+    static func reveal(_ panel:NSPanel,fadeIn:Bool) {
+        if let effect=panel.contentView as? NSVisualEffectView { effect.state=UserDefaults.standard.string(forKey:"conversionFanTheme")=="metallic" ? .inactive:.active }
+        if fadeIn,NarMotion.enabled {
+            panel.alphaValue=0;panel.orderFrontRegardless()
+            NSAnimationContext.runAnimationGroup { context in context.duration=0.13;panel.animator().alphaValue=1 }
+        } else { panel.alphaValue=1;panel.orderFrontRegardless() }
+    }
+}
+
 @MainActor final class WheelController {
     let state:AppState
     var panel:NSPanel?
@@ -47,32 +81,19 @@ struct WheelItem {
         case .actions: items=FileAction.allCases.filter { $0 != .open || (Narplayer.isInstalled && MediaPlaylist.containsMedia(inputs)) }.map{WheelItem(title:$0.title,symbol:$0.symbol,action:$0)}
         } }
         let exists=panel?.isVisible ?? false
-        let desiredSize=CGFloat(320*UserDefaults.standard.double(forKey:"wheelScale"))
-        if let panel,!exists,abs(panel.frame.width-desiredSize)>0.5 { panel.setContentSize(NSSize(width:desiredSize,height:desiredSize));panel.contentView?.layer?.cornerRadius=desiredSize/2 }
         if panel == nil {
-            let size=CGFloat(320*UserDefaults.standard.double(forKey:"wheelScale"))
-            let p=WheelPanel(contentRect:NSRect(x:0,y:0,width:size,height:size),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
-            p.backgroundColor = .clear;p.isOpaque=false;p.hasShadow=false;p.level = .statusBar;p.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary];p.hidesOnDeactivate=false
-            let effect=NSVisualEffectView(frame:NSRect(x:0,y:0,width:size,height:size));effect.material = .popover;effect.blendingMode = .behindWindow;effect.state = .active;effect.wantsLayer=true;effect.layer?.cornerRadius=size/2;effect.layer?.masksToBounds=true
-            let view=WheelView(frame:effect.bounds);view.autoresizingMask=[.width,.height];effect.addSubview(view);p.contentView=effect
+            let p=WheelPanel(contentRect:WheelPanelStyle.frame,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+            let view=WheelPanelStyle.build(p)
             view.onSelect = { [weak self] item in self?.apply(item) };view.onCancel = { [weak self] in self?.hide() }
             view.onDragInputs = { [weak self] urls in guard let self else { return };self.show(inputs:urls,mode:self.mode,at:NSEvent.mouseLocation,keyboard:self.keyboardMode) }
             self.panel=p;self.wheel=view
             keyWindowObserver=NotificationCenter.default.addObserver(forName:NSWindow.didResignKeyNotification,object:p,queue:.main) { [weak self] _ in Task { @MainActor in if self?.keyboardMode == true { self?.hide() } } }
         }
         wheel?.centerTitle=inputs.first?.isFileURL == false ? "Web media":nil;wheel?.items=items;wheel?.inputs=inputs;wheel?.mode=mode;wheel?.selected=keyboard ? (items.isEmpty ? nil:0):nil
-        if !exists,let p=panel {
-            let screen=NSScreen.screens.first(where:{$0.frame.contains(point)}) ?? NSScreen.main
-            let visible=screen?.visibleFrame ?? NSRect(x:0,y:0,width:1440,height:900)
-            let x=min(max(visible.minX+4,point.x-p.frame.width/2),visible.maxX-p.frame.width-4)
-            let y=min(max(visible.minY+4,point.y-p.frame.height/2),visible.maxY-p.frame.height-4)
-            p.setFrameOrigin(NSPoint(x:x,y:y))
+        if let p=panel {
+            if !exists { WheelPanelStyle.place(p,at:point) }
+            WheelPanelStyle.reveal(p,fadeIn:!exists)
         }
-        if let effect=panel?.contentView as? NSVisualEffectView { effect.state=UserDefaults.standard.string(forKey:"conversionFanTheme")=="metallic" ? .inactive:.active }
-        if !exists,NarMotion.enabled {
-            panel?.alphaValue=0;panel?.orderFrontRegardless()
-            NSAnimationContext.runAnimationGroup { context in context.duration=0.13;panel?.animator().alphaValue=1 }
-        } else { panel?.alphaValue=1;panel?.orderFrontRegardless() }
         wheel?.needsDisplay=true;wheel?.updateAccessibility()
         if keyboard { panel?.makeKey();panel?.makeFirstResponder(wheel) }
         if keyMonitor == nil {

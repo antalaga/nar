@@ -19,59 +19,100 @@ public struct ConversionResult:Sendable {
     public var unchanged:[URL]=[]
 }
 
+/// The clock time when a photo or video was taken, in the time of the place where it was taken.
+public struct CaptureTime:Equatable,Sendable {
+    public var year,month,day,hour,minute,second:Int
+    public init(year:Int,month:Int,day:Int,hour:Int,minute:Int,second:Int) { self.year=year;self.month=month;self.day=day;self.hour=hour;self.minute=minute;self.second=second }
+}
+
+/// A name pattern for converted files, such as `{year}{month}{day}_{hour}{minute}{second}`.
+/// Tokens: {year} {month} {day} {hour} {minute} {second} {name}. The strftime codes %Y %m %d %H %M %S work too.
+public enum NamePattern {
+    public static let standard="{year}{month}{day}_{hour}{minute}{second}"
+    /// Token, then the strftime code that means the same, if any.
+    static let dateTokens:[(String,String)]=[("{year}","%Y"),("{month}","%m"),("{day}","%d"),("{hour}","%H"),("{minute}","%M"),("{second}","%S")]
+    public static func usesDate(_ pattern:String)->Bool {
+        dateTokens.contains { pattern.range(of:$0.0,options:.caseInsensitive) != nil || pattern.contains($0.1) }
+    }
+    /// The file name, without extension, that `pattern` gives. `name` is the original's name without extension.
+    /// Nil when the pattern needs a date and there is none, or when the result is empty.
+    public static func render(_ pattern:String,time:CaptureTime?,name:String)->String? {
+        if usesDate(pattern),time == nil { return nil }
+        var result=pattern
+        if let time {
+            let values=[String(format:"%04d",time.year),String(format:"%02d",time.month),String(format:"%02d",time.day),String(format:"%02d",time.hour),String(format:"%02d",time.minute),String(format:"%02d",time.second)]
+            for ((token,code),value) in zip(dateTokens,values) {
+                result=result.replacingOccurrences(of:token,with:value,options:.caseInsensitive).replacingOccurrences(of:code,with:value)
+            }
+        }
+        result=result.replacingOccurrences(of:"{name}",with:name,options:.caseInsensitive)
+        // A file name cannot hold a slash, and Finder shows a colon as a slash.
+        result=result.replacingOccurrences(of:"/",with:"-").replacingOccurrences(of:":",with:"-")
+        result=result.trimmingCharacters(in:.whitespacesAndNewlines)
+        while result.hasPrefix(".") { result.removeFirst() }
+        return result.isEmpty ? nil:result
+    }
+}
+
 public enum OriginalReplacement {
-    /// The capture date from the original's metadata, as `yyyyMMdd_HHmmss` in the time of the place
-    /// where it was taken. Photos use EXIF; videos use their container tags. Nil when there is no date.
-    public static func datedStem(for original:URL)->String? {
-        if let stem=photoStem(for:original) { return stem }
+    /// The capture time from the original's metadata. Photos use EXIF; videos use their container tags. Nil when there is no date.
+    public static func captureTime(for original:URL)->CaptureTime? {
+        if let time=photoTime(for:original) { return time }
         guard FileCategory.detect(original) == .video else { return nil }
-        return videoStem(for:original)
+        return videoTime(for:original)
     }
 
-    static func photoStem(for original:URL)->String? {
+    /// The name, without extension, that `pattern` gives `original`. Nil when the pattern needs a date the original does not have.
+    public static func renamedStem(for original:URL,pattern:String)->String? {
+        let time=NamePattern.usesDate(pattern) ? captureTime(for:original):nil
+        return NamePattern.render(pattern,time:time,name:original.deletingPathExtension().lastPathComponent)
+    }
+
+    static func photoTime(for original:URL)->CaptureTime? {
         guard let source=CGImageSourceCreateWithURL(original as CFURL,nil),
               let properties=CGImageSourceCopyPropertiesAtIndex(source,0,nil) as? [CFString:Any] else { return nil }
         let exif=properties[kCGImagePropertyExifDictionary] as? [CFString:Any]
         let tiff=properties[kCGImagePropertyTIFFDictionary] as? [CFString:Any]
         let raw=(exif?[kCGImagePropertyExifDateTimeOriginal] ?? exif?[kCGImagePropertyExifDateTimeDigitized] ?? tiff?[kCGImagePropertyTIFFDateTime]) as? String
         guard let raw else { return nil }
-        return stem(raw.trimmingCharacters(in:.whitespaces),format:"yyyy:MM:dd HH:mm:ss",shownIn:TimeZone(secondsFromGMT:0)!)
+        return time(raw.trimmingCharacters(in:.whitespaces),format:"yyyy:MM:dd HH:mm:ss",shownIn:TimeZone(secondsFromGMT:0)!)
     }
 
-    static func videoStem(for original:URL)->String? {
+    static func videoTime(for original:URL)->CaptureTime? {
         guard let ffprobe=try? Dependencies.executable("ffprobe"),
               let result=try? ProcessRunner.run(ffprobe,["-v","error","-show_entries","format_tags","-of","json",original.path]),
               let root=try? JSONSerialization.jsonObject(with:result.output) as? [String:Any],
               let format=root["format"] as? [String:Any] else { return nil }
         var tags:[String:String]=[:]
         for (key,value) in format["tags"] as? [String:Any] ?? [:] { if let text=value as? String { tags[key.lowercased()]=text } }
-        return videoStem(fromTags:tags)
+        return videoTime(fromTags:tags)
     }
 
     /// `tags` are the container tags with lowercase keys.
     /// Apple devices write the local time with its offset, such as `2024-05-12T14:30:05+0300`: its clock time is used as it is.
     /// `creation_time` is in UTC, so it is shown in this Mac's time zone.
-    static func videoStem(fromTags tags:[String:String],timeZone:TimeZone = .current)->String? {
+    static func videoTime(fromTags tags:[String:String],timeZone:TimeZone = .current)->CaptureTime? {
         if let local=tags["com.apple.quicktime.creationdate"],
-           let stem=stem(String(local.prefix(19)),format:"yyyy-MM-dd'T'HH:mm:ss",shownIn:TimeZone(secondsFromGMT:0)!) { return stem }
+           let time=time(String(local.prefix(19)),format:"yyyy-MM-dd'T'HH:mm:ss",shownIn:TimeZone(secondsFromGMT:0)!) { return time }
         if let utc=tags["creation_time"] ?? tags["date"] {
-            return stem(String(utc.prefix(19)).replacingOccurrences(of:" ",with:"T"),format:"yyyy-MM-dd'T'HH:mm:ss",shownIn:timeZone)
+            return time(String(utc.prefix(19)).replacingOccurrences(of:" ",with:"T"),format:"yyyy-MM-dd'T'HH:mm:ss",shownIn:timeZone)
         }
         return nil
     }
 
-    /// Reads `raw` as UTC and writes it in `zone`. Dates before 1990 are empty defaults, such as a zero QuickTime date.
-    private static func stem(_ raw:String,format:String,shownIn zone:TimeZone)->String? {
+    /// Reads `raw` as UTC and gives its clock time in `zone`. Dates before 1990 are empty defaults, such as a zero QuickTime date.
+    private static func time(_ raw:String,format:String,shownIn zone:TimeZone)->CaptureTime? {
         let reader=DateFormatter();reader.locale=Locale(identifier:"en_US_POSIX");reader.timeZone=TimeZone(secondsFromGMT:0);reader.dateFormat=format
         guard let date=reader.date(from:raw),date > Date(timeIntervalSince1970:631_152_000) else { return nil }
-        let writer=DateFormatter();writer.locale=Locale(identifier:"en_US_POSIX");writer.timeZone=zone;writer.dateFormat="yyyyMMdd_HHmmss"
-        return writer.string(from:date)
+        var calendar=Calendar(identifier:.gregorian);calendar.timeZone=zone
+        let c=calendar.dateComponents([.year,.month,.day,.hour,.minute,.second],from:date)
+        return CaptureTime(year:c.year ?? 0,month:c.month ?? 0,day:c.day ?? 0,hour:c.hour ?? 0,minute:c.minute ?? 0,second:c.second ?? 0)
     }
 
-    /// Gives a result its original's capture-date name, in the result's folder. Keeps the name when there is no date.
+    /// Renames a result by `pattern`, in the result's folder. Keeps the name when the pattern gives none.
     /// A taken name gets the next free number, as for a burst of photos.
-    public static func renameByDate(_ output:URL,original:URL)->URL {
-        guard let stem=datedStem(for:original) else { return output }
+    public static func rename(_ output:URL,original:URL,pattern:String)->URL {
+        guard let stem=renamedStem(for:original,pattern:pattern) else { return output }
         let folder=output.deletingLastPathComponent()
         let destination=folder.appendingPathComponent(stem).appendingPathExtension(output.pathExtension.lowercased())
         if destination.standardizedFileURL.path == output.standardizedFileURL.path { return output }
@@ -85,11 +126,11 @@ public enum OriginalReplacement {
 
     /// Sends `original` to the Trash and moves `output` into its place.
     /// - Same format: the result takes the original's exact name.
-    /// - New format: the result keeps the original's name with the new extension. With `datedName`, it is named
-    ///   by the capture date when the original has one.
+    /// - New format: the result keeps the original's name with the new extension. With `renamePattern`, it is named
+    ///   by that pattern when the pattern gives a name.
     /// Returns nil when the result is byte-for-byte the original: the result is removed and the original stays.
     /// The original is never lost: if the move fails, it comes back from the Trash.
-    public static func replace(_ original:URL,with output:URL,datedName:Bool=false,trash:(URL) throws -> URL = moveToTrash) throws -> Replacement? {
+    public static func replace(_ original:URL,with output:URL,renamePattern:String?=nil,trash:(URL) throws -> URL = moveToTrash) throws -> Replacement? {
         let manager=FileManager.default
         if sameFormat(original,output),manager.contentsEqual(atPath:original.resolvingSymlinksInPath().path,andPath:output.path) {
             try? manager.removeItem(at:output);return nil
@@ -98,7 +139,7 @@ public enum OriginalReplacement {
         let destination:URL
         if sameFormat(original,output) { destination=original }
         else {
-            let stem=(datedName ? datedStem(for:original):nil) ?? original.deletingPathExtension().lastPathComponent
+            let stem=renamePattern.flatMap { renamedStem(for:original,pattern:$0) } ?? original.deletingPathExtension().lastPathComponent
             destination=folder.appendingPathComponent(stem).appendingPathExtension(output.pathExtension.lowercased())
         }
         let trashed=try trash(original)
@@ -109,7 +150,7 @@ public enum OriginalReplacement {
             let parked=folder.appendingPathComponent(".nar-\(UUID().uuidString).\(output.pathExtension)")
             try manager.moveItem(at:output,to:parked)
             var target=destination
-            // The original's own name is free now. A dated name can belong to another file, such as a burst photo.
+            // The original's own name is free now. A pattern name can belong to another file, such as a burst photo.
             if (try? manager.attributesOfItem(atPath:target.path)) != nil { target=OutputFiles.unique(for:destination,extension:destination.pathExtension,directory:folder) }
             do { try manager.moveItem(at:parked,to:target) } catch { try? manager.moveItem(at:parked,to:output);throw error }
             return Replacement(original:original,trashed:trashed,output:target)

@@ -9,12 +9,11 @@ import ApplicationServices
 struct SettingsView:View {
     @ObservedObject var updater:AppUpdater
     @Binding var section:SettingsSection
-    @State private var selectedFormat="jpg"
+    @State private var selectedFormat=FormatPreferenceItem.generalID
     @State private var formatSearch=""
     @ObservedObject private var preferences=FormatPreferences.shared
     @AppStorage("enabled") private var enabled=true
     @AppStorage("reveal") private var reveal=true
-    @AppStorage("nameByCaptureDate") private var nameByCaptureDate=false
     @AppStorage("wheelScale") private var wheelScale=1.0
     @AppStorage("conversionFanTheme") private var fanTheme="glass"
     @AppStorage(NarAccent.key) private var accent=NarAccent.presets[0].hex
@@ -73,8 +72,8 @@ struct SettingsView:View {
             GroupBox("Appearance") {
                 VStack(spacing:16) {
                     HStack { Text("Theme");Spacer();Picker("Theme",selection:$appAppearance) { Text("System").tag("system");Text("Light").tag("light");Text("Dark").tag("dark") }.labelsHidden().pickerStyle(.segmented).frame(width:230) }
-                    HStack(alignment:.top) {
-                        VStack(alignment:.leading,spacing:3) { LText("Color");LText("Used for the app and the wheel.").font(.caption).foregroundStyle(.secondary) }
+                    HStack {
+                        LText("Color")
                         Spacer()
                         HStack(spacing:2) {
                             ForEach(NarAccent.presets,id:\.hex) { preset in
@@ -90,29 +89,25 @@ struct SettingsView:View {
                     }
                 }.padding(10)
             }
-            GroupBox("Behavior") {
+            GroupBox("Options") {
                 VStack(alignment:.leading,spacing:14) {
-                    switchRow("Launch at login",Binding(get:{launch},set:updateLaunch))
+                    switchRow("Open Nar when you log in",Binding(get:{launch},set:updateLaunch))
                     if launchNeedsApproval { HStack { Text("Allow Nar in macOS Login Items.").font(.caption).foregroundStyle(.secondary);Spacer();Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() } } }
                     if let launchError { Text(launchError).font(.caption).foregroundStyle(.secondary) }
-                    switchRow("Show finished files in Finder",$reveal)
-                    VStack(alignment:.leading,spacing:4) {
-                        switchRow("Name converted photos and videos by date",$nameByCaptureDate)
-                        Text("Uses the capture date, such as 20240512_143005. Files without a date keep their name.").font(.caption).foregroundStyle(.secondary)
-                    }
+                    switchRow("Show new files in Finder",$reveal)
                     HStack(spacing:12) {
-                        LText("Sound and haptic feedback")
+                        LText("Sounds and trackpad taps")
                         Spacer()
                         Button("Try it") { _ = WheelFeedback.shared.testPreview() }.disabled(!feedback)
-                        Toggle("Sound and haptic feedback",isOn:$feedback).labelsHidden()
+                        Toggle("Sounds and trackpad taps",isOn:$feedback).labelsHidden()
                     }
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
             }
             GroupBox("Default apps") {
                 VStack(alignment:.leading,spacing:14) {
                     HStack {
-                        Text("Terminal");Spacer()
-                        Picker("Terminal",selection:Binding(get:{terminalApplication},set:{ value in
+                        LText("Open folders in");Spacer()
+                        Picker("Open folders in",selection:Binding(get:{terminalApplication},set:{ value in
                             if value == "choose" { if let id=DefaultApps.chooseApp() { terminalApplication=id } } else { terminalApplication=value }
                         })) {
                             ForEach(DefaultApps.installedTerminals,id:\.id) { app in Text(verbatim:app.name).tag(app.id) }
@@ -121,18 +116,17 @@ struct SettingsView:View {
                         }.labelsHidden().frame(maxWidth:240)
                     }
                     if let app=DefaultApps.url(terminalApplication),!DefaultApps.opensFolders(terminalApplication,at:app) {
-                        LText("\(DefaultApps.name(terminalApplication)) always starts in your home folder. Nar opens it and copies a cd command: paste it to go to the folder.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                        LText("\(DefaultApps.name(terminalApplication)) opens in your home folder. Nar copies the folder's path, so you can paste it.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                     }
                     HStack {
-                        Text("Maps");Spacer()
-                        Picker("Maps",selection:$mapsApplication) { ForEach(DefaultApps.Maps.allCases,id:\.rawValue) { LText($0.title).tag($0.rawValue) } }.labelsHidden().frame(maxWidth:240)
+                        LText("Show photo places in");Spacer()
+                        Picker("Show photo places in",selection:$mapsApplication) { ForEach(DefaultApps.Maps.allCases,id:\.rawValue) { LText($0.title).tag($0.rawValue) } }.labelsHidden().frame(maxWidth:240)
                     }
-                    LText("Terminal opens the folder of the files you drag. Maps shows where a photo was taken.").font(.caption).foregroundStyle(.secondary)
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
             }
             GroupBox("Nar") {
                 HStack(spacing:12) {
-                    Text("Nar runs in the background, so the wheel is ready in Finder. Open Nar again to see this window.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                    LText("Nar keeps running in the background, so the wheel works in Finder.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                     Spacer()
                     Button("Quit Nar") { NarQuit.quit() }
                 }.padding(10)
@@ -142,23 +136,22 @@ struct SettingsView:View {
     /// Everything Nar does outside its window: the drag wheel and window arranging.
     private var shortcuts:some View {
         ScrollView { VStack(alignment:.leading,spacing:20) {
-            NarPageHeading(title:"Shortcuts",subtitle:"Use Nar from Finder and any app, without opening this window.").padding(.bottom,4)
+            NarPageHeading(title:"Shortcuts").padding(.bottom,4)
             GroupBox {
                 VStack(alignment:.leading,spacing:8) {
-                    switchRow("Use shortcuts",$enabled)
-                    LText("Turn this off to pause the drag wheel and window arranging.").font(.caption).foregroundStyle(.secondary)
+                    switchRow("Use the drag wheel and window arranging",$enabled)
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
             }
             GroupBox("Drag wheel") {
                 VStack(alignment:.leading,spacing:14) {
-                    LText("While you drag files in Finder, hold a key or scroll. A wheel opens with the choices. Each scroll step shows the next menu.").font(.caption).foregroundStyle(.secondary)
+                    LText("Drag files in Finder, then hold a key or scroll to open the wheel.").font(.caption).foregroundStyle(.secondary)
                     ForEach(WheelShortcut.allCases) { wheel in HStack {
                         LText(wheel.title);Spacer()
                         Picker(LocalizedStringKey(wheel.title),selection:shortcut(wheel)) { ForEach(ModifierPreferences.available(for:wheel)) { chord in Text("\(chord.symbols)  \(chord.title)").tag(chord.rawValue) } }.labelsHidden().frame(maxWidth:240)
                     } }
                     Divider()
                     VStack(alignment:.leading,spacing:8) {
-                        LText("Scroll order")
+                        LText("Menu order when you scroll")
                         ForEach(Array(wheelOrder.enumerated()),id:\.element) { index,mode in
                             HStack(spacing:10) {
                                 Text(verbatim:"\(index+1)").font(.system(size:12,weight:.semibold).monospacedDigit()).foregroundStyle(.secondary).frame(width:16)
@@ -167,30 +160,29 @@ struct SettingsView:View {
                                 Button { moveWheel(index,by:1) } label:{ Image(systemName:"chevron.down") }.disabled(index == wheelOrder.count-1).help(L10n.text("Move down")).accessibilityLabel(L10n.text("Move \(WheelMenus.title(mode)) down"))
                             }.buttonStyle(NarButtonStyle(.quiet,compact:true))
                         }
-                        LText("Scroll up or down while you drag: the first step opens menu 1. Keep scrolling the same way for the next menu.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                     }
                     Divider()
                     HStack { Text("Wheel style");Spacer();Picker("Wheel style",selection:$fanTheme) { Text("Glass").tag("glass");Text("Solid").tag("metallic") }.labelsHidden().pickerStyle(.segmented).frame(width:230) }
                     HStack { Text("Wheel size");Spacer();Slider(value:$wheelScale,in:0.85...1.4).frame(width:180);Text(Int(wheelScale*100),format:.percent).monospacedDigit().frame(width:44,alignment:.trailing) }
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
             }.id(shortcutsRevision)
-            GroupBox("File actions") {
+            GroupBox("Float") {
                 VStack(alignment:.leading,spacing:16) {
-                    HStack { Text("Float behavior");Spacer();Picker("Float behavior",selection:$floatBehavior) { Text("Create a New Float").tag("createNew");Text("Add Files to an Existing Float").tag("addToExisting") }.labelsHidden().frame(maxWidth:240) }
+                    HStack { LText("When you send files to Float");Spacer();Picker("When you send files to Float",selection:$floatBehavior) { Text("Add to the open Float").tag("addToExisting");Text("Open a new Float").tag("createNew") }.labelsHidden().frame(maxWidth:240) }
                 }.padding(10)
             }
             GroupBox("Window arranging") {
                 VStack(alignment:.leading,spacing:13) {
                     switchRow("Arrange windows while dragging",$windowManagementEnabled)
-                    Text("Hold ⇧ or ⌘ while you drag a window by its title bar. Release over a layout to place the window. Esc cancels.")
+                    LText("While you drag a window, hold ⇧ or ⌘ or scroll. Then drop the window on a layout.")
                         .font(.caption).foregroundStyle(.secondary)
                     if !windowAccessibility {
                         HStack {
-                            Text("Allow \(WindowManagementController.permissionName) once to move and resize other apps’ windows.").font(.caption).foregroundStyle(.secondary)
+                            LText("Nar needs \(WindowManagementController.permissionName) permission to move windows.").font(.caption).foregroundStyle(.secondary)
                             Spacer()
-                            Button("Open permission settings…") { WindowManagementController.requestAccess() }
+                            Button("Allow…") { WindowManagementController.requestAccess() }
                         }
-                    } else { Label("\(WindowManagementController.permissionName) is enabled",systemImage:"checkmark.circle").font(.caption).foregroundStyle(.secondary) }
+                    } else { Label(L10n.text("Permission given"),systemImage:"checkmark.circle").font(.caption).foregroundStyle(.secondary) }
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
             }
             .onReceive(Timer.publish(every:2,on:.main,in:.common).autoconnect()) { _ in windowAccessibility=AXIsProcessTrusted() }
@@ -214,13 +206,14 @@ struct SettingsView:View {
     /// Defaults for each file type Nar saves: the quality and options it uses every time you convert to it.
     private var formats:some View {
         VStack(alignment:.leading,spacing:0) {
-            NarPageHeading(title:"Formats",subtitle:"Choose how Nar saves each file type when it converts. Pick a format on the left, then set its quality and options. Every later conversion to that format uses them.")
+            NarPageHeading(title:"Formats",subtitle:"How Nar saves files when it converts them.")
                 .padding(.horizontal,26).padding(.top,6).padding(.bottom,16)
             HStack(spacing:0) {
                 VStack(spacing:0) {
                     TextField("Search formats",text:$formatSearch).textFieldStyle(.roundedBorder).padding(12)
                     ScrollView {
                         VStack(alignment:.leading,spacing:2) {
+                            if formatSearch.isEmpty || L10n.text("All formats").localizedCaseInsensitiveContains(formatSearch) { generalRow.padding(.top,4) }
                             ForEach(FormatPreferenceItem.groups,id:\.0) { group in
                                 let entries=FormatPreferenceItem.all.filter{$0.group==group.0 && (formatSearch.isEmpty || $0.title.localizedCaseInsensitiveContains(formatSearch) || $0.id.localizedCaseInsensitiveContains(formatSearch))}
                                 if !entries.isEmpty {
@@ -232,11 +225,27 @@ struct SettingsView:View {
                     }
                 }.frame(width:170)
                 Divider()
-                FormatSettingsDetail(format:FormatPreferenceItem.all.first{$0.id==selectedFormat} ?? FormatPreferenceItem.all[0],preferences:preferences).frame(maxWidth:.infinity,maxHeight:.infinity)
+                Group {
+                    if selectedFormat == FormatPreferenceItem.generalID { GeneralFormatSettingsView(preferences:preferences) }
+                    else { FormatSettingsDetail(format:FormatPreferenceItem.all.first{$0.id==selectedFormat} ?? FormatPreferenceItem.all[0],preferences:preferences) }
+                }.frame(maxWidth:.infinity,maxHeight:.infinity)
             }.frame(maxHeight:.infinity).background(NarPalette.surface,in:RoundedRectangle(cornerRadius:14,style:.continuous))
                 .overlay(RoundedRectangle(cornerRadius:14,style:.continuous).strokeBorder(NarPalette.border,lineWidth:1))
                 .padding(.horizontal,26).padding(.bottom,22)
         }.frame(maxHeight:.infinity,alignment:.top)
+    }
+    private var generalRow:some View {
+        let selected=selectedFormat == FormatPreferenceItem.generalID
+        return Button { selectedFormat=FormatPreferenceItem.generalID } label:{
+            HStack(spacing:6) {
+                Image(systemName:"slider.horizontal.3").font(.system(size:11))
+                LText("All formats").font(.system(size:12,weight:selected ? .semibold:.medium,design:.rounded))
+                Spacer()
+            }.padding(.horizontal,10).padding(.vertical,6)
+                .foregroundStyle(selected ? NarPalette.goldInk:Color.primary)
+                .background(selected ? Color.nar.opacity(0.16):Color.clear,in:RoundedRectangle(cornerRadius:8,style:.continuous))
+                .contentShape(RoundedRectangle(cornerRadius:8))
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected:[])
     }
     private func formatRow(_ item:FormatPreferenceItem)->some View {
         let selected=item.id == selectedFormat
@@ -280,33 +289,109 @@ enum SettingsSection:String,CaseIterable,Identifiable {
     var id:String { rawValue }
     }
 
+/// Shared look for the General page and each format page.
+private enum FormatRows {
+    static func row<Content:View>(_ title:String,@ViewBuilder content:()->Content)->some View { HStack(alignment:.center,spacing:12) { LText(title);Spacer(minLength:8);content().frame(maxWidth:260) } }
+    static func heightTitle(_ height:Int)->String { height == 0 ? L10n.text("Original"):height == 2160 ? "4K":"\(height)p" }
+    static let heights=[2160,1080,720,480]
+    static let bitrates=[128,192,256,320]
+    static func onOff(_ value:Bool)->String { L10n.text(value ? "On":"Off") }
+    static func renameTitle(_ value:Bool)->String { L10n.text(value ? "Rename":"Keep the name") }
+}
+
+/// Lets the owner build a file name from parts of the capture date and the original name.
+private struct RenamePatternEditor:View {
+    @Binding var pattern:String
+    private static let parts:[(String,String)]=[("Year","{year}"),("Month","{month}"),("Day","{day}"),("Hour","{hour}"),("Minute","{minute}"),("Second","{second}"),("Original name","{name}")]
+    private static let sample=CaptureTime(year:2024,month:5,day:12,hour:14,minute:30,second:5)
+    var body:some View {
+        VStack(alignment:.leading,spacing:10) {
+            TextField("Name pattern",text:$pattern).textFieldStyle(.roundedBorder).font(.system(size:12,design:.monospaced))
+            HStack(spacing:6) {
+                LText("Add:").font(.caption).foregroundStyle(.secondary)
+                ForEach(Self.parts,id:\.1) { part in
+                    Button { pattern += part.1 } label:{ LText(part.0).font(.caption) }.buttonStyle(NarButtonStyle(.quiet,compact:true)).help(part.1)
+                }
+            }
+            HStack(spacing:6) {
+                LText("Example:").font(.caption).foregroundStyle(.secondary)
+                if let name=NamePattern.render(pattern,time:Self.sample,name:"IMG_1234") {
+                    Text(verbatim:"IMG_1234.jpg  →  \(name).jpg").font(.system(size:11,design:.monospaced))
+                } else { LText("The name keeps its old form.").font(.caption).foregroundStyle(.secondary) }
+            }
+            if NamePattern.usesDate(pattern) { LText("Files without a date keep their name.").font(.caption).foregroundStyle(.secondary) }
+        }.padding(.leading,2)
+    }
+}
+
+/// What every format uses unless its own page picks another value.
+private struct GeneralFormatSettingsView:View {
+    @ObservedObject var preferences:FormatPreferences
+    var body:some View {
+        ScrollView { VStack(alignment:.leading,spacing:20) {
+            VStack(alignment:.leading,spacing:6) {
+                LText("All formats").font(.system(size:20,weight:.bold,design:.rounded)).tracking(-0.4)
+                LText("Every format uses these, unless you change them on its own page.").font(.caption).foregroundStyle(.secondary)
+            }
+            GroupBox { VStack(alignment:.leading,spacing:18) {
+                HStack { LText("Converting").font(.headline);Spacer();Button("Reset") { preferences.restoreGeneralDefaults() }.controlSize(.small) }
+                Divider()
+                HStack(spacing:12) { LText("Rename converted photos and videos");Spacer();Toggle("Rename converted photos and videos",isOn:general(\.rename)).labelsHidden() }
+                if preferences.general.rename { RenamePatternEditor(pattern:general(\.renamePattern)) }
+                FormatRows.row("Quality") { Picker("Quality",selection:general(\.quality)) { ForEach(OutputQuality.allCases) { LText($0.title).tag($0) } }.labelsHidden() }
+                HStack(spacing:12) { LText("Keep photo details (date, place, camera)");Spacer();Toggle("Keep photo details",isOn:general(\.preserveMetadata)).labelsHidden() }
+                FormatRows.row("Video size") { Picker("Video size",selection:general(\.videoMaxHeight)) { Text(FormatRows.heightTitle(0)).tag(0);ForEach(FormatRows.heights,id:\.self) { Text(FormatRows.heightTitle($0)).tag($0) } }.labelsHidden() }
+                FormatRows.row("Audio quality") { Picker("Audio quality",selection:general(\.audioBitrate)) { ForEach(FormatRows.bitrates,id:\.self) { Text("\($0) kbps").tag($0) } }.labelsHidden() }
+            }.padding(12) }
+            GroupBox { VStack(alignment:.leading,spacing:17) {
+                LText("Compress").font(.headline)
+                Divider()
+                FormatRows.row("Photos") { Picker("Photo compression",selection:Binding(get:{CompressionLevel(stored:preferences.imageCompressionStrength).rawValue},set:{preferences.setCompression($0,key:"defaultImageCompressionStrength")})) { ForEach(CompressionLevel.allCases,id:\.self) { LText($0.title).tag($0.rawValue) } }.labelsHidden() }
+                FormatRows.row("Photo size") { Picker("Photo size",selection:Binding(get:{preferences.imageCompressionSize},set:{preferences.setCompression($0,key:"defaultImageCompressionSize")})) { Text("Keep original dimensions").tag("original");Text("Large · 2560 px").tag("large");Text("Medium · 1920 px").tag("medium");Text("Small · 1280 px").tag("small") }.labelsHidden() }
+                FormatRows.row("Videos") { Picker("Video compression",selection:Binding(get:{CompressionLevel(stored:preferences.videoCompressionStrength).rawValue},set:{preferences.setCompression($0,key:"defaultVideoCompressionStrength")})) { ForEach(CompressionLevel.allCases,id:\.self) { LText($0.title).tag($0.rawValue) } }.labelsHidden() }
+            }.padding(12) }
+            Spacer(minLength:12)
+        }.padding(14) }
+    }
+    private func general<T>(_ key:WritableKeyPath<GeneralFormatSettings,T>)->Binding<T> {
+        Binding(get:{preferences.general[keyPath:key]},set:{value in var g=preferences.general;g[keyPath:key]=value;preferences.saveGeneral(g)})
+    }
+}
+
 private struct FormatSettingsDetail:View {
     let format:FormatPreferenceItem
     @ObservedObject var preferences:FormatPreferences
     private var isVideo:Bool { ["mp4","mov","mkv","webm","avi","wmv"].contains(format.id) }
     private var hasQuality:Bool { ["jpg","webp","heic","avif"].contains(format.id) || isVideo }
     private var hasMetadata:Bool { ["jpg","png","webp","heic","tiff","avif"].contains(format.id) }
+    private var hasDatedName:Bool { FormatPreferenceItem.takesCaptureDateName(format.id) }
     private var hasAudioBitrate:Bool { ["mp3","m4a","ogg","opus","wma"].contains(format.id) }
     private var hasDepth:Bool { ["wav","aiff"].contains(format.id) }
     private var hasCompression:Bool { ["flac","zip","gz"].contains(format.id) }
     private var hasLayout:Bool { ["docx","pages","epub"].contains(format.id) }
-    private var hasControls:Bool { hasQuality || hasMetadata || hasAudioBitrate || hasDepth || hasCompression || hasLayout || format.id=="gif" }
+    private var hasControls:Bool { hasQuality || hasMetadata || hasDatedName || hasAudioBitrate || hasDepth || hasCompression || hasLayout || format.id=="gif" }
     var body:some View {
+        let general=preferences.general
         ScrollView { VStack(alignment:.leading,spacing:20) {
             VStack(alignment:.leading,spacing:6) {
                 LText(format.isInputOnly ? format.title:"Saving as \(format.title)").font(.system(size:20,weight:.bold,design:.rounded)).tracking(-0.4)
-                LText(format.compatibilityLabel).font(.caption).foregroundStyle(.secondary)
+                if let note=format.compatibilityLabel { LText(note).font(.caption).foregroundStyle(.secondary) }
             }
-            if format.isInputOnly { Text("Choose an output format in the sidebar to set its defaults.").foregroundStyle(.secondary).padding(.vertical,14) }
-            else if hasControls {
+            if !format.isInputOnly && hasControls {
                 GroupBox { VStack(alignment:.leading,spacing:18) {
-                    HStack { Text("Conversion").font(.headline);Spacer();Button("Restore defaults") { preferences.restoreDefaults(for:format.id) }.controlSize(.small) }
+                    HStack { LText("Converting").font(.headline);Spacer();Button("Reset") { preferences.restoreDefaults(for:format.id) }.controlSize(.small).help(L10n.text("Use the All formats settings again")) }
                     Divider()
-                    if hasQuality { row("Quality") { Picker("Quality",selection:profile(\.quality)) { ForEach(OutputQuality.allCases) { LText($0.title).tag($0) } }.labelsHidden() } }
-                    if hasMetadata { Toggle("Preserve metadata",isOn:profile(\.preserveMetadata)) }
-                    if hasAudioBitrate { row("Bitrate") { Picker("Audio bitrate",selection:profile(\.audioBitrate)) { ForEach([128,192,256,320],id:\.self) { Text("\($0) kbps").tag($0) } }.labelsHidden() } }
+                    if hasDatedName {
+                        row("File name") { overridePicker("File name",profile(\.rename),general:FormatRows.renameTitle(general.rename),choices:[false,true],title:FormatRows.renameTitle) }
+                        if preferences.profile(for:format.id).rename == true {
+                            RenamePatternEditor(pattern:Binding(get:{preferences.profile(for:format.id).renamePattern ?? general.renamePattern},set:{value in var p=preferences.profile(for:format.id);p.renamePattern=value;preferences.save(p,for:format.id)}))
+                        }
+                    }
+                    if hasQuality { row("Quality") { overridePicker("Quality",profile(\.quality),general:L10n.text(general.quality.title),choices:OutputQuality.allCases,title:{L10n.text($0.title)}) } }
+                    if hasMetadata { row("Keep photo details") { overridePicker("Keep photo details",profile(\.preserveMetadata),general:FormatRows.onOff(general.preserveMetadata),choices:[true,false],title:FormatRows.onOff) } }
+                    if hasAudioBitrate { row("Audio quality") { overridePicker("Audio quality",profile(\.audioBitrate),general:"\(general.audioBitrate) kbps",choices:FormatRows.bitrates,title:{"\($0) kbps"}) } }
                     if hasDepth { row("Sample depth") { Picker("Sample depth",selection:profile(\.audioSampleDepth)) { Text("Match Source").tag("matchSource");Text("16-bit integer").tag("pcm16");Text("24-bit integer").tag("pcm24");Text("32-bit integer").tag("pcm32");Text("32-bit float").tag("float32") }.labelsHidden() } }
-                    if isVideo { row("Maximum height") { Picker("Maximum video height",selection:profile(\.videoMaxHeight)) { Text("Original").tag(0);ForEach([2160,1080,720,480],id:\.self) { Text("\($0)p").tag($0) } }.labelsHidden() } }
+                    if isVideo { row("Video size") { overridePicker("Video size",profile(\.videoMaxHeight),general:FormatRows.heightTitle(general.videoMaxHeight),choices:[0]+FormatRows.heights,title:FormatRows.heightTitle) } }
                     if hasCompression { row("Compression") { compressionPicker(profile(\.compressionPreset)) } }
                     if format.id=="gif" {
                         row("Frame rate") { Picker("GIF frame rate",selection:profile(\.gifFrameRate)) { ForEach([10,15,24],id:\.self) { Text("\($0) fps").tag($0) } }.labelsHidden() }
@@ -316,31 +401,22 @@ private struct FormatSettingsDetail:View {
                     if ["docx","pages"].contains(format.id) { row("PDF layout") { Picker("PDF output layout",selection:profile(\.pdfOfficeLayout)) { Text("Editable paragraphs and tables").tag("editable");Text("Preserve original pages").tag("preservePages") }.labelsHidden() } }
                     if format.id=="epub" { row("PDF layout") { Picker("EPUB layout",selection:profile(\.epubLayout)) { Text("Reflowable text").tag("reflowable");Text("Preserve original pages").tag("fixed") }.labelsHidden() } }
                 }.padding(12) }
-            } else { Text("This output format has no adjustable conversion defaults.").foregroundStyle(.secondary).padding(.vertical,14) }
-            if ["jpg","png"].contains(format.id) { imageCompression }
-            if isVideo || format.id=="gif" { videoCompression }
+            } else if !format.isInputOnly { LText("Nothing to set for this format.").foregroundStyle(.secondary).padding(.vertical,14) }
             Spacer(minLength:12)
         }.padding(14) }.id(format.id)
     }
-    private var imageCompression:some View {
-        GroupBox { VStack(alignment:.leading,spacing:17) {
-            HStack { Text("Compression").font(.headline);Spacer();Button("Restore defaults") { preferences.restoreCompressionDefaults(video:false) }.controlSize(.small) }
+    /// The first choice follows General and shows its current value; the others are this format's own.
+    private func overridePicker<T:Hashable>(_ label:String,_ selection:Binding<T?>,general:String,choices:[T],title:@escaping (T)->String)->some View {
+        Picker(LocalizedStringKey(label),selection:selection) {
+            Text(verbatim:L10n.text("Same as all")+" · "+general).tag(T?.none)
             Divider()
-            row("Image compression") { Picker("Image compression",selection:Binding(get:{CompressionLevel(stored:preferences.imageCompressionStrength).rawValue},set:{preferences.setCompression($0,key:"defaultImageCompressionStrength")})) { ForEach(CompressionLevel.allCases,id:\.self) { LText($0.title).tag($0.rawValue) } }.labelsHidden() }
-            row("Image size") { Picker("Image size",selection:Binding(get:{preferences.imageCompressionSize},set:{preferences.setCompression($0,key:"defaultImageCompressionSize")})) { Text("Keep original dimensions").tag("original");Text("Large · 2560 px").tag("large");Text("Medium · 1920 px").tag("medium");Text("Small · 1280 px").tag("small") }.labelsHidden() }
-        }.padding(12) }
-    }
-    private var videoCompression:some View {
-        GroupBox { VStack(alignment:.leading,spacing:17) {
-            HStack { Text("Compression").font(.headline);Spacer();Button("Restore defaults") { preferences.restoreCompressionDefaults(video:true) }.controlSize(.small) }
-            Divider()
-            row("Video compression") { Picker("Video compression",selection:Binding(get:{CompressionLevel(stored:preferences.videoCompressionStrength).rawValue},set:{preferences.setCompression($0,key:"defaultVideoCompressionStrength")})) { ForEach(CompressionLevel.allCases,id:\.self) { LText($0.title).tag($0.rawValue) } }.labelsHidden() }
-        }.padding(12) }
+            ForEach(choices,id:\.self) { Text(verbatim:title($0)).tag(T?.some($0)) }
+        }.labelsHidden()
     }
     private func profile<T>(_ key:WritableKeyPath<OutputFormatProfile,T>)->Binding<T> {
         Binding(get:{preferences.profile(for:format.id)[keyPath:key]},set:{value in var p=preferences.profile(for:format.id);p[keyPath:key]=value;preferences.save(p,for:format.id)})
     }
-    private func row<Content:View>(_ title:String,@ViewBuilder content:()->Content)->some View { HStack(alignment:.center,spacing:12) { LText(title);Spacer(minLength:8);content().frame(maxWidth:260) } }
+    private func row<Content:View>(_ title:String,@ViewBuilder content:()->Content)->some View { FormatRows.row(title,content:content) }
     private func compressionPicker(_ binding:Binding<String>)->some View { Picker("Compression",selection:binding) { Text("Faster").tag("fast");Text("Balanced").tag("balanced");Text("Smallest").tag("maximum") }.labelsHidden() }
 }
 
@@ -349,16 +425,15 @@ private struct FolderSettingsView:View {
     @State private var error:String?
     var body:some View {
         VStack(alignment:.leading,spacing:18) {
-            Text("Folders").font(.title2.weight(.semibold))
-            Text("Nar saves results beside the originals. Allow a folder once to include every folder inside it.").foregroundStyle(.secondary)
-            if folders.isEmpty { VStack(spacing:9) { Image(systemName:"folder.badge.questionmark").font(.system(size:40)).foregroundStyle(.secondary);Text("No folders allowed yet.").foregroundStyle(.secondary) }.frame(maxWidth:.infinity,maxHeight:.infinity) }
+            NarPageHeading(title:"Folders",subtitle:"Nar saves new files only in folders you allow. A folder includes every folder inside it.")
+            if folders.isEmpty { VStack(spacing:9) { Image(systemName:"folder.badge.questionmark").font(.system(size:40)).foregroundStyle(.secondary);LText("No folders yet.").foregroundStyle(.secondary) }.frame(maxWidth:.infinity,maxHeight:.infinity) }
             else { List { ForEach(folders) { grant in HStack {
                 Image(systemName:"folder").foregroundStyle(Color.nar)
                 VStack(alignment:.leading,spacing:3) { Text(URL(fileURLWithPath:grant.path).lastPathComponent);Text(grant.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
                 Spacer();Button { FolderAccessPreferences.remove(grant);refresh() } label:{Image(systemName:"minus.circle")}.buttonStyle(.plain).help("Remove folder access")
             } } }.listStyle(.inset) }
             if let error { LText(error).font(.caption).foregroundStyle(.red) }
-            HStack { Button("Allow Folder…") { choose(home:false) };Button("Allow Home Folder Access…") { choose(home:true) };Spacer() }
+            HStack { Button("Add Folder…") { choose(home:false) };Button("Allow the Whole Home Folder…") { choose(home:true) };Spacer() }
         }.padding(24).onAppear(perform:refresh)
     }
     private func refresh() { folders=FolderAccessPreferences.grants() }

@@ -27,6 +27,12 @@ final class WindowPlacementTests: XCTestCase {
         XCTAssertEqual(WindowPlacement.maximize.frame(in:.zero),.zero)
         XCTAssertEqual(WindowPlacement.maximize.frame(in:CGRect(x:0,y:0,width:100,height:CGFloat.infinity)),.zero)
     }
+    func testWheelPutsEachSideOnItsOwnSide() {
+        // Clockwise from the top; with six petals, 1–2 are on the right and 4–5 on the left.
+        XCTAssertEqual(WindowPlacement.wheel, [.maximize, .rightHalf, .rightThird, .middleThird, .leftThird, .leftHalf])
+        XCTAssertFalse(WindowPlacement.wheel.contains(.leftTwoThirds))
+        XCTAssertFalse(WindowPlacement.wheel.contains(.rightTwoThirds))
+    }
     func testRequestedPlacementsPartitionOddAndRetinaScreens() {
         XCTAssertEqual(WindowPlacement.allCases.count, 8)
         for area in [CGRect(x:0,y:24,width:1511,height:910),

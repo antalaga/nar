@@ -10,32 +10,49 @@ enum OutputQuality: String, Codable, CaseIterable, Identifiable {
     var value:Double { switch self { case .smaller:return 0.45;case .balanced:return 0.8;case .higher:return 0.95 } }
 }
 
+/// The settings one format uses. A nil value follows the General page; a value is that format's own choice.
 struct OutputFormatProfile: Codable, Equatable {
-    var quality:OutputQuality = .balanced
-    var preserveMetadata=true
-    var audioBitrate=256
+    var quality:OutputQuality? = nil
+    var preserveMetadata:Bool? = nil
+    /// Nil follows General, false keeps the name, true renames by `renamePattern` (or General's pattern when that is nil).
+    var rename:Bool? = nil
+    var renamePattern:String? = nil
+    var audioBitrate:Int? = nil
+    var videoMaxHeight:Int? = nil
     var audioSampleDepth="matchSource"
-    var videoMaxHeight=0
     var gifFrameRate=15
     var gifMaxWidth=960
     var compressionPreset="balanced"
     var epubLayout="reflowable"
     var pdfOfficeLayout="editable"
+    /// MOV is often kept for editing, so it saves at higher quality unless the owner picks another.
     init(format:String="") { if format.lowercased()=="mov" { quality = .higher } }
-    private enum CodingKeys:String,CodingKey { case quality,preserveMetadata,audioBitrate,audioSampleDepth,videoMaxHeight,gifFrameRate,gifMaxWidth,compressionPreset,epubLayout,pdfOfficeLayout }
+    private enum CodingKeys:String,CodingKey { case quality,preserveMetadata,rename,renamePattern,audioBitrate,audioSampleDepth,videoMaxHeight,gifFrameRate,gifMaxWidth,compressionPreset,epubLayout,pdfOfficeLayout }
     init(from decoder:Decoder) throws {
         self.init();let c=try decoder.container(keyedBy:CodingKeys.self)
-        quality=try c.decodeIfPresent(OutputQuality.self,forKey:.quality) ?? .balanced
-        preserveMetadata=try c.decodeIfPresent(Bool.self,forKey:.preserveMetadata) ?? true
-        audioBitrate=try c.decodeIfPresent(Int.self,forKey:.audioBitrate) ?? 256
+        quality=try c.decodeIfPresent(OutputQuality.self,forKey:.quality)
+        preserveMetadata=try c.decodeIfPresent(Bool.self,forKey:.preserveMetadata)
+        rename=try c.decodeIfPresent(Bool.self,forKey:.rename)
+        renamePattern=try c.decodeIfPresent(String.self,forKey:.renamePattern)
+        audioBitrate=try c.decodeIfPresent(Int.self,forKey:.audioBitrate)
+        videoMaxHeight=try c.decodeIfPresent(Int.self,forKey:.videoMaxHeight)
         audioSampleDepth=try c.decodeIfPresent(String.self,forKey:.audioSampleDepth) ?? "matchSource"
-        videoMaxHeight=try c.decodeIfPresent(Int.self,forKey:.videoMaxHeight) ?? 0
         gifFrameRate=try c.decodeIfPresent(Int.self,forKey:.gifFrameRate) ?? 15
         gifMaxWidth=try c.decodeIfPresent(Int.self,forKey:.gifMaxWidth) ?? 960
         compressionPreset=try c.decodeIfPresent(String.self,forKey:.compressionPreset) ?? "balanced"
         epubLayout=try c.decodeIfPresent(String.self,forKey:.epubLayout) ?? "reflowable"
         pdfOfficeLayout=try c.decodeIfPresent(String.self,forKey:.pdfOfficeLayout) ?? "editable"
     }
+}
+
+/// The General page: what every format uses unless its own page picks another value.
+struct GeneralFormatSettings:Equatable {
+    var quality:OutputQuality = .balanced
+    var preserveMetadata=true
+    var rename=false
+    var renamePattern=NamePattern.standard
+    var audioBitrate=256
+    var videoMaxHeight=0
 }
 
 @MainActor final class FormatPreferences:ObservableObject {
@@ -57,14 +74,43 @@ struct OutputFormatProfile: Codable, Equatable {
         defaults.set(data,forKey:key(format));revision += 1
     }
     func restoreDefaults(for format:String) { defaults.removeObject(forKey:key(format));revision += 1 }
+
+    private enum GeneralKey { static let quality="generalQuality",metadata="generalPreserveMetadata",rename="renameConverted",pattern="renamePattern",bitrate="generalAudioBitrate",height="generalVideoMaxHeight" }
+    var general:GeneralFormatSettings {
+        var value=GeneralFormatSettings()
+        if let raw=defaults.string(forKey:GeneralKey.quality),let quality=OutputQuality(rawValue:raw) { value.quality=quality }
+        if defaults.object(forKey:GeneralKey.metadata) != nil { value.preserveMetadata=defaults.bool(forKey:GeneralKey.metadata) }
+        value.rename=defaults.bool(forKey:GeneralKey.rename)
+        if let pattern=defaults.string(forKey:GeneralKey.pattern) { value.renamePattern=pattern }
+        if defaults.object(forKey:GeneralKey.bitrate) != nil { value.audioBitrate=defaults.integer(forKey:GeneralKey.bitrate) }
+        if defaults.object(forKey:GeneralKey.height) != nil { value.videoMaxHeight=defaults.integer(forKey:GeneralKey.height) }
+        return value
+    }
+    func saveGeneral(_ value:GeneralFormatSettings) {
+        defaults.set(value.quality.rawValue,forKey:GeneralKey.quality)
+        defaults.set(value.preserveMetadata,forKey:GeneralKey.metadata)
+        defaults.set(value.rename,forKey:GeneralKey.rename)
+        defaults.set(value.renamePattern,forKey:GeneralKey.pattern)
+        defaults.set(value.audioBitrate,forKey:GeneralKey.bitrate)
+        defaults.set(value.videoMaxHeight,forKey:GeneralKey.height)
+        revision += 1
+    }
+    func restoreGeneralDefaults() {
+        for key in [GeneralKey.quality,GeneralKey.metadata,GeneralKey.rename,GeneralKey.pattern,GeneralKey.bitrate,GeneralKey.height,"defaultImageCompressionStrength","defaultImageCompressionSize","defaultVideoCompressionStrength"] { defaults.removeObject(forKey:key) }
+        revision += 1
+    }
+
+    /// The options a conversion to `format` uses: the format's own choices, and General for the rest.
     func options(for format:String)->OperationOptions {
-        let profile=profile(for:format)
+        let profile=profile(for:format),general=general
+        let id=Self.normalize(format)
         var options=OperationOptions()
-        options.quality=profile.quality.value
-        options.preserveMetadata=profile.preserveMetadata
-        options.audioBitrate=profile.audioBitrate
+        options.quality=(profile.quality ?? general.quality).value
+        options.preserveMetadata=profile.preserveMetadata ?? general.preserveMetadata
+        options.renamePattern=FormatPreferenceItem.takesCaptureDateName(id) ? Self.renamePattern(profile:profile,general:general):nil
+        options.audioBitrate=profile.audioBitrate ?? general.audioBitrate
         options.audioSampleDepth=profile.audioSampleDepth
-        options.videoMaxHeight=profile.videoMaxHeight
+        options.videoMaxHeight=profile.videoMaxHeight ?? general.videoMaxHeight
         options.gifFrameRate=profile.gifFrameRate
         options.gifMaxWidth=profile.gifMaxWidth
         options.compressionPreset=profile.compressionPreset
@@ -72,23 +118,30 @@ struct OutputFormatProfile: Codable, Equatable {
         options.pdfOfficeLayout=profile.pdfOfficeLayout
         return options
     }
+    /// The pattern a format renames by, or nil when it keeps the original's name. Only photos and videos are renamed.
+    static func renamePattern(profile:OutputFormatProfile,general:GeneralFormatSettings)->String? {
+        switch profile.rename {
+        case .some(false): return nil
+        case .some(true): return profile.renamePattern ?? general.renamePattern
+        case .none: return general.rename ? general.renamePattern:nil
+        }
+    }
     var imageCompressionStrength:String { defaults.string(forKey:"defaultImageCompressionStrength") ?? "balanced" }
     var imageCompressionSize:String { defaults.string(forKey:"defaultImageCompressionSize") ?? "original" }
     var videoCompressionStrength:String { defaults.string(forKey:"defaultVideoCompressionStrength") ?? "balanced" }
     func setCompression(_ value:String,key:String) { defaults.set(value,forKey:key);revision += 1 }
-    func restoreCompressionDefaults(video:Bool) {
-        for key in video ? ["defaultVideoCompressionStrength"] : ["defaultImageCompressionStrength","defaultImageCompressionSize"] { defaults.removeObject(forKey:key) }
-        revision += 1
-    }
 }
 
 struct FormatPreferenceItem:Identifiable,Hashable {
+    /// The Formats page entry for the shared settings.
+    static let generalID="general"
     let id:String
     let group:String
     var title:String { switch id { case "gz":return "GZIP";case "md":return "Markdown";case "textclipping":return "Text Clipping";default:return id.uppercased() } }
     var isInputOnly:Bool { ["svg","ppt","xls","rtf","rtfd","textclipping","rar"].contains(id) }
     var isOutputOnly:Bool { FeatureCatalog.conversionMatrix[id] == nil }
-    var compatibilityLabel:String { isInputOnly ? "Nar opens this format. It does not save to it.":isOutputOnly ? "Nar saves to this format. It does not open it.":"Nar uses these settings every time it converts a file to this format." }
+    /// Shown only for formats Nar can open but not save, or save but not open.
+    var compatibilityLabel:String? { isInputOnly ? "Nar can open this format, but cannot save to it.":isOutputOnly ? "Nar can save to this format, but cannot open it.":nil }
     var symbol:String { switch group { case "Images":return "photo";case "Audio":return "waveform";case "Video":return "film";case "Archives":return "archivebox";case "Spreadsheets":return "tablecells";case "Subtitles":return "captions.bubble";default:return "doc.text" } }
     static let groups:[(String,[String])]=[
         ("Images",["jpg","png","webp","heic","tiff","svg","avif","bmp"]),
@@ -99,6 +152,9 @@ struct FormatPreferenceItem:Identifiable,Hashable {
         ("Archives",["zip","tar","gz","rar"]),
         ("Subtitles",["srt","vtt"])
     ]
+    static func takesCaptureDateName(_ id:String)->Bool {
+        groups.contains { ($0.0=="Images" || $0.0=="Video") && $0.1.contains(id) }
+    }
     static let all:[FormatPreferenceItem]=groups.flatMap { group,formats in formats.map{.init(id:$0,group:group)} }
 }
 

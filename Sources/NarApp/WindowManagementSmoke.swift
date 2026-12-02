@@ -61,11 +61,11 @@ import Darwin
         }
         guard let window=fixtureWindow,let screen=NSScreen.screens.first else { throw Failure(description:"The exact disposable fixture window is unavailable.") }
         AXUIElementSetMessagingTimeout(window,0.2)
-        for (index,placement) in WindowPlacement.allCases.enumerated() {
+        for (index,placement) in WindowPlacement.wheel.enumerated() {
             try await gesture(window:window,placement:placement,index:index,screen:screen,cancel:false)
         }
-        try await gesture(window:window,placement:.rightHalf,index:4,screen:screen,cancel:false,resize:true)
-        try await gesture(window:window,placement:.leftHalf,index:3,screen:screen,cancel:true)
+        try await gesture(window:window,placement:.rightHalf,index:WindowPlacement.wheel.firstIndex(of:.rightHalf)!,screen:screen,cancel:false,resize:true)
+        try await gesture(window:window,placement:.leftHalf,index:WindowPlacement.wheel.firstIndex(of:.leftHalf)!,screen:screen,cancel:true)
     }
     private func gesture(window:AXUIElement,placement:WindowPlacement,index:Int,screen:NSScreen,cancel:Bool,resize:Bool=false)async throws {
         guard let fixture,!fixture.isTerminated else { throw Failure(description:"Fixture exited.") }
@@ -89,7 +89,7 @@ import Darwin
         var wheel:CGRect?
         for _ in 0..<40 { wheel=windowBounds(pid:managerPID,title:"Nar Window Management");if wheel != nil { break };try await pause(50) }
         guard let wheel else { throw Failure(description:"The live window wheel did not appear.") }
-        let geometry=WheelGeometry(bounds:.zero,count:WindowPlacement.allCases.count)
+        let geometry=WheelGeometry(bounds:.zero,count:WindowPlacement.wheel.count)
         let angle=(-Double(geometry.startAngle)+Double(index)*360/Double(geometry.count))*Double.pi/180
         let selected=CGPoint(x:wheel.midX+wheel.width*0.32*cos(angle),y:wheel.midY+wheel.height*0.32*sin(angle))
         for step in 1...8 {
@@ -155,7 +155,7 @@ import Darwin
     private func cleanup() { releaseInput();fixture?.terminate();fixture=nil;if let originalPointer { mouse(.mouseMoved,originalPointer) };signals.forEach{$0.cancel()} }
     private func save(passed:Bool,error:String?)throws {
         try FileManager.default.createDirectory(at:output,withIntermediateDirectories:true)
-        let report:[String:Any]=["passed":passed,"error":error as Any? ?? NSNull(),"checks":log,"scope":"Installed Nar, disposable native fixture, all \(WindowPlacement.allCases.count) physical Shift/Command layout drags, modifier release and Escape. No other windows are moved."]
+        let report:[String:Any]=["passed":passed,"error":error as Any? ?? NSNull(),"checks":log,"scope":"Installed Nar, disposable native fixture, all \(WindowPlacement.wheel.count) physical Shift/Command layout drags, modifier release and Escape. No other windows are moved."]
         try JSONSerialization.data(withJSONObject:report,options:[.prettyPrinted,.sortedKeys]).write(to:output.appendingPathComponent("mac-window-management.json"))
     }
 }

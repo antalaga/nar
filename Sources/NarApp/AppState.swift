@@ -59,7 +59,6 @@ import NarCore
         let cancel=token
         activeInputs=selected;if case .tool(let tool)=operation { activeTool=tool } else { activeTool=nil }
         var options=options;options.revealInFinder=UserDefaults.standard.bool(forKey:"reveal");options.replaceOriginals=replaceOriginals
-        options.nameByCaptureDate=UserDefaults.standard.bool(forKey:"nameByCaptureDate")
         let request=ConversionRequest(inputs:selected,operation:operation,options:options)
         let bytesBefore=Self.bytes(selected)
         Task { [self] in

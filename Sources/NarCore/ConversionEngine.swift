@@ -31,14 +31,14 @@ public enum ConversionEngine {
         }
         progress(0.98,"Saving your files…")
         var outputs=try transaction.publish(token:token)
-        // Only a format conversion of one file into one file takes the original's capture date as its name.
-        var datedName=false
-        if case .convert=request.operation { datedName=request.options.nameByCaptureDate }
+        // Only a format conversion of one file into one file is renamed by the pattern.
+        var renamePattern:String?
+        if case .convert=request.operation { renamePattern=request.options.renamePattern }
         guard request.options.replaceOriginals else {
-            if datedName {
+            if let renamePattern {
                 var offset=0
                 for (inputs,count) in zip(groups,counts) {
-                    if inputs.count == 1,count == 1 { outputs[offset]=OriginalReplacement.renameByDate(outputs[offset],original:inputs[0]) }
+                    if inputs.count == 1,count == 1 { outputs[offset]=OriginalReplacement.rename(outputs[offset],original:inputs[0],pattern:renamePattern) }
                     offset += count
                 }
             }
@@ -49,7 +49,7 @@ public enum ConversionEngine {
         for (inputs,count) in zip(groups,counts) {
             let made=Array(outputs[offset..<offset+count]);offset += count
             guard inputs.count == 1,count == 1 else { result.outputs += made;continue }
-            if let replacement=try OriginalReplacement.replace(inputs[0],with:made[0],datedName:datedName,trash:trash) { result.replacements.append(replacement);result.outputs.append(replacement.output) }
+            if let replacement=try OriginalReplacement.replace(inputs[0],with:made[0],renamePattern:renamePattern,trash:trash) { result.replacements.append(replacement);result.outputs.append(replacement.output) }
             else { result.unchanged.append(inputs[0]) }
         }
         progress(1,"Done")

@@ -39,20 +39,31 @@ final class OriginalReplacementTests:XCTestCase {
 
     func testDatedNameWithoutReplacingKeepsTheOriginal() throws {
         let original=try datedPhoto("IMG_0005.jpg","2023:11:30 08:09:10")
-        var options=OperationOptions();options.nameByCaptureDate=true
+        var options=OperationOptions();options.renamePattern="%Y-%m-%d {name}"
         let result=try ConversionEngine.runWithResult(.init(inputs:[original],operation:.convert("png"),options:options),trash:fakeTrash)
-        XCTAssertEqual(result.outputs.map(\.lastPathComponent),["20231130_080910.png"])
+        XCTAssertEqual(result.outputs.map(\.lastPathComponent),["2023-11-30 IMG_0005.png"])
         XCTAssertTrue(FileManager.default.fileExists(atPath:original.path))
     }
 
     func testVideoTagsGiveTheCaptureDate() {
         let utc=TimeZone(secondsFromGMT:0)!,berlin=TimeZone(identifier:"Europe/Berlin")!
         // Apple's local date wins over the UTC creation time, and keeps its own clock time.
-        XCTAssertEqual(OriginalReplacement.videoStem(fromTags:["com.apple.quicktime.creationdate":"2024-05-12T14:30:05+0300","creation_time":"2024-05-12T11:30:05.000000Z"],timeZone:utc),"20240512_143005")
+        XCTAssertEqual(OriginalReplacement.videoTime(fromTags:["com.apple.quicktime.creationdate":"2024-05-12T14:30:05+0300","creation_time":"2024-05-12T11:30:05.000000Z"],timeZone:utc),CaptureTime(year:2024,month:5,day:12,hour:14,minute:30,second:5))
         // The UTC creation time is shown in the given time zone (summer time in Berlin is UTC+2).
-        XCTAssertEqual(OriginalReplacement.videoStem(fromTags:["creation_time":"2024-05-12T11:30:05.000000Z"],timeZone:berlin),"20240512_133005")
-        XCTAssertNil(OriginalReplacement.videoStem(fromTags:["creation_time":"1904-01-01T00:00:00.000000Z"]),"A zero QuickTime date is no date.")
-        XCTAssertNil(OriginalReplacement.videoStem(fromTags:["title":"Holiday"]))
+        XCTAssertEqual(OriginalReplacement.videoTime(fromTags:["creation_time":"2024-05-12T11:30:05.000000Z"],timeZone:berlin),CaptureTime(year:2024,month:5,day:12,hour:13,minute:30,second:5))
+        XCTAssertNil(OriginalReplacement.videoTime(fromTags:["creation_time":"1904-01-01T00:00:00.000000Z"]),"A zero QuickTime date is no date.")
+        XCTAssertNil(OriginalReplacement.videoTime(fromTags:["title":"Holiday"]))
+    }
+
+    func testNamePatternTokens() {
+        let time=CaptureTime(year:2024,month:5,day:2,hour:9,minute:3,second:7)
+        XCTAssertEqual(NamePattern.render(NamePattern.standard,time:time,name:"IMG_1"),"20240502_090307")
+        XCTAssertEqual(NamePattern.render("%Y%m%d_%H%M%S",time:time,name:"IMG_1"),"20240502_090307")
+        XCTAssertEqual(NamePattern.render("{Year}-{month} {name}",time:time,name:"IMG_1"),"2024-05 IMG_1")
+        XCTAssertEqual(NamePattern.render("Trip {name}",time:nil,name:"IMG_1"),"Trip IMG_1","A pattern without date parts needs no date.")
+        XCTAssertNil(NamePattern.render("{year}",time:nil,name:"IMG_1"),"No date: the file keeps its name.")
+        XCTAssertNil(NamePattern.render("  ",time:time,name:"IMG_1"))
+        XCTAssertEqual(NamePattern.render("{hour}:{minute}/x",time:time,name:"IMG_1"),"09-03-x","Slashes and colons cannot be in a file name.")
     }
 
     func testSameFormatTakesTheOriginalName() throws {
@@ -90,9 +101,9 @@ final class OriginalReplacementTests:XCTestCase {
         let destination=try XCTUnwrap(CGImageDestinationCreateWithURL(original as CFURL,UTType.jpeg.identifier as CFString,1,nil))
         CGImageDestinationAddImage(destination,context.makeImage()!,[kCGImagePropertyExifDictionary:[kCGImagePropertyExifDateTimeOriginal:"2024:05:12 14:30:05"]] as CFDictionary)
         XCTAssertTrue(CGImageDestinationFinalize(destination))
-        XCTAssertEqual(OriginalReplacement.datedStem(for:original),"20240512_143005")
+        XCTAssertEqual(OriginalReplacement.renamedStem(for:original,pattern:NamePattern.standard),"20240512_143005")
         let output=try write("IMG_0001 - Framed.png","new")
-        let replacement=try XCTUnwrap(OriginalReplacement.replace(original,with:output,datedName:true,trash:fakeTrash))
+        let replacement=try XCTUnwrap(OriginalReplacement.replace(original,with:output,renamePattern:NamePattern.standard,trash:fakeTrash))
         XCTAssertEqual(replacement.output.lastPathComponent,"20240512_143005.png")
     }
 
@@ -118,7 +129,7 @@ final class OriginalReplacementTests:XCTestCase {
         let destination=try XCTUnwrap(CGImageDestinationCreateWithURL(original as CFURL,UTType.jpeg.identifier as CFString,1,nil))
         CGImageDestinationAddImage(destination,context.makeImage()!,[kCGImagePropertyExifDictionary:[kCGImagePropertyExifDateTimeOriginal:"2025:01:02 03:04:05"]] as CFDictionary)
         XCTAssertTrue(CGImageDestinationFinalize(destination))
-        var options=OperationOptions();options.replaceOriginals=true;options.nameByCaptureDate=true
+        var options=OperationOptions();options.replaceOriginals=true;options.renamePattern=NamePattern.standard
         let result=try ConversionEngine.runWithResult(.init(inputs:[original],operation:.convert("png"),options:options),trash:fakeTrash)
         XCTAssertEqual(result.outputs.map(\.lastPathComponent),["20250102_030405.png"])
         XCTAssertEqual(result.replacements.count,1)

@@ -7,6 +7,11 @@ import CoreGraphics
 public enum WindowPlacement: String, CaseIterable, Sendable, Codable {
     case leftThird, middleThird, rightThird, leftHalf, rightHalf, leftTwoThirds, rightTwoThirds, maximize
 
+    /// The petals of the window wheel, clockwise from the top: right layouts on the right,
+    /// left layouts on the left, Maximize at the top and Middle third at the bottom.
+    /// The two-thirds layouts are not on the wheel.
+    public static let wheel: [WindowPlacement] = [.maximize, .rightHalf, .rightThird, .middleThird, .leftThird, .leftHalf]
+
     public var title: String {
         switch self {
         case .leftThird: return "Left third"
