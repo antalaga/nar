@@ -142,7 +142,7 @@ struct ToolEditor:View {
                     WindowDragRegion()
                     HStack(spacing:13) {
                         Image(systemName:FeatureCatalog.toolSymbols[tool] ?? "slider.horizontal.3").font(.system(size:19,weight:.medium)).foregroundStyle(Color.nar).frame(width:44,height:44).background(NarPalette.sand,in:RoundedRectangle(cornerRadius:14))
-                        VStack(alignment:.leading,spacing:5) { LText(FeatureCatalog.toolNames[tool] ?? tool.title).font(.system(size:21,weight:.bold,design:.rounded)).tracking(-0.5);LText(toolHint).font(.system(size:11)).foregroundStyle(.secondary) }
+                        VStack(alignment:.leading,spacing:5) { LText(FeatureCatalog.toolNames[tool] ?? tool.title).font(.system(size:21,weight:.bold,design:.rounded)).tracking(-0.5) }
                         Spacer()
                         NarPill(title:inputs.count>1 ? "\(inputs.count) files":input?.pathExtension.uppercased() ?? "FILE",symbol:"doc")
                     }.allowsHitTesting(false)
@@ -186,7 +186,6 @@ struct ToolEditor:View {
                 if photoEditor { Button { undoEdit() } label:{Label("Undo",systemImage:"arrow.uturn.backward")}.buttonStyle(NarButtonStyle(.quiet)).disabled(history.isEmpty || isLoading).help(L10n.text("Undo the last change (⌘Z)")) }
                 Spacer()
                 if canReplace {
-                    LText(inputs.count>1 ? "The originals go to the Trash.":"The original goes to the Trash.").font(.system(size:11)).foregroundStyle(.secondary).lineLimit(1)
                     Button { apply(copy:true) } label:{ LText("Save as Copy") }.buttonStyle(NarButtonStyle(.secondary)).accessibilityIdentifier("editor.copy").disabled(!canApply).help(L10n.text("Keep the original and save a new file (⇧⌘S)"))
                     Button { apply() } label:{ LText("Save").uiAuditProbe("editor.primary.label") }.buttonStyle(NarButtonStyle(.primary)).uiAuditProbe("editor.primary").accessibilityIdentifier("editor.primary").disabled(!canApply).help(L10n.text("Replace the original (⌘S)"))
                 } else {
@@ -230,54 +229,6 @@ struct ToolEditor:View {
                 if state.error == nil,let ownerWindowID,let window=NSApp.windows.first(where:{ObjectIdentifier($0)==ownerWindowID}) { window.close() }
             }
     }
-    var toolHint:String {
-        switch tool {
-        case .cropImage:return "Drag to choose what to keep."
-        case .editAudio:
-            switch audioSection {
-            case .trim:return "Keep only the part you need."
-            case .volume:return "Make it louder, quieter or more even."
-            case .speed:return "Make it faster or slower. The pitch stays the same."
-            case .mute:return "Silence words or noises, or cover them with a beep."
-            case .channels:return "Save with one channel or two."
-            default:return "Open a part to edit the sound."
-            }
-        case .editVideo:
-            switch videoSection {
-            case .trim:return "Keep only the part you need."
-            case .crop:return "Drag to choose what to keep."
-            case .text:return "Add text. Drag it on the video to move it."
-            case .adjust:return "Fix the light and color."
-            case .markup:return "Draw on the video. Each mark shows for a time."
-            case .redact:return "Hide faces, text and areas in the video."
-            case .speed:return "Make the video faster or slower."
-            case .sound:return "Keep or remove the sound."
-            default:return "Open a part to edit the video."
-            }
-        case .cropVideo:return "Crop, turn or flip the video."
-        case .redactVideo:return "Hide faces, text and areas in the video."
-        case .splitVideo:return "Cut the video into parts."
-        case .videoSnapshots:return "Save frames as pictures."
-        case .changeVideoSpeed:return "Make the video faster or slower."
-        case .editImage:
-            switch section {
-            case .crop:return "Drag to choose what to keep."
-            case .markup:return "Draw on the photo. Click a mark to move or change it."
-            case .redact:return "Hide faces and private details."
-            case .background:return "Put the photo on a new background."
-            case .size:return "Make the photo smaller or larger."
-            default:return "Open a part to edit the photo."
-            }
-        case .annotateImage:return "Draw on the photo to point things out."
-        case .frameImage:return "Put the photo on a new background."
-        case .redactImage:return "Hide faces and private details."
-        case .compress:return category == .image ? "Make the photo smaller. Watch the quality.":"Make the file smaller."
-        case .removeMetadata:return usesImageMetadata && inputs.count == 1 ? "See what the photo tells about you.":"Remove hidden information."
-        case .createCollage:return "Combine images into one."
-        case .trimAudio,.trimVideo:return "Keep only the part you need."
-        default:return "Adjust the settings, then save."
-        }
-    }
     /// Tools whose result can take the original's place. Tools that make several files or combine files save new files only.
     var canReplace:Bool { ![.splitVideo,.videoSnapshots,.audioToVideo,.joinVideos,.mergePDF,.createCollage,.splitPDF,.createPDF].contains(tool) }
     var previewCaption:some View {
@@ -320,6 +271,7 @@ struct ToolEditor:View {
             let minSide=tool == .cropVideo ? MediaEngine.minimumVideoCropSide:1
             if tool == .cropImage,crop.x == 0,crop.y == 0,crop.width == imageSize.width,crop.height == imageSize.height { return false }
             return crop.x>=0 && crop.y>=0 && crop.width>=minSide && crop.height>=minSide && crop.x+crop.width<=imageSize.width && crop.y+crop.height<=imageSize.height
+        case .removeMetadata where inputs.count>1:return metadataRemoveAll
         case .removeMetadata where isGIFMetadata && inputs.count == 1:return metadataRemoveAll
         case .splitVideo:return (!options.splitPoints.isEmpty || options.equalClips != nil) && options.discardedClips.count<splitIntervals.count
         case .videoSnapshots:return !options.snapshotTimes.isEmpty
@@ -578,7 +530,7 @@ struct ToolEditor:View {
     }
     var batchMetadataControls:some View {
         VStack(alignment:.leading,spacing:10) {
-            LText("Nar removes all metadata from every file. The pictures and content stay the same.").font(.callout).foregroundStyle(.secondary)
+            Toggle(isOn:$metadataRemoveAll) { LText("Remove all metadata from every file") }.toggleStyle(.switch).accessibilityIdentifier("editor.metadata.removeAll")
             LText("FILES").font(.system(size:10,weight:.bold,design:.rounded)).tracking(0.8).foregroundStyle(.secondary)
             ForEach(inputs,id:\.self) { url in
                 HStack { Image(systemName:"doc").foregroundStyle(.secondary);Text(url.lastPathComponent).lineLimit(1).truncationMode(.middle);Spacer();Text(verbatim:sizeText(fileBytes(url))).font(.caption).foregroundStyle(.secondary) }.font(.system(size:12))
