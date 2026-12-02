@@ -39,7 +39,8 @@ public enum ImageMetadataEngine {
         // Pixels are already transformed into display orientation by ImageEngine.
         // Disable ExifTool's inverse print conversion: bare "1" can match the
         // human-readable "Rotate 180" description and write numeric value 3.
-        _ = try run(["-overwrite_original","-TagsFromFile",source.path,"-EXIF:all","-XMP","-IPTC:all","--Orientation","-Orientation#=1",output.path],token:token)
+        _ = try run(["-overwrite_original","-TagsFromFile",source.path,"-EXIF:all","-XMP","-IPTC:all","--Orientation","-Orientation#=1","-IFD1:all=",output.path],token:token)
+        // The embedded preview keeps the source orientation; Finder shows it upside down. Drop it.
         // XMP is copied as a packet, so excluding its individual orientation
         // tag above cannot remove the old value. Some readers prefer XMP over
         // EXIF. Packet transfer takes precedence over individual XMP writes in
