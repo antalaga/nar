@@ -530,7 +530,8 @@ struct ToolEditor:View {
     }
     var batchMetadataControls:some View {
         VStack(alignment:.leading,spacing:10) {
-            Toggle(isOn:$metadataRemoveAll) { LText("Remove all metadata from every file") }.toggleStyle(.switch).accessibilityIdentifier("editor.metadata.removeAll")
+            Button { metadataRemoveAll.toggle() } label:{ Label { LText("Remove all metadata") } icon:{ Image(systemName:metadataRemoveAll ? "checkmark.circle.fill":"trash") } }
+                .buttonStyle(NarButtonStyle(metadataRemoveAll ? .primary:.secondary)).accessibilityIdentifier("editor.metadata.removeAll")
             LText("FILES").font(.system(size:10,weight:.bold,design:.rounded)).tracking(0.8).foregroundStyle(.secondary)
             ForEach(inputs,id:\.self) { url in
                 HStack { Image(systemName:"doc").foregroundStyle(.secondary);Text(url.lastPathComponent).lineLimit(1).truncationMode(.middle);Spacer();Text(verbatim:sizeText(fileBytes(url))).font(.caption).foregroundStyle(.secondary) }.font(.system(size:12))
