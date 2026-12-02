@@ -201,7 +201,9 @@ struct SettingsRoot:View {
         state.onEPUBOptions = { [weak self] in guard let self else { return };let window=self.makeWindow(title:"Convert to EPUB",size:NSSize(width:530,height:390),view:EPUBOptionsView(state:self.state,inputs:self.state.inputs));self.state.retainToolWindow(window);window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true) }
         state.onJobStarted = { [weak self] in self?.successToast.dismiss();self?.showProgress() }
         state.onSuccess = { [weak self] notice in self?.progressToast.dismiss();self?.successToast.show(notice) }
-        let loginLaunch=NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword:keyAELaunchedAsLogInItem)?.booleanValue ?? false
+        // macOS does not always flag a Login Item launch, so a start within minutes of boot counts as one too.
+        let loginLaunch=(NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword:keyAELaunchedAsLogInItem)?.booleanValue ?? false) || ProcessInfo.processInfo.systemUptime<600
+        silentLaunchDeadline=loginLaunch ? Date().addingTimeInterval(20):nil
         if !loginLaunch,!CommandLine.arguments.contains("--background") {
             if UserDefaults.standard.bool(forKey:"hasCompletedWelcome") { showSettings() } else { showWelcome() }
         }
@@ -254,6 +256,7 @@ struct SettingsRoot:View {
         if open { NSApp.activate(ignoringOtherApps:true) }
     }
     /// Settings is Nar's one window. Opening Nar.app while it runs brings it up.
+    var silentLaunchDeadline:Date?
     @objc func showSettings() {
         progressToast.dismiss()
         if settings == nil { settings=makeWindow(title:"Nar Settings",size:NSSize(width:760,height:680),view:SettingsRoot(state:state,updater:updater)) }
@@ -374,6 +377,8 @@ struct SettingsRoot:View {
         let open=NSApp.windows.filter(Self.isOpenNarWindow)
         // A job in progress: show its card again.
         if state.working { progressToast.reveal(state:state) }
+        // The system sends a reopen right after a silent start at login. Do not open Settings for it.
+        if let deadline=silentLaunchDeadline,Date()<deadline,open.isEmpty { return false }
         guard !open.isEmpty else { if !state.working { showSettings() };return false }
         for window in open { if window.isMiniaturized { window.deminiaturize(nil) } else { window.orderFront(nil) } }
         (open.first { $0.isKeyWindow } ?? open.last)?.makeKeyAndOrderFront(nil)
