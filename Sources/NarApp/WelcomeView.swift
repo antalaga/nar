@@ -15,7 +15,7 @@ struct WelcomeView:View {
             HStack(spacing:12) {
                 Button(action:onClose) { Image(systemName:"xmark").font(.system(size:11,weight:.semibold)) }.buttonStyle(NarButtonStyle(.quiet,compact:true)).accessibilityLabel("Close welcome").keyboardShortcut(.cancelAction)
                 ZStack { WindowDragRegion();Text("WELCOME").font(.system(size:10,weight:.bold,design:.rounded)).tracking(1.5).foregroundStyle(.secondary).allowsHitTesting(false) }
-                Button("Skip",action:onDone).buttonStyle(NarButtonStyle(.quiet,compact:true))
+                Button("Skip",action:onClose).buttonStyle(NarButtonStyle(.quiet,compact:true))
             }.padding(.horizontal,22).padding(.top,15)
             HStack(spacing:30) {
                 ZStack {
