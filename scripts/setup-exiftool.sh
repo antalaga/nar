@@ -14,4 +14,8 @@ if [[ ! -d Tools/ExifTool ]]; then
   mkdir -p Tools/ExifTool
   tar -xzf "$archive" --strip-components=1 -C Tools/ExifTool
 fi
+# Ship only what runs: no HTML manual, release notes, tests or Windows files.
+for name in html t windows_exiftool windows_exiftool.txt Changes MANIFEST; do
+  rm -rf "Tools/ExifTool/$name"
+done
 /usr/bin/perl Tools/ExifTool/exiftool -config '' -ver

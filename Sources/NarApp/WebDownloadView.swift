@@ -113,7 +113,7 @@ import NarCore
     func chooseDestination() {
         guard !downloading else { return }
         let panel=NSOpenPanel();panel.canChooseFiles=false;panel.canChooseDirectories=true;panel.canCreateDirectories=true;panel.directoryURL=destination;panel.prompt=L10n.text("Save Downloads Here")
-        if panel.runModal() == .OK,let url=panel.url { do { try FolderAccessPreferences.add([url]);configurationChanged();destination=url;UserDefaults.standard.set(url.path,forKey:"webDownloadDestination") } catch { self.error=error.localizedDescription } }
+        if panel.runModal() == .OK,let url=panel.url { configurationChanged();destination=url;UserDefaults.standard.set(url.path,forKey:"webDownloadDestination") }
     }
     func download() {
         guard let info,!downloading,!state.working,state.termination.allowsNewWork,info.photos.isEmpty || !selectedPhotos.isEmpty else { return }

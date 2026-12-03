@@ -56,10 +56,6 @@ reviews:
         Check main-thread/actor use, lifecycle cancellation, keyboard focus and
         English/French copy. UI changes need isolated native light/dark EN/FR
         evidence without personal files, global hooks or extra permissions.
-    - path: "Sources/NarUpdates/**"
-      instructions: >-
-        Require human security review for update trust, signatures, broker protocol,
-        credentials and restart behavior. Never disclose credentials or bypass trust.
     - path: ".github/**"
       instructions: >-
         Require human review. Keep Actions pinned, tokens least-privileged and

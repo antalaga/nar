@@ -69,10 +69,8 @@ import NarCore
             defer { finishJob() }
             do {
                 let result=try await Task.detached(priority:.userInitiated) {
-                    try withGrantedFolderAccess(request.inputs + [request.options.outputDirectory].compactMap{$0}) {
-                        try ConversionEngine.runWithResult(request,token:cancel) { [weak self] value,label in
-                            Task { @MainActor in self?.receiveProgress(value,label:label,token:cancel) }
-                        }
+                    try ConversionEngine.runWithResult(request,token:cancel) { [weak self] value,label in
+                        Task { @MainActor in self?.receiveProgress(value,label:label,token:cancel) }
                     }
                 }.value
                 stopProgressUpdates();outputs=result.outputs;progress=1
@@ -204,10 +202,6 @@ private func sameFolder(_ a:URL,_ b:URL)->Bool {
     guard let x=try? a.resolvingSymlinksInPath().resourceValues(forKeys:[.fileResourceIdentifierKey]).fileResourceIdentifier,
           let y=try? b.resolvingSymlinksInPath().resourceValues(forKeys:[.fileResourceIdentifierKey]).fileResourceIdentifier else { return false }
     return x.isEqual(y)
-}
-
-private func withGrantedFolderAccess<T>(_ urls:[URL],_ action:() throws -> T) throws -> T {
-    try FolderAccessPreferences.withAccess(to:urls,action)
 }
 
 extension AppState:NSSharingServiceDelegate {

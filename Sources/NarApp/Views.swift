@@ -3,11 +3,9 @@ import SwiftUI
 import NarCore
 import UniformTypeIdentifiers
 import ServiceManagement
-import NarUpdates
 import ApplicationServices
 
 struct SettingsView:View {
-    @ObservedObject var updater:AppUpdater
     @Binding var section:SettingsSection
     @State private var selectedFormat=FormatPreferenceItem.generalID
     @State private var formatSearch=""
@@ -28,11 +26,10 @@ struct SettingsView:View {
     @State private var launchError:String?
     @AppStorage("appAppearance") private var appAppearance="system"
     @AppStorage("appLanguage") private var appLanguage="en"
-    @AppStorage("windowManagementEnabled") private var windowManagementEnabled=true
+    @AppStorage("windowManagementEnabled") private var windowManagementEnabled=false
     @State private var windowAccessibility=AXIsProcessTrusted()
     @State private var toolsReady=ExternalToolSetup.status.ready
-    init(updater:AppUpdater,section:Binding<SettingsSection>) {
-        self.updater=updater
+    init(section:Binding<SettingsSection>) {
         _section=section
     }
     var body:some View {
@@ -43,7 +40,6 @@ struct SettingsView:View {
                 case .general:general
                 case .shortcuts:shortcuts
                 case .formats:formats
-                case .folders:FolderSettingsView()
                 case .ai:AIConnectionSettingsView()
                 case .about:about
                 }
@@ -125,6 +121,25 @@ struct SettingsView:View {
                     }
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
             }
+            GroupBox("Extras") {
+                VStack(alignment:.leading,spacing:13) {
+                    switchRow("Arrange windows while dragging",$windowManagementEnabled)
+                    if windowManagementEnabled {
+                        LText("While you drag a window, hold ⇧ or ⌘ or scroll. Then drop the window on a layout.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        if !windowAccessibility {
+                            HStack {
+                                LText("Nar needs \(WindowManagementController.permissionName) permission to move windows.").font(.caption).foregroundStyle(.secondary)
+                                Spacer()
+                                Button("Allow…") { WindowManagementController.requestAccess() }
+                            }
+                        } else { Label(L10n.text("Permission given"),systemImage:"checkmark.circle").font(.caption).foregroundStyle(.secondary) }
+                    } else {
+                        LText("Off. Nar does not ask for permission unless you turn this on.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
+            }
+            .onReceive(Timer.publish(every:2,on:.main,in:.common).autoconnect()) { _ in windowAccessibility=AXIsProcessTrusted() }
             GroupBox("Nar") {
                 HStack(spacing:12) {
                     LText("Nar keeps running in the background, so the wheel works in Finder.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
@@ -140,7 +155,7 @@ struct SettingsView:View {
             NarPageHeading(title:"Shortcuts").padding(.bottom,4)
             GroupBox {
                 VStack(alignment:.leading,spacing:8) {
-                    switchRow("Use the drag wheel and window arranging",$enabled)
+                    switchRow("Use the drag wheel",$enabled)
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
             }
             GroupBox("Drag wheel") {
@@ -172,21 +187,6 @@ struct SettingsView:View {
                     HStack { LText("When you send files to Float");Spacer();Picker("When you send files to Float",selection:$floatBehavior) { Text("Add to the open Float").tag("addToExisting");Text("Open a new Float").tag("createNew") }.labelsHidden().frame(maxWidth:240) }
                 }.padding(10)
             }
-            GroupBox("Window arranging") {
-                VStack(alignment:.leading,spacing:13) {
-                    switchRow("Arrange windows while dragging",$windowManagementEnabled)
-                    LText("While you drag a window, hold ⇧ or ⌘ or scroll. Then drop the window on a layout.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    if !windowAccessibility {
-                        HStack {
-                            LText("Nar needs \(WindowManagementController.permissionName) permission to move windows.").font(.caption).foregroundStyle(.secondary)
-                            Spacer()
-                            Button("Allow…") { WindowManagementController.requestAccess() }
-                        }
-                    } else { Label(L10n.text("Permission given"),systemImage:"checkmark.circle").font(.caption).foregroundStyle(.secondary) }
-                }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
-            }
-            .onReceive(Timer.publish(every:2,on:.main,in:.common).autoconnect()) { _ in windowAccessibility=AXIsProcessTrusted() }
         }.padding(26).frame(maxWidth:680) }.frame(maxWidth:.infinity)
     }
     private var about:some View {
@@ -286,7 +286,7 @@ struct SettingsView:View {
 }
 
 enum SettingsSection:String,CaseIterable,Identifiable {
-    case general="General",shortcuts="Shortcuts",formats="Formats",ai="AI Connection",folders="Folders",about="About"
+    case general="General",shortcuts="Shortcuts",formats="Formats",ai="AI Connection",about="About"
     var id:String { rawValue }
     }
 
@@ -419,31 +419,6 @@ private struct FormatSettingsDetail:View {
     }
     private func row<Content:View>(_ title:String,@ViewBuilder content:()->Content)->some View { FormatRows.row(title,content:content) }
     private func compressionPicker(_ binding:Binding<String>)->some View { Picker("Compression",selection:binding) { Text("Faster").tag("fast");Text("Balanced").tag("balanced");Text("Smallest").tag("maximum") }.labelsHidden() }
-}
-
-private struct FolderSettingsView:View {
-    @State private var folders:[AllowedFolder]=[]
-    @State private var error:String?
-    var body:some View {
-        VStack(alignment:.leading,spacing:18) {
-            NarPageHeading(title:"Folders",subtitle:"Nar saves new files only in folders you allow. A folder includes every folder inside it.")
-            if folders.isEmpty { VStack(spacing:9) { Image(systemName:"folder.badge.questionmark").font(.system(size:40)).foregroundStyle(.secondary);LText("No folders yet.").foregroundStyle(.secondary) }.frame(maxWidth:.infinity,maxHeight:.infinity) }
-            else { List { ForEach(folders) { grant in HStack {
-                Image(systemName:"folder").foregroundStyle(Color.nar)
-                VStack(alignment:.leading,spacing:3) { Text(URL(fileURLWithPath:grant.path).lastPathComponent);Text(grant.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
-                Spacer();Button { FolderAccessPreferences.remove(grant);refresh() } label:{Image(systemName:"minus.circle")}.buttonStyle(.plain).help("Remove folder access")
-            } } }.listStyle(.inset) }
-            if let error { LText(error).font(.caption).foregroundStyle(.red) }
-            HStack { Button("Add Folder…") { choose(home:false) };Button("Allow the Whole Home Folder…") { choose(home:true) };Spacer() }
-        }.padding(24).onAppear(perform:refresh)
-    }
-    private func refresh() { folders=FolderAccessPreferences.grants() }
-    private func choose(home:Bool) {
-        let panel=NSOpenPanel();panel.title=L10n.text("Allow Folder Access");panel.prompt=L10n.text("Allow Access");panel.canChooseFiles=false;panel.canChooseDirectories=true;panel.allowsMultipleSelection=true
-        panel.message=L10n.text("Choose a folder where Nar may save results. Every folder inside it is included.")
-        if home { panel.directoryURL=FileManager.default.homeDirectoryForCurrentUser }
-        if panel.runModal() == .OK { do { try FolderAccessPreferences.add(panel.urls);error=nil;refresh() } catch { self.error=error.localizedDescription } }
-    }
 }
 
 private struct AboutSettingsView:View {

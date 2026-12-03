@@ -2,7 +2,6 @@ import AppKit
 import SwiftUI
 import PDFKit
 import NarCore
-import NarUpdates
 
 struct UIAuditOptions {
     static let scenes=["download","settings.general","settings.shortcuts","settings.formats","settings.ai","settings.ai-firecrawl","chat.setup","chat.conversation","wheel.pdf-multiple","editor.crop-image","editor.annotate-image","editor.frame-image"]
@@ -143,7 +142,7 @@ struct UIAuditError:LocalizedError { let message:String;init(_ message:String){s
     }
     private func capture(scene:String,appearance:String,language:String,defaults:UserDefaults)async throws {
         window?.close();window=nil
-        let state=AppState(),recorder=UIAuditLayout(),updater=AppUpdater()
+        let state=AppState(),recorder=UIAuditLayout()
         let image=fixtures["image"]!
         if scene.hasPrefix("editor."){state.inputs=[image]}
         let isEditor=scene.hasPrefix("editor.")
@@ -167,15 +166,15 @@ struct UIAuditError:LocalizedError { let message:String;init(_ message:String){s
             print("CHAT_PASTE picture=\(picture) text=\(words) file=\(file) pending=\(model.pending.map(\.lastPathComponent))")
             view=AnyView(ChatAboutView(model:model));size=NSSize(width:620,height:1000)
         case "setup.tools":view=AnyView(ToolSetupView(model:ToolSetupModel()));size=NSSize(width:600,height:720)
-        case "welcome.done":view=AnyView(WelcomeView(onDone:{},onClose:{},onMinimize:{},startPage:5));size=NSSize(width:760,height:520)
+        case "welcome.done":view=AnyView(WelcomeView(onDone:{},onClose:{},onMinimize:{},startPage:4));size=NSSize(width:760,height:520)
         case "download":view=AnyView(WebDownloadView(model:WebDownloadModel(state:state),state:state));size=NSSize(width:660,height:640)
         case "settings.ai-firecrawl":
             AIConnectionSettingsView.opensFirecrawl=true;state.settingsSection = .ai
-            view=AnyView(SettingsRoot(state:state,updater:updater));size=NSSize(width:700,height:590)
+            view=AnyView(SettingsRoot(state:state));size=NSSize(width:700,height:590)
         case "settings.general","settings.shortcuts","settings.formats","settings.ai":
             AIConnectionSettingsView.opensFirecrawl=false
             state.settingsSection=scene=="settings.formats" ? .formats:scene=="settings.shortcuts" ? .shortcuts:scene=="settings.ai" ? .ai:.general
-            view=AnyView(SettingsRoot(state:state,updater:updater));size=NSSize(width:700,height:590)
+            view=AnyView(SettingsRoot(state:state));size=NSSize(width:700,height:590)
         case "editor.crop-image","editor.annotate-image","editor.frame-image":
             let tool:ToolKind=scene=="editor.crop-image" ? .cropImage:scene=="editor.annotate-image" ? .annotateImage:.frameImage
             view=AnyView(ToolEditor(state:state,tool:tool));size=NSSize(width:900,height:420)

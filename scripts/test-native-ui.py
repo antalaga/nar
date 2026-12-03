@@ -35,11 +35,6 @@ def bundle_for_audit(binary, output):
     core_resources = binary.parent / "Nar_NarCore.bundle"
     if core_resources.is_dir():
         shutil.copytree(core_resources, resources / core_resources.name)
-    framework = repository / ".build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
-    shutil.copytree(framework, contents / "Frameworks/Sparkle.framework", symlinks=True)
-    subprocess.run(["python3", str(repository / "scripts/configure-updates.py"),
-                    str(contents / "Info.plist"), ""],
-                   check=True, capture_output=True)
     subprocess.run(["codesign", "--force", "--sign", "-", "--options", "0", "--timestamp=none", str(candidate)],
                    check=True, capture_output=True)
     marker.write_text("Generated Nar own-window QA bundle; no optional tool installers.\n")

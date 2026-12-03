@@ -1,10 +1,10 @@
 # Security policy
 
 Nar processes files locally. It does not run a cloud API, collect analytics,
-import browser cookies, or ask for an account for official public updates.
-Web downloads contact the URL/site you choose. Updates use HTTPS and a pinned
-Ed25519 public key; signing private keys and developer certificates are never
-part of the source repository or application resources.
+or import browser cookies.
+Web downloads contact the URL/site you choose. There is no update feed and no
+in-app updater; signing private keys and developer certificates are never part
+of the source repository or application resources.
 
 Please report a suspected vulnerability using GitHub's private **Report a
 vulnerability** form in this repository's Security tab. Do not post credentials,

@@ -4,7 +4,6 @@ import NarCore
 import ServiceManagement
 import Carbon
 import Combine
-import NarUpdates
 import NarCore
 import ApplicationServices
 
@@ -93,16 +92,13 @@ extension Notification.Name { static let showWelcome=Notification.Name("NarShowW
 /// Keeps the open Settings tab in app state so the window and the audit share it.
 struct SettingsRoot:View {
     @ObservedObject var state:AppState
-    @ObservedObject var updater:AppUpdater
-    var body:some View { SettingsView(updater:updater,section:$state.settingsSection) }
+    var body:some View { SettingsView(section:$state.settingsSection) }
 }
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     let state=AppState()
-    let updater=AppUpdater()
     private var updateObservations=Set<AnyCancellable>()
     var settings:NSWindow?
     var downloadWindow:NSWindow?
-    var updateConnection:NSWindow?
     private let progressToast=ProgressToastController()
     var toolSetupWorking=false
     var toolSetupWindow:NSWindow?
@@ -141,7 +137,7 @@ struct SettingsRoot:View {
 
     func applicationDidFinishLaunching(_ notification:Notification) {
         NarAppearance.apply()
-        UserDefaults.standard.register(defaults:["enabled":true,"reveal":true,"sound":true,"convertKey":"shift","toolsKey":"command","actionsKey":"control","wheelScale":1.0,"windowManagementEnabled":true])
+        UserDefaults.standard.register(defaults:["enabled":true,"reveal":true,"sound":true,"convertKey":"shift","toolsKey":"command","actionsKey":"control","wheelScale":1.0,"windowManagementEnabled":false])
         // Settings left behind by removed switches would otherwise apply with no way to change them.
         for key in ["reduceAnimations","hiddenStatusMenuItems","history"] { UserDefaults.standard.removeObject(forKey:key) }
         // The wheel color setting became the app color. Keep a color picked before.
@@ -160,7 +156,6 @@ struct SettingsRoot:View {
         let windowMenu=NSMenu(title:"Window");windowMenu.addItem(withTitle:"Close Window",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w");let windowItem=NSMenuItem(title:"Window",action:nil,keyEquivalent:"");windowItem.submenu=windowMenu;mainMenu.addItem(windowItem);NSApp.windowsMenu=windowMenu
         L10n.localize(mainMenu)
         NotificationCenter.default.publisher(for:.narLanguageChanged).sink { _ in L10n.localize(NSApp.mainMenu);L10n.updateWindowTitles() }.store(in:&updateObservations)
-        state.$working.sink { [weak self] working in guard let self else{return};self.updater.setBusy(working || self.toolSetupWorking) }.store(in:&updateObservations)
         // The value is published before it is stored, so look again once the job has really stopped.
         state.$working.filter { !$0 }.receive(on:DispatchQueue.main).sink { [weak self] _ in self?.terminateIfWorkStopped() }.store(in:&updateObservations)
         for name in [NSApplication.didResignActiveNotification,NSApplication.didBecomeActiveNotification,NSWindow.didMiniaturizeNotification,NSWindow.willCloseNotification] {
@@ -183,7 +178,6 @@ struct SettingsRoot:View {
             guard let self,working else { return }
             NSApp.dockTile.badgeLabel=self.state.progressIsDeterminate ? "\(Int((progress*100).rounded()))%":"…"
         }.store(in:&updateObservations)
-        updater.start()
         NotificationCenter.default.publisher(for:.showToolSetup).sink { [weak self] _ in self?.showToolSetup() }.store(in:&updateObservations)
         wheel=WheelController(state:state)
         monitor=DragMonitor(onEnd:{ [weak self] in self?.wheel.endDrag() }) { [weak self] urls,mode,point in self?.wheel.show(inputs:urls,mode:mode,at:point) }
@@ -260,7 +254,7 @@ struct SettingsRoot:View {
     var silentLaunchDeadline:Date?
     @objc func showSettings() {
         progressToast.dismiss()
-        if settings == nil { settings=makeWindow(title:"Nar Settings",size:NSSize(width:760,height:680),view:SettingsRoot(state:state,updater:updater)) }
+        if settings == nil { settings=makeWindow(title:"Nar Settings",size:NSSize(width:760,height:680),view:SettingsRoot(state:state)) }
         settings?.contentMinSize=NSSize(width:680,height:560)
         settings?.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
         if !toolSetupOffered, Bundle.main.object(forInfoDictionaryKey:"NarExternalTools") as? Bool == true, !ExternalToolSetup.status.ready {
@@ -272,7 +266,7 @@ struct SettingsRoot:View {
         if toolSetupWindow == nil {
             let model=ToolSetupModel();toolSetupModel=model
             model.canStart={ [weak self] in self?.state.termination.allowsNewWork ?? true }
-            model.onWorkingChange={ [weak self] working in guard let self else{return};self.toolSetupWorking=working;self.toolSetupWindow?.standardWindowButton(.closeButton)?.isEnabled = !working;self.updater.setBusy(working || self.state.working);if !working { DispatchQueue.main.async { [weak self] in self?.terminateIfWorkStopped() } } }
+            model.onWorkingChange={ [weak self] working in guard let self else{return};self.toolSetupWorking=working;self.toolSetupWindow?.standardWindowButton(.closeButton)?.isEnabled = !working;if !working { DispatchQueue.main.async { [weak self] in self?.terminateIfWorkStopped() } } }
             toolSetupWindow=makeWindow(title:"Set up tools",size:NSSize(width:646,height:690),view:ToolSetupView(model:model,onDone:{ [weak self] in
                 guard ExternalToolSetup.status.ready else{return}
                 UserDefaults.standard.set(true,forKey:"hasCompletedWelcome");self?.toolSetupWindow?.close()
@@ -326,15 +320,6 @@ struct SettingsRoot:View {
         if ExternalToolSetup.status.ready { UserDefaults.standard.set(true,forKey:"hasCompletedWelcome") }
         if !ExternalToolSetup.status.ready { showToolSetup() }
     }
-    @objc func checkForUpdates() {
-        if updater.isConfigured { updater.checkForUpdates() }
-        else { showUpdateConnection() }
-    }
-    @objc func showUpdateConnection() {
-        if updateConnection == nil { updateConnection=makeWindow(title:"Nar Update Connection",size:NSSize(width:620,height:720),view:UpdateConnectionView(updater:updater)) }
-        updateConnection?.contentMinSize=NSSize(width:560,height:570)
-        updateConnection?.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
-    }
     @objc func quit() { NSApp.terminate(nil) }
     func showProgress() {
         guard state.working else { return }
@@ -368,7 +353,6 @@ struct SettingsRoot:View {
         else { if !state.working { state.inputs=urls };state.onOpenWheel?() }
     }
     func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply {
-        // Sparkle can resume an earlier install without the postponement callback.
         // Never terminate a conversion before it has committed its results.
         if state.working || toolSetupWorking { NarQuit.allowed=false;return .terminateCancel }
         // Quit from the Dock or ⌘Q closes Nar's windows; Nar keeps running for the wheel.
@@ -416,7 +400,6 @@ struct SettingsRoot:View {
 }
 extension AppDelegate:NSMenuItemValidation {
     func validateMenuItem(_ menuItem:NSMenuItem)->Bool {
-        if menuItem.action == #selector(checkForUpdates) { return !updater.isConfigured || (updater.canCheckForUpdates && !updater.isBusy) }
         if menuItem.action == #selector(quit) { return !state.working && !toolSetupWorking }
         return true
     }

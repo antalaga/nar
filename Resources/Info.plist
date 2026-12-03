@@ -54,21 +54,5 @@
 	</dict>
 	<key>NSHighResolutionCapable</key>
 	<true/>
-	<key>SUAllowsAutomaticUpdates</key>
-	<false/>
-	<key>SUAutomaticallyUpdate</key>
-	<false/>
-	<key>SUEnableAutomaticChecks</key>
-	<false/>
-	<key>SUEnableSystemProfiling</key>
-	<false/>
-	<key>SURequireSignedFeed</key>
-	<true/>
-	<key>SUScheduledCheckInterval</key>
-	<real>3600.0</real>
-	<key>SUSignedFeedFailureExpirationInterval</key>
-	<integer>0</integer>
-	<key>SUVerifyUpdateBeforeExtraction</key>
-	<true/>
 </dict>
 </plist>
