@@ -17,6 +17,7 @@ struct SettingsView:View {
     @AppStorage("reveal") private var reveal=true
     @AppStorage("wheelScale") private var wheelScale=1.0
     @AppStorage("conversionFanTheme") private var fanTheme="glass"
+    @AppStorage(UpdateChecker.automaticKey) private var automaticUpdates=true
     @AppStorage(NarAccent.key) private var accent=NarAccent.presets[0].hex
     @AppStorage("soundsAndHapticsEnabled") private var feedback=true
     @AppStorage("floatWheelBehavior") private var floatBehavior="addToExisting"
@@ -56,6 +57,7 @@ struct SettingsView:View {
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in toolSetup.refresh() }
         .onChange(of:section) { if $0 == .tools { toolSetup.refresh() } }
         .onChange(of:feedback) { UserDefaults.standard.set($0,forKey:"sound") }
+        .onChange(of:automaticUpdates) { if $0 { UpdateChecker.shared.start() } }
         .onChange(of:appAppearance) { NarAppearance.apply($0) }
     }
     /// Settings is one screen of the main window; its parts are tabs, not a second sidebar.
@@ -99,6 +101,12 @@ struct SettingsView:View {
                     switchRow("Open Nar when I log in",Binding(get:{launch},set:updateLaunch))
                     if launchNeedsApproval { HStack { LText("Allow Nar in macOS Login Items.").font(.caption).foregroundStyle(.secondary);Spacer();Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }.buttonStyle(NarButtonStyle(.quiet,compact:true)) } }
                     if let launchError { LText(launchError).font(.caption).foregroundStyle(.orange).fixedSize(horizontal:false,vertical:true) }
+                }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
+            }
+            GroupBox("Updates") {
+                VStack(alignment:.leading,spacing:14) {
+                    switchRow("Check for updates automatically",$automaticUpdates)
+                    HStack { Spacer(); Button("Check for Updates…") { NotificationCenter.default.post(name:.checkForUpdates,object:nil) }.buttonStyle(NarButtonStyle(.quiet,compact:true)) }
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
             }
             GroupBox("Behavior") {

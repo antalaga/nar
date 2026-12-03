@@ -145,18 +145,15 @@ If Nar installed `yt-dlp` itself, **Update yt-dlp…** in **Settings › Tools**
 - **Chat About This** sends the text and pictures Nar read from the chosen files to the AI service you chose.
 - **Web downloads** contact the site you choose.
 - **There is no analytics, no cloud account and no browser-cookie import.**
-- **Updates are off.** Nar has no update feed and no update key. **Check for Updates…** in the menu bar only opens the GitHub Releases page in your browser.
+- **Updates are informed, not installed.** Nar has no update feed and no update key. Once a day it asks GitHub if a new version exists, and shows a dot on the menu-bar icon if one does. It sends no file data and no key. **Settings › General › Updates** turns this off.
 
 ## Updates
 
-Nar does not update itself.
+Nar does not update itself. It only tells you that a new version exists.
 
-1. Click the pomegranate icon at the top of the screen.
-2. Choose **Check for Updates**.
-3. Download the new zip from the Releases page.
-4. Quit Nar.
-5. Replace the old **Nar.app** in Applications.
-6. Open Nar again.
+- **Automatic:** once a day Nar asks GitHub for the latest release. If it is newer, the menu-bar icon shows a dot and Nar tells you once. Turn this off in **Settings › General › Updates**.
+- **Manual:** choose **Check for Updates…** in the menu bar, or the button in **Settings › General › Updates**. Nar checks now and tells you the result.
+- **Install:** download the new zip from the Releases page, quit Nar, replace the old **Nar.app** in Applications, and open Nar again.
 
 Your settings stay the same when the app has the same bundle ID. Extra tools and Narplayer update separately.
 

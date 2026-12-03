@@ -4,8 +4,9 @@ import NarCore
 import ServiceManagement
 import Carbon
 import Combine
-import NarCore
 import ApplicationServices
+
+extension Notification.Name { static let checkForUpdates=Notification.Name("NarCheckForUpdates") }
 
 @main
 enum NarApplication {
@@ -95,6 +96,8 @@ struct SettingsRoot:View {
 }
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     let state=AppState()
+    private let updateChecker=UpdateChecker.shared
+    private var updateMenuItem:NSMenuItem?
     private var updateObservations=Set<AnyCancellable>()
     var settings:NSWindow?
     private var statusItem:NSStatusItem?
@@ -133,7 +136,7 @@ struct SettingsRoot:View {
 
     func applicationDidFinishLaunching(_ notification:Notification) {
         NarAppearance.apply()
-        UserDefaults.standard.register(defaults:["enabled":true,"reveal":true,"sound":true,"convertKey":"shift","toolsKey":"command","actionsKey":"control","wheelScale":1.0,"windowManagementEnabled":false])
+        UserDefaults.standard.register(defaults:["enabled":true,"reveal":true,"sound":true,"convertKey":"shift","toolsKey":"command","actionsKey":"control","wheelScale":1.0,"windowManagementEnabled":false,"automaticUpdateCheck":true])
         // Settings left behind by removed switches would otherwise apply with no way to change them.
         for key in ["reduceAnimations","hiddenStatusMenuItems","history","hasCompletedWelcome"] { UserDefaults.standard.removeObject(forKey:key) }
         // The wheel color setting became the app color. Keep a color picked before.
@@ -154,12 +157,12 @@ struct SettingsRoot:View {
         let status=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
         status.button?.image=NarArtwork.menuIcon()
         let statusMenu=NSMenu()
-        for (title,action) in [(L10n.text("Settings…"),#selector(showSettings)),(L10n.text("Check for Updates…"),#selector(showReleases)),(L10n.text("Quit Nar"),#selector(quit))] {
-            if title == L10n.text("Quit Nar") { statusMenu.addItem(.separator()) }
-            let item=NSMenuItem(title:title,action:action,keyEquivalent:"")
-            item.target=self;statusMenu.addItem(item)
-        }
+        let settingsItem=NSMenuItem(title:L10n.text("Settings…"),action:#selector(showSettings),keyEquivalent:"");settingsItem.target=self;statusMenu.addItem(settingsItem)
+        let checkItem=NSMenuItem(title:L10n.text("Check for Updates…"),action:#selector(checkForUpdates),keyEquivalent:"");checkItem.target=self;statusMenu.addItem(checkItem);updateMenuItem=checkItem
+        statusMenu.addItem(.separator())
+        let quitItem=NSMenuItem(title:L10n.text("Quit Nar"),action:#selector(quit),keyEquivalent:"");quitItem.target=self;statusMenu.addItem(quitItem)
         status.menu=statusMenu;statusItem=status
+        updateChecker.$available.receive(on:RunLoop.main).sink { [weak self] _ in self?.updateStatusItem() }.store(in:&updateObservations)
         NotificationCenter.default.publisher(for:.narLanguageChanged).sink { _ in L10n.localize(NSApp.mainMenu);L10n.updateWindowTitles() }.store(in:&updateObservations)
         // The value is published before it is stored, so look again once the job has really stopped.
         state.$working.filter { !$0 }.receive(on:DispatchQueue.main).sink { [weak self] _ in self?.terminateIfWorkStopped() }.store(in:&updateObservations)
@@ -204,6 +207,12 @@ struct SettingsRoot:View {
         // macOS does not always flag a Login Item launch, so a start within minutes of boot counts as one too.
         let loginLaunch=(NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword:keyAELaunchedAsLogInItem)?.booleanValue ?? false) || ProcessInfo.processInfo.systemUptime<600
         silentLaunchDeadline=loginLaunch ? Date().addingTimeInterval(20):nil
+        updateChecker.onNewVersion={ [weak self] release in
+            guard let self,self.silentLaunchDeadline == nil else { return }
+            self.presentUpdate(release)
+        }
+        updateChecker.start()
+        NotificationCenter.default.publisher(for:.checkForUpdates).sink { [weak self] _ in self?.checkForUpdates() }.store(in:&updateObservations)
         if !loginLaunch,!CommandLine.arguments.contains("--background") { showSettings() }
         // Self-test for the Settings window size: --settings-smoke OUT.txt
         if let index=CommandLine.arguments.firstIndex(of:"--settings-smoke"),index+1<CommandLine.arguments.count {
@@ -292,7 +301,34 @@ struct SettingsRoot:View {
         if let downloadHotKey { UnregisterEventHotKey(downloadHotKey) }
         if let downloadHotKeyHandler { RemoveEventHandler(downloadHotKeyHandler) }
     }
-    @objc func showReleases() { NSWorkspace.shared.open(URL(string:"https://github.com/antalaga/nar/releases/latest")!) }
+    @objc func checkForUpdates() {
+        guard !updateChecker.checking else { return }
+        Task {
+            let result=await updateChecker.check()
+            switch result {
+            case .update(let release):self.presentUpdate(release)
+            case .current(let version):
+                let alert=NSAlert();alert.messageText=L10n.text("Nar is up to date.");alert.informativeText=L10n.text("You have version")+" "+version+"."
+                alert.addButton(withTitle:L10n.text("OK"));alert.runModal()
+            case .failed(let message):
+                let alert=NSAlert();alert.messageText=L10n.text("Nar could not check for updates.")
+                alert.informativeText=message+"\n\n"+L10n.text("Check your connection and try again.")
+                alert.addButton(withTitle:L10n.text("OK"));alert.runModal()
+            }
+        }
+    }
+    private func presentUpdate(_ release:UpdateChecker.Release) {
+        let alert=NSAlert();alert.messageText=L10n.text("Nar")+" "+release.version+" "+L10n.text("is available.")
+        alert.informativeText=L10n.text("You have version")+" "+updateChecker.currentVersion+"."
+        alert.addButton(withTitle:L10n.text("Download"));alert.addButton(withTitle:L10n.text("Later"))
+        if alert.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(release.url) }
+        else { UserDefaults.standard.set(release.version,forKey:updateChecker.skippedKey) }
+    }
+    private func updateStatusItem() {
+        statusItem?.button?.image=NarArtwork.menuIcon(updateAvailable:updateChecker.available != nil)
+        if let release=updateChecker.available { updateMenuItem?.title=L10n.text("Update to")+" "+release.version+"…" }
+        else { updateMenuItem?.title=L10n.text("Check for Updates…") }
+    }
     @objc func quit() { NSApp.terminate(nil) }
     func showProgress() {
         guard state.working else { return }
@@ -373,6 +409,7 @@ struct SettingsRoot:View {
 }
 extension AppDelegate:NSMenuItemValidation {
     func validateMenuItem(_ menuItem:NSMenuItem)->Bool {
+        if menuItem.action == #selector(checkForUpdates) { return !updateChecker.checking }
         if menuItem.action == #selector(quit) { return !state.working && !toolSetupWorking }
         return true
     }
