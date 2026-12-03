@@ -160,7 +160,7 @@ struct UIAuditError:LocalizedError { let message:String;init(_ message:String){s
             let picture=model.paste(from:board)
             board.clearContents();board.setString("Some copied words",forType:.string)
             let words=model.paste(from:board)
-            board.clearContents();board.writeObjects([fixtures["audio"]! as NSURL])
+            board.clearContents();board.writeObjects([(fixtures["audio"] ?? fixtures["text"]!) as NSURL])
             let file=model.paste(from:board)
             board.releaseGlobally()
             print("CHAT_PASTE picture=\(picture) text=\(words) file=\(file) pending=\(model.pending.map(\.lastPathComponent))")
