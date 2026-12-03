@@ -24,6 +24,8 @@ import NarCore
     var onShowTool:((ToolKind)->Void)?
     /// Opens the player for photos, videos and sound.
     var onPlay:(([URL])->Void)?
+    /// Opens a Chat About This window for these items.
+    var onChat:(([URL])->Void)?
     var onEPUBOptions:(()->Void)?
     var onJobStarted:(()->Void)?
     var onSuccess:((SuccessNotice)->Void)?
@@ -139,6 +141,8 @@ import NarCore
         switch action {
         case .open:
             onPlay?(urls)
+        case .chat:
+            onChat?(urls)
         case .copyPath:
             NSPasteboard.general.clearContents()
             if NSPasteboard.general.setString(urls.map(\.path).joined(separator:"\n"),forType:.string) { reportSuccess(.action("File paths copied.",files:urls)) }
@@ -219,7 +223,8 @@ extension AppState:NSSharingServiceDelegate {
 
 enum FileAction:String,CaseIterable {
     /// Open shows photos, videos and music in Nar's player.
-    case open,airDrop,float,move,copyPath,terminal
-    var title:String { switch self { case .open:return "Open";case .airDrop:return "AirDrop";case .float:return "Float";case .move:return "Move";case .copyPath:return "Copy Path";case .terminal:return "Terminal" } }
-    var symbol:String { switch self { case .open:return "play.rectangle";case .airDrop:return "dot.radiowaves.left.and.right";case .float:return "rectangle.on.rectangle";case .move:return "folder";case .copyPath:return "link";case .terminal:return "terminal" } }
+    /// Chat opens a conversation with the AI about the chosen files and folders.
+    case open,chat,airDrop,float,move,copyPath,terminal
+    var title:String { switch self { case .open:return "Open";case .chat:return "Chat About This";case .airDrop:return "AirDrop";case .float:return "Float";case .move:return "Move";case .copyPath:return "Copy Path";case .terminal:return "Terminal" } }
+    var symbol:String { switch self { case .open:return "play.rectangle";case .chat:return "bubble.left.and.text.bubble.right";case .airDrop:return "dot.radiowaves.left.and.right";case .float:return "rectangle.on.rectangle";case .move:return "folder";case .copyPath:return "link";case .terminal:return "terminal" } }
 }

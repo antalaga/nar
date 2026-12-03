@@ -198,6 +198,7 @@ struct SettingsRoot:View {
         NotificationCenter.default.publisher(for:.showWelcome).sink { [weak self] _ in self?.showWelcome() }.store(in:&updateObservations)
         state.onShowTool = { [weak self] tool in self?.showTool(tool) }
         state.onPlay = { [weak self] urls in Narplayer.open(urls) { self?.state.error=$0 } }
+        state.onChat = { [weak self] urls in self?.showChat(urls) }
         state.onEPUBOptions = { [weak self] in guard let self else { return };let window=self.makeWindow(title:"Convert to EPUB",size:NSSize(width:530,height:390),view:EPUBOptionsView(state:self.state,inputs:self.state.inputs));self.state.retainToolWindow(window);window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true) }
         state.onJobStarted = { [weak self] in self?.successToast.dismiss();self?.showProgress() }
         state.onSuccess = { [weak self] notice in self?.progressToast.dismiss();self?.successToast.show(notice) }
@@ -339,6 +340,14 @@ struct SettingsRoot:View {
         guard state.working else { return }
         if NSApp.isActive && (state.toolWindows.contains(where:{$0.isVisible && !$0.isMiniaturized}) || downloadWindow?.isVisible == true) { progressToast.dismiss();return }
         progressToast.show(state:state)
+    }
+    /// Each Chat About This conversation has its own window. Closing it ends the chat.
+    func showChat(_ urls:[URL]) {
+        guard !urls.isEmpty else { return }
+        let model=ChatAboutModel(inputs:urls,state:state,openSettings:{ [weak self] in self?.showSettings();self?.state.settingsSection = .ai })
+        let window=makeWindow(title:"Chat about \(model.title)",size:NSSize(width:620,height:720),view:ChatAboutView(model:model))
+        window.contentMinSize=NSSize(width:460,height:460)
+        state.retainToolWindow(window);window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
     }
     func showTool(_ kind:ToolKind) {
         progressToast.dismiss()

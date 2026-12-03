@@ -5,7 +5,7 @@ import NarCore
 import NarUpdates
 
 struct UIAuditOptions {
-    static let scenes=["download","settings.general","settings.shortcuts","settings.formats","wheel.pdf-multiple","editor.crop-image","editor.annotate-image","editor.frame-image"]
+    static let scenes=["download","settings.general","settings.shortcuts","settings.formats","settings.ai","chat.setup","wheel.pdf-multiple","editor.crop-image","editor.annotate-image","editor.frame-image"]
     var output:URL
     static let supportedScenes=scenes+["pdf.password"]+photoScenes+videoScenes+["editor.audio","setup.tools","welcome.done","wheel.windows"]
     /// Review scenes for the photo tools; run them with --scenes.
@@ -152,11 +152,12 @@ struct UIAuditError:LocalizedError { let message:String;init(_ message:String){s
         case "pdf.password":
             let model=PDFUnlockModel();_ = try? model.open(fixtures["protected"]!)
             view=AnyView(PDFUnlockView(model:model,busy:false,onUnlock:{}).padding(24).frame(maxWidth:.infinity,maxHeight:.infinity).background(NarPalette.canvas).tint(.nar).buttonStyle(NarButtonStyle(.secondary,compact:true)));size=NSSize(width:480,height:220)
+        case "chat.setup":view=AnyView(ChatAboutView(model:ChatAboutModel(inputs:[image],state:state,openSettings:{})));size=NSSize(width:620,height:720)
         case "setup.tools":view=AnyView(ToolSetupView(model:ToolSetupModel()));size=NSSize(width:600,height:720)
         case "welcome.done":view=AnyView(WelcomeView(onDone:{},onClose:{},onMinimize:{},startPage:5));size=NSSize(width:760,height:520)
         case "download":view=AnyView(WebDownloadView(model:WebDownloadModel(state:state),state:state));size=NSSize(width:660,height:640)
-        case "settings.general","settings.shortcuts","settings.formats":
-            state.settingsSection=scene=="settings.formats" ? .formats:scene=="settings.shortcuts" ? .shortcuts:.general
+        case "settings.general","settings.shortcuts","settings.formats","settings.ai":
+            state.settingsSection=scene=="settings.formats" ? .formats:scene=="settings.shortcuts" ? .shortcuts:scene=="settings.ai" ? .ai:.general
             view=AnyView(SettingsRoot(state:state,updater:updater));size=NSSize(width:700,height:590)
         case "editor.crop-image","editor.annotate-image","editor.frame-image":
             let tool:ToolKind=scene=="editor.crop-image" ? .cropImage:scene=="editor.annotate-image" ? .annotateImage:.frameImage

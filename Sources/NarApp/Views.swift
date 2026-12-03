@@ -44,6 +44,7 @@ struct SettingsView:View {
                 case .shortcuts:shortcuts
                 case .formats:formats
                 case .folders:FolderSettingsView()
+                case .ai:AIConnectionSettingsView()
                 case .about:about
                 }
             }
@@ -285,7 +286,7 @@ struct SettingsView:View {
 }
 
 enum SettingsSection:String,CaseIterable,Identifiable {
-    case general="General",shortcuts="Shortcuts",formats="Formats",folders="Folders",about="About"
+    case general="General",shortcuts="Shortcuts",formats="Formats",folders="Folders",ai="AI Connection",about="About"
     var id:String { rawValue }
     }
 

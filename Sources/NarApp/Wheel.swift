@@ -78,7 +78,14 @@ struct WheelItem {
         case .convert: items=FeatureCatalog.formats(for:inputs).map{WheelItem(title:$0 == "gz" ? "GZIP":$0.uppercased(),operation:.convert($0))}
         case .tools: items=WheelMenus.tools(for:inputs).map{WheelItem(title:FeatureCatalog.toolNames[$0] ?? $0.title,symbol:FeatureCatalog.toolSymbols[$0],operation:.tool($0))}
         // Open plays photos, videos and songs in Narplayer. It shows only when Narplayer is installed.
-        case .actions: items=FileAction.allCases.filter { $0 != .open || (Narplayer.isInstalled && MediaPlaylist.containsMedia(inputs)) }.map{WheelItem(title:$0.title,symbol:$0.symbol,action:$0)}
+        // Chat About This shows only when an AI service is connected and in use.
+        case .actions: items=FileAction.allCases.filter { action in
+            switch action {
+            case .open:return Narplayer.isInstalled && MediaPlaylist.containsMedia(inputs)
+            case .chat:return AIConnectionStore.shared.hasActiveService
+            default:return true
+            }
+        }.map{WheelItem(title:$0.title,symbol:$0.symbol,action:$0)}
         } }
         let exists=panel?.isVisible ?? false
         if panel == nil {
