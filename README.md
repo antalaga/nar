@@ -90,8 +90,8 @@ Nar saves the result next to the original file.
 ## Install
 
 1. Open the [Releases](https://github.com/antalaga/nar/releases) page.
-2. Download the file whose name starts with `Nar-macOS-arm64-`.
-3. Double-click the zip. Move **Nar.app** to **Applications**.
+2. Download `Nar-macOS-arm64-<version>.dmg` (or the matching `.zip`).
+3. Open the DMG and drag **Nar.app** to **Applications**. If you used the zip, unzip it and move the app.
 4. Open Nar. **Settings** opens on the first launch.
 5. Install the optional tools if you need them. See [Extra tools](#extra-tools).
 
@@ -179,7 +179,7 @@ swift test --filter AppLocalizationTests
 scripts/build-app.sh release
 ```
 
-The app is written to `build/Nar.app`. The build signs it locally. For a Developer ID release, set:
+The app is written to `build/Nar.app`. `scripts/make-dmg.sh build/Nar.app build/Nar-macOS-arm64-<version>.dmg` makes a disk image. The build signs the app locally. For a Developer ID release, set:
 
 ```sh
 NAR_SIGNING_MODE=developer-id
