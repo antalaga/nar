@@ -1,7 +1,7 @@
 import SwiftUI
 import NarCore
 
-/// One saved AI service. The key is in the Keychain, not here.
+/// One saved AI service. The key is in Nar's key file, not here.
 struct AIProviderConfig:Codable,Equatable {
     var kind:AIProviderKind
     var baseURL:String
@@ -29,7 +29,7 @@ struct AIProviderConfig:Codable,Equatable {
     }
 
     var isReady:Bool { activeConnection() != nil }
-    /// A service is set up and in use. Does not read the Keychain, so the wheel can ask it on every show.
+    /// A service is set up and in use. Does not read the key file, so the wheel can ask it on every show.
     var hasActiveService:Bool {
         guard let kind=activeKind,let config=configs[kind],config.model != nil else { return false }
         return !kind.needsKey || config.hasKey
@@ -37,10 +37,10 @@ struct AIProviderConfig:Codable,Equatable {
     func isConnected(_ kind:AIProviderKind) -> Bool { configs[kind]?.model != nil }
     func baseURL(_ kind:AIProviderKind) -> String { configs[kind]?.baseURL ?? kind.defaultBaseURL }
 
-    /// Reads the key once per session; later reads come from memory, so the Keychain asks at most once.
+    /// Reads the key once per session; later reads come from memory.
     func key(_ kind:AIProviderKind) -> String? {
         if let key=keys[kind] { return key }
-        guard configs[kind]?.hasKey == true,let key=AIKeychain.key(for:kind.rawValue) else { return nil }
+        guard configs[kind]?.hasKey == true,let key=AIKeyStore.key(for:kind.rawValue) else { return nil }
         keys[kind]=key;return key
     }
 
@@ -63,8 +63,8 @@ struct AIProviderConfig:Codable,Equatable {
         defer { loading.remove(kind) }
         do {
             let list=try await AIModelCatalog.fetch(kind,baseURL:url,key:key.isEmpty ? nil:key)
-            if key.isEmpty { AIKeychain.remove(for:kind.rawValue);keys[kind]=nil }
-            else { try AIKeychain.save(key,for:kind.rawValue);keys[kind]=key }
+            if key.isEmpty { AIKeyStore.remove(for:kind.rawValue);keys[kind]=nil }
+            else { try AIKeyStore.save(key,for:kind.rawValue);keys[kind]=key }
             models[kind]=list
             let previous=configs[kind]?.model
             let model=previous.flatMap { old in list.first { $0.id == old.id } } ?? AIModelCatalog.recommended(kind,in:list)
@@ -90,13 +90,58 @@ struct AIProviderConfig:Codable,Equatable {
     }
 
     func remove(_ kind:AIProviderKind) {
-        AIKeychain.remove(for:kind.rawValue);keys[kind]=nil
+        AIKeyStore.remove(for:kind.rawValue);keys[kind]=nil
         configs[kind]=nil;models[kind]=nil;errors[kind]=nil
         if activeKind == kind { activeKind=AIProviderKind.allCases.first { isConnected($0) } }
         save()
     }
 
     func detectLocalServers() async { running=await AIModelCatalog.runningLocalServers() }
+
+    // MARK: Firecrawl web search (optional)
+
+    @Published private(set) var hasFirecrawl=UserDefaults.standard.bool(forKey:"aiFirecrawl")
+    @Published private(set) var firecrawlCredits:Int?
+    @Published private(set) var firecrawlLoading=false
+    @Published var firecrawlError:String?
+    private var firecrawlKeyCache:String?
+
+    func firecrawlKey() -> String? {
+        if let key=firecrawlKeyCache { return key }
+        guard hasFirecrawl,let key=AIKeyStore.key(for:FirecrawlSearch.account) else { return nil }
+        firecrawlKeyCache=key;return key
+    }
+
+    /// Nar searches with Firecrawl for services that cannot search by themselves.
+    func usesFirecrawl(for kind:AIProviderKind) -> Bool { hasFirecrawl && ![.anthropic,.openAI,.gemini].contains(kind) }
+    /// The globe button shows when the service in use can search, by itself or with Firecrawl.
+    var canSearch:Bool { activeKind.map { $0.supportsWebSearch || usesFirecrawl(for:$0) } ?? false }
+
+    /// Checks the key with Firecrawl, then saves it in Nar's key file.
+    func connectFirecrawl(key rawKey:String) async {
+        let key=rawKey.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !key.isEmpty else { return }
+        firecrawlLoading=true;firecrawlError=nil
+        defer { firecrawlLoading=false }
+        do {
+            firecrawlCredits=try await FirecrawlSearch.checkKey(key)
+            try AIKeyStore.save(key,for:FirecrawlSearch.account)
+            firecrawlKeyCache=key;hasFirecrawl=true
+            UserDefaults.standard.set(true,forKey:"aiFirecrawl")
+        } catch { firecrawlError=error.localizedDescription }
+    }
+
+    /// Shows the credits left. Errors stay quiet here; a search reports them.
+    func refreshFirecrawlCredits() async {
+        guard let key=firecrawlKey() else { return }
+        firecrawlCredits=(try? await FirecrawlSearch.checkKey(key)) ?? firecrawlCredits
+    }
+
+    func removeFirecrawl() {
+        AIKeyStore.remove(for:FirecrawlSearch.account)
+        firecrawlKeyCache=nil;firecrawlCredits=nil;firecrawlError=nil;hasFirecrawl=false
+        UserDefaults.standard.set(false,forKey:"aiFirecrawl")
+    }
 
     private func save() {
         let list=AIProviderKind.allCases.compactMap { configs[$0] }

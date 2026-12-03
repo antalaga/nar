@@ -99,16 +99,38 @@ public enum AIFileContextBuilder {
                 notes.append("Sound and video content is not included yet; the AI sees only file details.")
             case .archive:
                 let entries=AIFileText.archiveEntries(url)
-                if entries.isEmpty { lines.append("Nar could not list what is inside this archive.") }
-                else { lines.append("Contains \(entries.count) items:\n"+clip(entries.prefix(400).joined(separator:"\n"),limit:limit)) }
+                if !entries.isEmpty { lines.append("Contains \(entries.count) items:\n"+clip(entries.prefix(400).joined(separator:"\n"),limit:limit)) }
+                else if let found=AIFileText.probe(url) { lines.append(found.title+(found.body.isEmpty ? "":"\n"+clip(found.body,limit:limit))) }
+                else { lines.append("Nar could not list what is inside this archive.") }
             default:
                 if let text=AIFileText.text(url),!text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
                     lines.append("Content:\n"+clip(text,limit:limit))
+                    if category == .pdf { pdfPictures(url,name:name,lines:&lines,limit:limit) }
+                } else if let found=AIFileText.probe(url) {
+                    lines.append(found.title+(found.body.isEmpty ? "":"\n"+clip(found.body,limit:limit)))
                 } else {
                     lines.append(AIFileText.unreadableNote(url))
                 }
             }
             sections.append(lines.joined(separator:"\n"))
+        }
+
+        /// Plans, drawings, slides and scans hold most of their content in pictures, not text.
+        /// A model that sees images gets the first pages as pictures; others get the text read from them.
+        mutating func pdfPictures(_ url:URL,name:String,lines:inout [String],limit:Int) {
+            guard AIFileText.pdfIsVisual(url) else { return }
+            if allowImages {
+                let room=min(4,maxImages-images.count)
+                guard room>0 else { notes.append("Nar attached only the first \(maxImages) pictures.");return }
+                let pages=AIFileText.pdfPagePictures(url,limit:room)
+                guard !pages.isEmpty else { return }
+                let first=images.count+1
+                for (index,data) in pages.enumerated() { images.append(AIImage(name:"\(name) page \(index+1)",data:data)) }
+                lines.append("Most of this PDF is drawing or picture, so Nar attached page\(pages.count == 1 ? " 1":"s 1–\(pages.count)") as picture\(pages.count == 1 ? "":"s") (image\(pages.count == 1 ? " \(first)":"s \(first)–\(images.count)")). Read the numbers and labels in them.")
+            } else {
+                let read=AIFileText.pdfPictureText(url,limit:3)
+                if !read.isEmpty { lines.append("Text Nar read from the page pictures:\n"+clip(read,limit:limit)) }
+            }
         }
 
         mutating func folder(_ url:URL,limit:Int) async {
@@ -147,7 +169,37 @@ enum AIFileText {
         if let type=values?.localizedTypeDescription { parts.append("Type: \(type)") }
         if values?.isDirectory != true,let size=values?.fileSize { parts.append("Size: "+ByteCountFormatter.string(fromByteCount:Int64(size),countStyle:.file)) }
         if let date=values?.contentModificationDate { parts.append("Modified: "+date.formatted(date:.abbreviated,time:.shortened)) }
-        return parts.joined(separator:" · ")
+        var lines=[parts.joined(separator:" · ")]
+        // Where a download came from often names its subject: a strong clue for questions and web search.
+        let sources=downloadSources(url)
+        if !sources.isEmpty { lines.append("Downloaded from: "+sources.joined(separator:" , ")) }
+        if let caption=imageCaption(url) { lines.append(caption) }
+        return lines.joined(separator:"\n")
+    }
+
+    /// The web addresses macOS saved when the file was downloaded (Safari, Chrome, Mail, AirDrop).
+    static func downloadSources(_ url:URL) -> [String] {
+        let name="com.apple.metadata:kMDItemWhereFroms"
+        let size=getxattr(url.path,name,nil,0,0,0)
+        guard size>0,size<100_000 else { return [] }
+        var data=Data(count:size)
+        let read=data.withUnsafeMutableBytes { getxattr(url.path,name,$0.baseAddress,size,0,0) }
+        guard read>0,let list=try? PropertyListSerialization.propertyList(from:data,format:nil) as? [String] else { return [] }
+        return Array(list.map { $0.trimmingCharacters(in:.whitespacesAndNewlines) }.filter { !$0.isEmpty }.map { String($0.prefix(400)) }.prefix(3))
+    }
+
+    /// Title, caption and keywords stored in a picture.
+    static func imageCaption(_ url:URL) -> String? {
+        guard FileCategory.detect(url) == .image,let source=CGImageSourceCreateWithURL(url as CFURL,nil),
+              let properties=CGImageSourceCopyPropertiesAtIndex(source,0,nil) as? [CFString:Any] else { return nil }
+        let iptc=properties[kCGImagePropertyIPTCDictionary] as? [CFString:Any] ?? [:]
+        let tiff=properties[kCGImagePropertyTIFFDictionary] as? [CFString:Any] ?? [:]
+        var parts:[String]=[]
+        for (label,value) in [("Title",iptc[kCGImagePropertyIPTCObjectName]),("Headline",iptc[kCGImagePropertyIPTCHeadline]),("Caption",iptc[kCGImagePropertyIPTCCaptionAbstract] ?? tiff[kCGImagePropertyTIFFImageDescription]),("Credit",iptc[kCGImagePropertyIPTCCredit] ?? iptc[kCGImagePropertyIPTCSource])] {
+            if let text=(value as? String)?.trimmingCharacters(in:.whitespacesAndNewlines),!text.isEmpty { parts.append("\(label): \(text.prefix(600))") }
+        }
+        if let keywords=iptc[kCGImagePropertyIPTCKeywords] as? [String],!keywords.isEmpty { parts.append("Keywords: "+keywords.prefix(30).joined(separator:", ")) }
+        return parts.isEmpty ? nil:parts.joined(separator:"\n")
     }
 
     static func isReadable(_ url:URL) -> Bool {
@@ -206,6 +258,49 @@ enum AIFileText {
             let image=page.thumbnail(of:NSSize(width:box.width*scale,height:box.height*scale),for:.cropBox)
             guard let cg=image.cgImage(forProposedRect:nil,context:nil,hints:nil),let read=try? TextReaderEngine.readImage(cg,name:url.lastPathComponent,page:index+1,accurate:false) else { continue }
             text+="\n[Page \(index+1), read from the scan]\n"+read.text
+        }
+        return text
+    }
+
+    /// Little text per page: a plan, drawing, slide deck or scan.
+    static func pdfIsVisual(_ url:URL) -> Bool {
+        guard let document=PDFDocument(url:url),!document.isLocked,document.pageCount>0 else { return false }
+        let pages=min(document.pageCount,10)
+        let characters=(0..<pages).reduce(0) { $0+(document.page(at:$1)?.string?.count ?? 0) }
+        return characters/pages<1_500
+    }
+
+    /// The first pages as JPEGs of at most 1568 pixels on the long side, on white.
+    static func pdfPagePictures(_ url:URL,limit:Int) -> [Data] {
+        guard let document=PDFDocument(url:url),!document.isLocked else { return [] }
+        return (0..<min(limit,document.pageCount)).compactMap { index in
+            guard let page=document.page(at:index) else { return nil }
+            let box=page.bounds(for:.cropBox),scale=1_568/max(box.width,box.height,1)
+            let size=CGSize(width:max(1,(box.width*scale).rounded()),height:max(1,(box.height*scale).rounded()))
+            guard let context=CGContext(data:nil,width:Int(size.width),height:Int(size.height),bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+            context.setFillColor(CGColor(gray:1,alpha:1));context.fill(CGRect(origin:.zero,size:size))
+            context.interpolationQuality = .high
+            context.scaleBy(x:scale,y:scale)
+            context.translateBy(x:-box.minX,y:-box.minY)
+            page.draw(with:.cropBox,to:context)
+            guard let image=context.makeImage() else { return nil }
+            let data=NSMutableData()
+            guard let destination=CGImageDestinationCreateWithData(data,UTType.jpeg.identifier as CFString,1,nil) else { return nil }
+            CGImageDestinationAddImage(destination,image,[kCGImageDestinationLossyCompressionQuality:0.85] as CFDictionary)
+            return CGImageDestinationFinalize(destination) ? data as Data:nil
+        }
+    }
+
+    /// Text read (OCR) from the first page pictures, for models that cannot see images.
+    static func pdfPictureText(_ url:URL,limit:Int) -> String {
+        guard let document=PDFDocument(url:url),!document.isLocked else { return "" }
+        var text=""
+        for index in 0..<min(limit,document.pageCount) {
+            guard let page=document.page(at:index) else { continue }
+            let box=page.bounds(for:.cropBox),scale=min(2.5,2_400/max(box.width,box.height,1))
+            let image=page.thumbnail(of:NSSize(width:box.width*scale,height:box.height*scale),for:.cropBox)
+            guard let cg=image.cgImage(forProposedRect:nil,context:nil,hints:nil),let read=try? TextReaderEngine.readImage(cg,name:url.lastPathComponent,page:index+1,accurate:true) else { continue }
+            if !read.text.isEmpty { text+="[Page \(index+1)]\n"+read.text+"\n" }
         }
         return text
     }
@@ -337,6 +432,93 @@ enum AIFileText {
         text=text.replacingOccurrences(of:#"<[^>]+>"#,with:"",options:.regularExpression)
         for (entity,value) in [("&nbsp;"," "),("&lt;","<"),("&gt;",">"),("&quot;","\""),("&#39;","'"),("&apos;","'"),("&amp;","&")] { text=text.replacingOccurrences(of:entity,with:value) }
         return text.replacingOccurrences(of:#"[ \t]+\n"#,with:"\n",options:.regularExpression).replacingOccurrences(of:#"\n{3,}"#,with:"\n\n",options:.regularExpression)
+    }
+
+    // MARK: Files of any other kind
+
+    /// Looks inside a file Nar has no reader for: compressed, packed, property-list and database files,
+    /// and at least the readable text fragments of anything else. Returns nil for Pages, Numbers and Keynote.
+    static func probe(_ url:URL) -> (title:String,body:String)? {
+        guard !["pages","numbers","key","pdf"].contains(url.pathExtension.lowercased()),
+              let handle=try? FileHandle(forReadingFrom:url) else { return nil }
+        defer { try? handle.close() }
+        let head=(try? handle.read(upToCount:64)) ?? Data()
+        guard !head.isEmpty else { return ("The file is empty.","") }
+        func starts(_ bytes:[UInt8]) -> Bool { head.count>=bytes.count && Array(head.prefix(bytes.count)) == bytes }
+        let size=(try? url.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0
+        if starts(Array("Salted__".utf8)) { return ("The file is encrypted with a password, so its content cannot be read.","") }
+        if starts([0x1f,0x8b]),size<200_000_000,let data=run("/usr/bin/gunzip",["-c",url.path]) {
+            if data.starts(with:Array("Salted__".utf8)) { return ("The file is compressed, and inside it is encrypted with a password, so its content cannot be read.","") }
+            if let text=readableText(data) { return ("The file is gzip-compressed. Its decompressed content:",text) }
+            return ("The file is gzip-compressed. Readable fragments of its decompressed data:",fragments(data))
+        }
+        if starts([0x50,0x4b,0x03,0x04]) {
+            let entries=zipEntries(url)
+            var body="Contains \(entries.count) items:\n"+entries.prefix(300).joined(separator:"\n")
+            for entry in entries.filter({ textExtensions.contains(($0 as NSString).pathExtension.lowercased()) }).prefix(12) {
+                if let data=zipRead(url,entry),data.count<400_000,let text=readableText(data) { body+="\n\n[\(entry)]\n"+text }
+            }
+            return ("The file is a zip archive.",body)
+        }
+        if starts(Array("bplist".utf8)),let data=run("/usr/bin/plutil",["-convert","xml1","-o","-",url.path]) {
+            return ("The file is a property list. Its content:",String(decoding:data,as:UTF8.self))
+        }
+        if starts(Array("SQLite format 3".utf8)) { return ("The file is an SQLite database.",sqliteSummary(url)) }
+        guard let data=try? Data(contentsOf:url,options:.mappedIfSafe) else { return nil }
+        // Encrypted or compressed data looks random: its readable "fragments" are only noise.
+        if data.count>=4_096,entropy(data.prefix(1_000_000))>7.5 {
+            let magic=String(decoding:head.prefix { $0>=0x20 && $0<0x7f },as:UTF8.self)
+            let tag=magic.count>=3 ? " It starts with the tag \"\(magic)\", which names the app format.":""
+            return ("The file holds encrypted or compressed data.\(tag) Only the app that made it can read it, often with a password. Nar found no readable content.","")
+        }
+        let found=fragments(data.prefix(8_000_000))
+        if found.count<40 { return ("The file holds binary data that looks encrypted or compressed. Nar found no readable text in it.","") }
+        return ("The file holds binary data. These are the readable text fragments Nar found in it, in order:",found)
+    }
+
+    /// Bits of information per byte: about 8 for encrypted or compressed data, much less for text and most binaries.
+    static func entropy(_ data:Data) -> Double {
+        var counts=[Int](repeating:0,count:256)
+        for byte in data { counts[Int(byte)]+=1 }
+        let total=Double(data.count)
+        return counts.reduce(0.0) { sum,count in count == 0 ? sum:sum-Double(count)/total*log2(Double(count)/total) }
+    }
+
+    /// The text of data that is UTF-8 text, or nil.
+    static func readableText(_ data:Data) -> String? {
+        let head=data.prefix(4_096)
+        guard !head.contains(0),let text=String(data:data,encoding:.utf8) ?? String(data:data,encoding:.isoLatin1),String(data:head,encoding:.utf8) != nil else { return nil }
+        return text
+    }
+
+    /// Runs of at least six readable characters, like the strings tool, without repeats next to each other.
+    static func fragments(_ data:Data) -> String {
+        var runs:[String]=[],current:[UInt8]=[]
+        func flush() {
+            if current.count>=6,let text=String(bytes:current,encoding:.utf8) ?? String(bytes:current,encoding:.isoLatin1),runs.last != text { runs.append(text) }
+            current.removeAll(keepingCapacity:true)
+        }
+        for byte in data {
+            if (byte>=0x20 && byte<0x7f) || byte == 0x09 || byte>=0xc2 { current.append(byte) } else { flush() }
+            if runs.count>=20_000 { break }
+        }
+        flush()
+        return runs.joined(separator:"\n")
+    }
+
+    /// The tables of a database, their columns, and the first rows of each.
+    static func sqliteSummary(_ url:URL) -> String {
+        let tool="/usr/bin/sqlite3",location="file:"+url.path+"?immutable=1"
+        guard let tablesData=run(tool,["-readonly",location,"SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"]) else { return "Nar could not open the database." }
+        let tables=String(decoding:tablesData,as:UTF8.self).split(separator:"\n").map(String.init)
+        var parts=["Tables: "+tables.joined(separator:", ")]
+        for table in tables.prefix(12) {
+            let quoted="\""+table.replacingOccurrences(of:"\"",with:"\"\"")+"\""
+            let count=run(tool,["-readonly",location,"SELECT count(*) FROM \(quoted)"]).map { String(decoding:$0,as:UTF8.self).trimmingCharacters(in:.whitespacesAndNewlines) } ?? "?"
+            let rows=run(tool,["-readonly","-header","-separator"," | ",location,"SELECT * FROM \(quoted) LIMIT 15"]).map { String(decoding:$0,as:UTF8.self) } ?? ""
+            parts.append("[\(table), \(count) rows]\n"+rows)
+        }
+        return parts.joined(separator:"\n\n")
     }
 
     /// Runs a system tool and returns its output, or nil when it fails.

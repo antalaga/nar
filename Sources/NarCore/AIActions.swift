@@ -1,17 +1,20 @@
 import Foundation
 
-/// A Nar action the AI suggests. Nar shows it as a button; nothing runs until the user clicks it.
+/// A Nar action the AI suggests. Nar shows it as a button and runs it when the user clicks it,
+/// or runs it at once when the user plainly ordered it ("now").
 public struct AIActionSuggestion:Sendable,Equatable,Identifiable {
-    public enum Kind:String,Sendable,CaseIterable { case convert,tool,rename,reveal,copyPath,float,move,airDrop,terminal }
+    public enum Kind:String,Sendable,CaseIterable { case convert,tool,rename,trash,reveal,copyPath,float,move,airDrop,terminal }
     public var kind:Kind
     /// Names as Nar listed them to the AI. Empty means every selected item.
     public var files:[String]
     public var format:String?
     public var tool:ToolKind?
     public var name:String?
+    /// The user's last message plainly ordered this action: Nar does it without a button.
+    public var now=false
     public var id:String { [kind.rawValue,format ?? "",tool?.rawValue ?? "",name ?? "",files.joined(separator:"|")].joined(separator:"·") }
-    public init(kind:Kind,files:[String]=[],format:String?=nil,tool:ToolKind?=nil,name:String?=nil) {
-        self.kind=kind;self.files=files;self.format=format;self.tool=tool;self.name=name
+    public init(kind:Kind,files:[String]=[],format:String?=nil,tool:ToolKind?=nil,name:String?=nil,now:Bool=false) {
+        self.kind=kind;self.files=files;self.format=format;self.tool=tool;self.name=name;self.now=now
     }
 }
 
@@ -52,11 +55,12 @@ public enum AIActionParser {
     static func parse(_ json:String) -> AIActionSuggestion? {
         guard let data=json.trimmingCharacters(in:.whitespacesAndNewlines).data(using:.utf8),
               let object=try? JSONSerialization.jsonObject(with:data) as? [String:Any],
-              let raw=object["action"] as? String,let kind=AIActionSuggestion.Kind(rawValue:raw) else { return nil }
+              let raw=object["action"] as? String,
+              let kind=AIActionSuggestion.Kind(rawValue:["delete","remove"].contains(raw) ? "trash":raw) else { return nil }
         var files=(object["files"] as? [String]) ?? []
         if let file=object["file"] as? String { files.append(file) }
         files=files.map { $0.trimmingCharacters(in:.whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        var action=AIActionSuggestion(kind:kind,files:files)
+        var action=AIActionSuggestion(kind:kind,files:files,now:(object["now"] as? Bool) ?? false)
         switch kind {
         case .convert:
             guard let format=(object["format"] as? String)?.lowercased().trimmingCharacters(in:CharacterSet(charactersIn:". ")),!format.isEmpty else { return nil }
@@ -65,7 +69,8 @@ public enum AIActionParser {
             guard let tool=(object["tool"] as? String).flatMap(ToolKind.init(rawValue:)) else { return nil }
             action.tool=tool
         case .rename:
-            guard files.count == 1,let name=(object["name"] as? String)?.trimmingCharacters(in:.whitespacesAndNewlines),!name.isEmpty else { return nil }
+            // No file means the one chosen item.
+            guard files.count<=1,let name=(object["name"] as? String)?.trimmingCharacters(in:.whitespacesAndNewlines),!name.isEmpty else { return nil }
             action.name=name
         default:break
         }

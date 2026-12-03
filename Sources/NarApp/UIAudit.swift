@@ -5,7 +5,7 @@ import NarCore
 import NarUpdates
 
 struct UIAuditOptions {
-    static let scenes=["download","settings.general","settings.shortcuts","settings.formats","settings.ai","chat.setup","wheel.pdf-multiple","editor.crop-image","editor.annotate-image","editor.frame-image"]
+    static let scenes=["download","settings.general","settings.shortcuts","settings.formats","settings.ai","settings.ai-firecrawl","chat.setup","chat.conversation","wheel.pdf-multiple","editor.crop-image","editor.annotate-image","editor.frame-image"]
     var output:URL
     static let supportedScenes=scenes+["pdf.password"]+photoScenes+videoScenes+["editor.audio","setup.tools","welcome.done","wheel.windows"]
     /// Review scenes for the photo tools; run them with --scenes.
@@ -153,10 +153,27 @@ struct UIAuditError:LocalizedError { let message:String;init(_ message:String){s
             let model=PDFUnlockModel();_ = try? model.open(fixtures["protected"]!)
             view=AnyView(PDFUnlockView(model:model,busy:false,onUnlock:{}).padding(24).frame(maxWidth:.infinity,maxHeight:.infinity).background(NarPalette.canvas).tint(.nar).buttonStyle(NarButtonStyle(.secondary,compact:true)));size=NSSize(width:480,height:220)
         case "chat.setup":view=AnyView(ChatAboutView(model:ChatAboutModel(inputs:[image],state:state,openSettings:{})));size=NSSize(width:620,height:720)
+        case "chat.conversation":
+            let model=ChatAboutModel(inputs:[image],state:state,openSettings:{});model.loadSample(attachment:fixtures["text"]!)
+            // Paste checks on a private clipboard: a picture is added, text is left to the message field, a copied file is added.
+            let board=NSPasteboard(name:NSPasteboard.Name("NarAuditPaste"))
+            board.clearContents();board.setData(try? Data(contentsOf:image),forType:.png)
+            let picture=model.paste(from:board)
+            board.clearContents();board.setString("Some copied words",forType:.string)
+            let words=model.paste(from:board)
+            board.clearContents();board.writeObjects([fixtures["audio"]! as NSURL])
+            let file=model.paste(from:board)
+            board.releaseGlobally()
+            print("CHAT_PASTE picture=\(picture) text=\(words) file=\(file) pending=\(model.pending.map(\.lastPathComponent))")
+            view=AnyView(ChatAboutView(model:model));size=NSSize(width:620,height:1000)
         case "setup.tools":view=AnyView(ToolSetupView(model:ToolSetupModel()));size=NSSize(width:600,height:720)
         case "welcome.done":view=AnyView(WelcomeView(onDone:{},onClose:{},onMinimize:{},startPage:5));size=NSSize(width:760,height:520)
         case "download":view=AnyView(WebDownloadView(model:WebDownloadModel(state:state),state:state));size=NSSize(width:660,height:640)
+        case "settings.ai-firecrawl":
+            AIConnectionSettingsView.opensFirecrawl=true;state.settingsSection = .ai
+            view=AnyView(SettingsRoot(state:state,updater:updater));size=NSSize(width:700,height:590)
         case "settings.general","settings.shortcuts","settings.formats","settings.ai":
+            AIConnectionSettingsView.opensFirecrawl=false
             state.settingsSection=scene=="settings.formats" ? .formats:scene=="settings.shortcuts" ? .shortcuts:scene=="settings.ai" ? .ai:.general
             view=AnyView(SettingsRoot(state:state,updater:updater));size=NSSize(width:700,height:590)
         case "editor.crop-image","editor.annotate-image","editor.frame-image":

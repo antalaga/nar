@@ -286,7 +286,7 @@ struct SettingsView:View {
 }
 
 enum SettingsSection:String,CaseIterable,Identifiable {
-    case general="General",shortcuts="Shortcuts",formats="Formats",folders="Folders",ai="AI Connection",about="About"
+    case general="General",shortcuts="Shortcuts",formats="Formats",ai="AI Connection",folders="Folders",about="About"
     var id:String { rawValue }
     }
 

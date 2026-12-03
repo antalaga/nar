@@ -48,6 +48,8 @@ public enum AIProviderKind:String,Codable,CaseIterable,Sendable,Identifiable {
         case .custom:return ""
         }
     }
+    /// Services that can search the web while they answer. Local servers cannot.
+    public var supportsWebSearch:Bool { [.openRouter,.openAI,.anthropic,.gemini].contains(self) }
     /// Cloud services need a key. Local servers do not; a custom service may.
     public var needsKey:Bool { [.openRouter,.openAI,.anthropic,.gemini].contains(self) }
     public var isLocal:Bool { self == .ollama || self == .lmStudio }
@@ -84,10 +86,13 @@ public struct AIModel:Codable,Hashable,Sendable,Identifiable {
     /// The model accepts images.
     public var vision:Bool
     public var created:Date?
-    public init(id:String,name:String?=nil,contextLength:Int?=nil,maxOutput:Int?=nil,inputPrice:Double?=nil,outputPrice:Double?=nil,vision:Bool=false,created:Date?=nil) {
+    /// The model takes a thinking level. Optional so connections saved before it existed still load.
+    public var thinking:Bool?
+    public init(id:String,name:String?=nil,contextLength:Int?=nil,maxOutput:Int?=nil,inputPrice:Double?=nil,outputPrice:Double?=nil,vision:Bool=false,created:Date?=nil,thinking:Bool?=nil) {
         self.id=id;self.name=name ?? id;self.contextLength=contextLength;self.maxOutput=maxOutput
-        self.inputPrice=inputPrice;self.outputPrice=outputPrice;self.vision=vision;self.created=created
+        self.inputPrice=inputPrice;self.outputPrice=outputPrice;self.vision=vision;self.created=created;self.thinking=thinking
     }
+    public var supportsThinking:Bool { thinking == true }
     public var isFree:Bool { inputPrice == 0 && outputPrice == 0 }
 }
 
@@ -97,7 +102,22 @@ public struct AIConnection:Sendable,Equatable {
     public var baseURL:URL
     public var key:String?
     public var model:AIModel
-    public init(kind:AIProviderKind,baseURL:URL,key:String?,model:AIModel) { self.kind=kind;self.baseURL=baseURL;self.key=key;self.model=model }
+    /// Sent only when the model supports it.
+    public var thinking:AIThinkingLevel?
+    /// Lets the model search the web. Used only when the service supports it.
+    public var webSearch:Bool
+    public init(kind:AIProviderKind,baseURL:URL,key:String?,model:AIModel,thinking:AIThinkingLevel?=nil,webSearch:Bool=false) {
+        self.kind=kind;self.baseURL=baseURL;self.key=key;self.model=model;self.thinking=thinking;self.webSearch=webSearch
+    }
+    /// Web search is asked for and the service can do it.
+    public var searchesWeb:Bool { webSearch && kind.supportsWebSearch }
+}
+
+/// How long the model may think before it answers.
+public enum AIThinkingLevel:String,Codable,CaseIterable,Sendable,Identifiable {
+    case low,medium,high
+    public var id:String { rawValue }
+    public var title:String { switch self { case .low:return "Quick";case .medium:return "Normal";case .high:return "Deep" } }
 }
 
 public enum AIError:LocalizedError,Equatable {
@@ -195,7 +215,9 @@ public enum AIModelCatalog {
 
     /// The model Nar picks when the user has not chosen one: a strong, current, general model.
     public static func recommended(_ kind:AIProviderKind,in models:[AIModel]) -> AIModel? {
-        func first(_ ids:[String]) -> AIModel? { for id in ids { if let model=models.first(where:{$0.id == id}) { return model } };return nil }
+        // OpenRouter writes versions with dots, Anthropic with dashes; compare both ways.
+        func normalized(_ id:String) -> String { id.lowercased().replacingOccurrences(of:".",with:"-") }
+        func first(_ ids:[String]) -> AIModel? { for id in ids { if let model=models.first(where:{normalized($0.id) == normalized(id)}) { return model } };return nil }
         func newest(matching pattern:String) -> AIModel? {
             let matches=models.filter { $0.id.range(of:pattern,options:.regularExpression) != nil }
             return matches.max { versionKey($0.id).lexicographicallyPrecedes(versionKey($1.id)) }
@@ -233,8 +255,10 @@ public enum AIModelCatalog {
                 return value*1_000_000
             }
             let top=item["top_provider"] as? [String:Any]
+            let parameters=item["supported_parameters"] as? [String] ?? []
             return AIModel(id:id,name:item["name"] as? String,contextLength:int(item["context_length"]),maxOutput:int(top?["max_completion_tokens"]),
-                           inputPrice:price("prompt"),outputPrice:price("completion"),vision:inputs.contains("image"),created:int(item["created"]).map { Date(timeIntervalSince1970:TimeInterval($0)) })
+                           inputPrice:price("prompt"),outputPrice:price("completion"),vision:inputs.contains("image"),created:int(item["created"]).map { Date(timeIntervalSince1970:TimeInterval($0)) },
+                           thinking:parameters.contains("reasoning"))
         }
     }
 
@@ -249,6 +273,8 @@ public enum AIModelCatalog {
             var model=model
             let id=model.id.lowercased()
             model.vision = !id.hasPrefix("gpt-3.5") && !id.hasPrefix("gpt-4-0") && !id.contains("o1-mini") && !id.contains("o3-mini") && id != "gpt-4"
+            // Reasoning models take reasoning_effort; the chat variants do not.
+            model.thinking=(id.range(of:#"^o\d"#,options:.regularExpression) != nil || id.hasPrefix("gpt-5")) && !id.contains("chat")
             return model
         }.sorted { ($0.created ?? .distantPast) > ($1.created ?? .distantPast) }
     }
@@ -272,8 +298,9 @@ public enum AIModelCatalog {
             guard let id=item["id"] as? String else { return nil }
             let capabilities=item["capabilities"] as? [String:Any]
             let image=(capabilities?["image_input"] as? [String:Any])?["supported"] as? Bool
+            let effort=(capabilities?["effort"] as? [String:Any])?["supported"] as? Bool
             return AIModel(id:id,name:item["display_name"] as? String,contextLength:int(item["max_input_tokens"]),maxOutput:int(item["max_tokens"]),
-                           vision:image ?? true,created:(item["created_at"] as? String).flatMap { dates.date(from:$0) })
+                           vision:image ?? true,created:(item["created_at"] as? String).flatMap { dates.date(from:$0) },thinking:effort ?? false)
         }
     }
 
@@ -285,7 +312,9 @@ public enum AIModelCatalog {
             let methods=item["supportedGenerationMethods"] as? [String] ?? []
             let lower=id.lowercased()
             guard methods.contains("generateContent"),lower.hasPrefix("gemini"),!["embedding","tts","image","live","native-audio"].contains(where:{lower.contains($0)}) else { return nil }
-            return AIModel(id:id,name:item["displayName"] as? String,contextLength:int(item["inputTokenLimit"]),maxOutput:int(item["outputTokenLimit"]),vision:true)
+            // Gemini 2.5 and later think, and take reasoning_effort on the OpenAI-compatible endpoint.
+            let thinks = !versionKey(id).lexicographicallyPrecedes([2,5,0,0,0])
+            return AIModel(id:id,name:item["displayName"] as? String,contextLength:int(item["inputTokenLimit"]),maxOutput:int(item["outputTokenLimit"]),vision:true,thinking:thinks)
         }
     }
 
