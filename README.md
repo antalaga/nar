@@ -1,12 +1,69 @@
 <p align="center"><img src="Resources/Brand/NarIcon.png" width="128" alt="Nar"></p>
 <h1 align="center">Nar</h1>
-<p align="center">Convert and edit files on your Mac.</p>
+<p align="center"><strong>Convert and edit files without uploading them.</strong></p>
 
-Nar is a free, open-source Mac app. You drag files from Finder and hold a key. A wheel opens with the things you can do. Click one.
+Nar is a free, open-source Mac app. Most converters make you open an app, upload a file, wait, and download the result. Nar stays in Finder.
 
-Nar is a menu-bar app. The pomegranate icon at the top of the screen opens **Settings**, **Check for Updates** and **Quit Nar**. A Dock icon appears only while one of Nar's windows is open.
+Drag files. Hold one key. A wheel opens. Click a slice. The file changes next to its original.
 
-Nar works on Apple Silicon Macs (M1 or later) with macOS 13 or later. It does not run on Intel Macs.
+<p align="center"><img src="docs/images/wheel.png" width="360" alt="The Nar wheel with PDF actions"></p>
+
+Nar needs no account. Conversion and editing run on your Mac. It works on Apple Silicon Macs (M1 or later) with macOS 13 or later. It does not run on Intel Macs.
+
+## Why Nar
+
+- **Your files are not uploaded.** Conversion and editing happen on your Mac.
+- **You do not leave Finder.** Drag files and hold one key. There is no app to open and no menus to hunt through.
+- **One app for many kinds of files.** Images, PDFs, audio, video, documents, archives, QR codes and public web links.
+- **You can take it back.** A converted file replaces the original, and the original goes to the Trash. **Undo** brings it back.
+- **Free and open source.** Apache-2.0. No subscription and no account.
+- **No analytics.** Nar does not collect usage data.
+
+## What this replaces
+
+| The usual way | With Nar |
+|---|---|
+| Upload to a converter website | The file stays on your Mac |
+| One app for each format | One wheel for many formats |
+| Dig through menus | Drag, hold, click |
+| Overwrite and hope | Trash and Undo |
+| Account or subscription | Free, no account |
+
+## In ten seconds
+
+1. Drag files from Finder.
+2. Hold **⇧ Shift**, **⌘ Command** or **⌃ Control**.
+3. Click a slice. Scroll for the next menu. Press Esc to cancel.
+
+| Hold | Wheel | What it does |
+|---|---|---|
+| **⇧ Shift** | Convert | Saves the file in another format. The result replaces the original; the original goes to the Trash, and **Undo** brings it back. |
+| **⌘ Command** | Tools | Edit Photo, Edit Video, Edit Audio, Read Text, Compress, Metadata and more. |
+| **⌃ Control** | File actions | AirDrop, Float, Copy, Move, Copy Path, Terminal, and web downloads. |
+
+You can change the keys, the menu order, the wheel size and the wheel style in **Settings › Wheel**.
+
+## What people use it for
+
+- **Convert HEIC photos to JPG** so every app and every client can open them.
+- **Merge several PDFs into one** file, then compress it for email.
+- **Make a video smaller** for a message or a upload limit.
+- **Trim a video or change its speed** without opening a timeline editor.
+- **Read a QR code** from a screenshot or a photo.
+- **Download a public video or audio link**, or save a web page as PDF.
+- **Remove metadata** before sharing a photo or a document.
+
+## What Nar can do
+
+- **Images:** convert JPG, PNG, WEBP, HEIC, TIFF, AVIF, BMP, SVG and PDF. Crop, annotate, frame, redact, resize, compress and edit metadata.
+- **PDF:** convert, merge, split, compress, unlock with a password, turn pages into images, read text and fix page labels.
+- **Audio:** convert MP3, M4A, WAV, FLAC, OGG, OPUS, AIFF and WMA. Trim, normalise, change channels, redact and edit metadata.
+- **Video:** convert MP4, MOV, MKV, WEBM, AVI and WMV. Crop, trim, change speed, take snapshots, redact, mute and edit metadata.
+- **Documents:** convert Word, Pages, spreadsheets and EPUB. Spreadsheet pages become CSV.
+- **Archives:** read ZIP, TAR, GZ and RAR, and extract their contents.
+- **Web:** download a public video, audio file or image, or save a web page as PDF. Download only media you have the right to use.
+
+Nar saves the result next to the original file.
 
 ## Install
 
@@ -15,6 +72,8 @@ Nar works on Apple Silicon Macs (M1 or later) with macOS 13 or later. It does no
 3. Double-click the zip. Move **Nar.app** to **Applications**.
 4. Open Nar. **Settings** opens on the first launch.
 5. Install the optional tools if you need them. See [Extra tools](#extra-tools).
+
+Nar is a menu-bar app. The pomegranate icon at the top of the screen opens **Settings**, **Check for Updates** and **Quit Nar**. A Dock icon appears only while one of Nar's windows is open.
 
 ### If macOS warns you
 
@@ -31,47 +90,6 @@ On macOS 13 and 14 you can also Control-click **Nar.app** in Finder and choose *
 
 If macOS says Nar is damaged, make sure you unzipped it into Applications. Do not run it from Downloads. If it still refuses, open an [issue](https://github.com/antalaga/nar/issues).
 
-## How to use Nar
-
-1. Open Finder and find the files you want.
-2. Drag them with the mouse.
-3. While you drag, hold one key.
-4. A wheel opens. Click what you want.
-5. Keep scrolling to see the next menu. Press Esc to cancel.
-
-| Hold this key | Name | What it does |
-|---|---|---|
-| **⇧ Shift** | Convert | Saves the file in another format. The new file replaces the original. The original goes to the Trash, and **Undo** brings it back. |
-| **⌘ Command** | Tools | Edit Photo, Edit Video, Edit Audio, Read Text, Compress, Metadata and more. |
-| **⌃ Control** | File actions | AirDrop, Float, Copy, Move, Copy Path, Terminal, and web downloads. |
-
-You can change the keys, the menu order, the wheel size and the wheel style in **Settings › Wheel**.
-
-## Open needs Narplayer
-
-**Open** plays photos, videos and music. Nar does not include a player of its own.
-
-1. Open **Settings › Tools**.
-2. Find **Player**.
-3. Click **Download…**.
-4. Install [Narplayer](https://github.com/antalaga/narplayer).
-5. Open Nar again.
-
-**Open** appears in the Command wheel only after Narplayer is installed.
-
-## What Nar can do
-
-- **Images:** convert JPG, PNG, WEBP, HEIC, TIFF, AVIF, BMP, SVG and PDF. Crop, annotate, frame, redact, resize, compress and edit metadata.
-- **PDF:** convert, merge, split, compress, unlock with a password, turn pages into images, read text and fix page labels.
-- **Audio:** convert MP3, M4A, WAV, FLAC, OGG, OPUS, AIFF and WMA. Trim, normalise, change channels, redact and edit metadata.
-- **Video:** convert MP4, MOV, MKV, WEBM, AVI and WMV. Crop, trim, change speed, take snapshots, redact, mute and edit metadata.
-- **Documents:** convert Word, Pages, spreadsheets and EPUB. Spreadsheet pages become CSV.
-- **Archives:** read ZIP, TAR, GZ and RAR, and extract their contents.
-- **QR codes:** read a QR code from an image.
-- **Web:** download a public video, audio file or image, or save a web page as PDF. Download only media you have the right to use.
-
-Nar saves the result next to the original file.
-
 ## Extra tools
 
 Nar works for most images and PDFs as soon as you install it. Some file types need extra tools. They are free, and Nar does not include them. You choose when to download them.
@@ -86,6 +104,18 @@ Open **Settings › Tools** and click **Install**:
 Nar downloads each group from its own official source. It checks the file before it uses it. Nar does not change the license of these tools. The licenses are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) and in **Settings › About › Versions and licenses**.
 
 If Nar installed `yt-dlp` itself, **Update yt-dlp…** in **Settings › Tools** downloads the latest official version. If `yt-dlp` came from Homebrew, update it there.
+
+## Open needs Narplayer
+
+**Open** plays photos, videos and music. Nar does not include a player of its own.
+
+1. Open **Settings › Tools**.
+2. Find **Player**.
+3. Click **Download…**.
+4. Install [Narplayer](https://github.com/antalaga/narplayer).
+5. Open Nar again.
+
+**Open** appears in the Command wheel only after Narplayer is installed.
 
 ## Chat About This (optional)
 
@@ -106,7 +136,7 @@ Chat is not private in the same way as conversion. Nar sends the text and pictur
 - **Chat About This** sends the text and pictures Nar read from the chosen files to the AI service you chose.
 - **Web downloads** contact the site you choose.
 - **There is no analytics, no cloud account and no browser-cookie import.**
-- **Nar does not update itself.** **Check for Updates** only opens the Releases page in your browser.
+- **Updates are off.** Nar has no update feed and no update key. **Check for Updates…** in the menu bar only opens the GitHub Releases page in your browser.
 
 ## Updates
 
