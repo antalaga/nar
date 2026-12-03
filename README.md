@@ -6,6 +6,8 @@ Nar is a free, open-source Mac app. Most converters make you open an app, upload
 
 Drag files. Hold one key. A wheel opens. Click a slice. The file changes next to its original.
 
+**Chat About This** goes one step further. Ask a question about the selected files. Nar sends the text and pictures it read to the AI service you connect, then answers or suggests the next action. It is optional.
+
 <p align="center"><img src="docs/images/wheel.png" width="360" alt="The Nar wheel with PDF actions"></p>
 
 Nar needs no account. Conversion and editing run on your Mac. It works on Apple Silicon Macs (M1 or later) with macOS 13 or later. It does not run on Intel Macs.
@@ -15,6 +17,7 @@ Nar needs no account. Conversion and editing run on your Mac. It works on Apple 
 - **Your files are not uploaded.** Conversion and editing happen on your Mac.
 - **You do not leave Finder.** Drag files and hold one key. There is no app to open and no menus to hunt through.
 - **One app for many kinds of files.** Images, PDFs, audio, video, documents, archives, QR codes and public web links.
+- **Ask about a file.** Chat About This reads the selected files and answers, or suggests the next action. You connect the AI service; it is off until you do.
 - **You can take it back.** A converted file replaces the original, and the original goes to the Trash. **Undo** brings it back.
 - **Free and open source.** Apache-2.0. No subscription and no account.
 - **No analytics.** Nar does not collect usage data.
@@ -28,6 +31,7 @@ Nar needs no account. Conversion and editing run on your Mac. It works on Apple 
 | Dig through menus | Drag, hold, click |
 | Overwrite and hope | Trash and Undo |
 | Account or subscription | Free, no account |
+| Open another AI chat app | Ask in the same wheel (optional) |
 
 ## In ten seconds
 
@@ -43,6 +47,21 @@ Nar needs no account. Conversion and editing run on your Mac. It works on Apple 
 
 You can change the keys, the menu order, the wheel size and the wheel style in **Settings › Wheel**.
 
+## Ask about your files (optional)
+
+**Chat About This** answers questions about the files you select. It can also suggest a rename, a conversion or another action; you click to run it.
+
+Nar can answer questions about the files you select. This is off until you connect an AI service.
+
+1. Open **Settings › AI**.
+2. Choose a service: OpenRouter, OpenAI, Anthropic, Google Gemini, Ollama, LM Studio or a custom service.
+3. Paste the key you got from that service. A local service may need no key.
+4. Choose a model.
+
+**Chat About This** then appears in the Command wheel.
+
+Chat is not private in the same way as conversion. Nar sends the text and pictures it read from your files to the AI service you chose. The key stays on your Mac and is sent only to that service. If you turn on web search, Nar sends short search words to Firecrawl.
+
 ## What people use it for
 
 - **Convert HEIC photos to JPG** so every app and every client can open them.
@@ -52,6 +71,8 @@ You can change the keys, the menu order, the wheel size and the wheel style in *
 - **Read a QR code** from a screenshot or a photo.
 - **Download a public video or audio link**, or save a web page as PDF.
 - **Remove metadata** before sharing a photo or a document.
+- **Ask what a PDF or a photo shows** instead of reading all of it.
+- **Ask for the next action** — rename, convert, move — and click to run it.
 
 ## What Nar can do
 
@@ -62,6 +83,7 @@ You can change the keys, the menu order, the wheel size and the wheel style in *
 - **Documents:** convert Word, Pages, spreadsheets and EPUB. Spreadsheet pages become CSV.
 - **Archives:** read ZIP, TAR, GZ and RAR, and extract their contents.
 - **Web:** download a public video, audio file or image, or save a web page as PDF. Download only media you have the right to use.
+- **Chat:** ask about the selected files and get an answer. Nar can suggest a rename, a conversion or another action, and you click to run it. Optional; needs an AI service.
 
 Nar saves the result next to the original file.
 
@@ -116,19 +138,6 @@ If Nar installed `yt-dlp` itself, **Update yt-dlp…** in **Settings › Tools**
 5. Open Nar again.
 
 **Open** appears in the Command wheel only after Narplayer is installed.
-
-## Chat About This (optional)
-
-Nar can answer questions about the files you select. This is off until you connect an AI service.
-
-1. Open **Settings › AI**.
-2. Choose a service: OpenRouter, OpenAI, Anthropic, Google Gemini, Ollama, LM Studio or a custom service.
-3. Paste the key you got from that service. A local service may need no key.
-4. Choose a model.
-
-**Chat About This** then appears in the Command wheel.
-
-Chat is not private in the same way as conversion. Nar sends the text and pictures it read from your files to the AI service you chose. The key stays on your Mac and is sent only to that service. If you turn on web search, Nar sends short search words to Firecrawl.
 
 ## Privacy
 
