@@ -184,7 +184,7 @@ struct SettingsView:View {
                     toolRow("Office tools",toolSetup.status.officeReady) {
                         Button("Install") { toolSetup.install(.office) }.disabled(toolSetup.working)
                     }
-                    if toolSetup.status.mediaReady,!toolSetup.working {
+                    if toolSetup.status.mediaReady,ExternalToolSetup.managesYtDlp,!toolSetup.working {
                         HStack {
                             Spacer()
                             Button("Update yt-dlp…") { toolSetup.updateYtDlp() }.buttonStyle(NarButtonStyle(.quiet,compact:true))

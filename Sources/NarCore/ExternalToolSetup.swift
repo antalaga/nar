@@ -59,6 +59,8 @@ public enum ExternalToolSetup {
 
     public static var status:ToolSetupStatus { ToolSetupStatus { try? Dependencies.executable($0) } }
     public static var mediaReady:Bool { status.mediaReady }
+    /// True only when Nar has its own yt-dlp copy to replace. A system copy is updated by its package.
+    public static var managesYtDlp:Bool { executable("yt-dlp") != nil }
     public static var officeReady:Bool { status.officeReady }
     public static func installMedia(token:CancellationToken,progress:@escaping @Sendable (Double?,String)->Void) async throws {
         try token.check();try Task.checkCancellation()
