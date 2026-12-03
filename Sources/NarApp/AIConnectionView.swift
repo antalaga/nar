@@ -1,7 +1,7 @@
 import SwiftUI
 import NarCore
 
-/// Settings › AI Connection: services on the left, the chosen one's key and models on the right.
+/// Settings › AI: services on the left, the chosen one's key and models on the right.
 struct AIConnectionSettingsView:View {
     @ObservedObject private var store=AIConnectionStore.shared
     @State private var selected:AIProviderKind = AIConnectionStore.shared.activeKind ?? .openRouter
@@ -9,16 +9,20 @@ struct AIConnectionSettingsView:View {
     /// Set only by the UI review screens.
     static var opensFirecrawl=false
     var body:some View {
+        ScrollView {
         VStack(alignment:.leading,spacing:18) {
-            NarPageHeading(title:"AI Connection")
+            NarPageHeading(title:"AI",subtitle:"Ask about your files with a service you choose.")
+            Label { LText("Keys are saved on this Mac. Each key is sent only to its own service.") } icon:{ Image(systemName:"lock.shield") }
+                .font(.caption).foregroundStyle(.secondary)
             HStack(alignment:.top,spacing:16) {
                 ProviderList(selected:$selected,showsFirecrawl:$showsFirecrawl)
                 Group {
                     if showsFirecrawl { FirecrawlDetail() } else { ProviderDetail(kind:selected).id(selected) }
-                }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
-            }.frame(maxHeight:.infinity)
+                }.frame(maxWidth:.infinity,alignment:.top)
+            }
         }
         .padding(24)
+        }
         .task { await store.detectLocalServers() }
     }
 }
@@ -46,7 +50,7 @@ private struct ProviderList:View {
                 .buttonStyle(.plain).accessibilityAddTraits(isSelected ? .isSelected:[]).accessibilityValue(L10n.text(statusName(kind))).help(L10n.text(statusName(kind)))
             }
             Divider().padding(.vertical,6).padding(.horizontal,4)
-            LText("Web Search").font(.system(size:11,weight:.semibold)).foregroundStyle(.secondary).padding(.horizontal,10).padding(.bottom,2)
+            LText("Web search").font(.system(size:11,weight:.semibold)).foregroundStyle(.secondary).padding(.horizontal,10).padding(.bottom,2)
             Button { showsFirecrawl=true } label:{
                 HStack(spacing:9) {
                     Image(systemName:"flame").font(.system(size:12.5,weight:.semibold)).foregroundStyle(showsFirecrawl ? NarPalette.goldInk:Color.nar).frame(width:18)
@@ -94,12 +98,8 @@ private struct FirecrawlDetail:View {
                 Spacer()
                 if store.hasFirecrawl {
                     NarPill(title:"Connected",symbol:"checkmark",color:NarPalette.forest)
-                    Menu {
-                        Button(L10n.text("Change Key…")) { editingKey=true;key="" }
-                        Divider()
-                        Button(L10n.text("Remove…"),role:.destructive) { confirmRemove=true }
-                    } label:{ Image(systemName:"ellipsis.circle").font(.system(size:15)) }
-                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help(L10n.text("More")).accessibilityLabel(L10n.text("More"))
+                    Button(L10n.text("Change Key…")) { editingKey=true;key="" }.buttonStyle(NarButtonStyle(.quiet,compact:true))
+                    Button(L10n.text("Remove…"),role:.destructive) { confirmRemove=true }.buttonStyle(NarButtonStyle(.quiet,compact:true))
                 }
             }
             LText("Web search for OpenRouter, Ollama, LM Studio and Custom.").font(.system(size:12)).foregroundStyle(.secondary)
@@ -132,6 +132,7 @@ private struct FirecrawlDetail:View {
                 }
                 .padding(12).background(NarPalette.surface,in:RoundedRectangle(cornerRadius:11))
             }
+            LText("Nar keeps this key in its settings folder on this Mac. Removing the connection deletes it.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
         }
         .task { await store.refreshFirecrawlCredits() }
         .confirmationDialog(L10n.text("Remove the Firecrawl connection?"),isPresented:$confirmRemove) {
@@ -168,6 +169,21 @@ private struct ProviderDetail:View {
     var body:some View {
         VStack(alignment:.leading,spacing:14) {
             header
+            if connected {
+                VStack(alignment:.leading,spacing:8) {
+                    HStack(spacing:10) {
+                        Label(L10n.text(asksKey ? "Key saved":"No key needed"),systemImage:asksKey ? "key.fill":"lock.open")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button(L10n.text("Remove…"),role:.destructive) { confirmRemove=true }.buttonStyle(NarButtonStyle(.quiet,compact:true))
+                    }
+                    HStack(spacing:6) {
+                        Button(L10n.text("Reload Models")) { Task { await store.refresh(kind) } }.buttonStyle(NarButtonStyle(.quiet,compact:true)).disabled(busy)
+                        if asksKey { Button(L10n.text("Change Key…")) { editingKey=true;key="" }.buttonStyle(NarButtonStyle(.quiet,compact:true)) }
+                        if hasAddress { Button(L10n.text("Change Address…")) { editingAddress=true }.buttonStyle(NarButtonStyle(.quiet,compact:true)) }
+                    }
+                }.padding(10).background(NarPalette.surface,in:RoundedRectangle(cornerRadius:10))
+            }
             if showsAddress { TextField(kind == .custom ? "https://example.com/v1":kind.defaultBaseURL,text:$address).textFieldStyle(.roundedBorder).onSubmit { connectNow() } }
             if showsKey { keyField }
             if showsAddress || showsKey || (!connected && !asksKey) {
@@ -194,6 +210,7 @@ private struct ProviderDetail:View {
                 }
                 .padding(12).background(NarPalette.surface,in:RoundedRectangle(cornerRadius:11))
             }
+            LText("Nar keeps the key in its settings folder on this Mac. Removing the connection deletes it.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
         }
         .onAppear {
             address=store.baseURL(kind)
@@ -217,16 +234,6 @@ private struct ProviderDetail:View {
             if connected {
                 if store.activeKind == kind { NarPill(title:"In use",symbol:"checkmark",color:.nar) }
                 else { Button("Use") { store.activate(kind) }.buttonStyle(NarButtonStyle(.primary,compact:true)) }
-            }
-            if store.configs[kind] != nil {
-                Menu {
-                    Button(L10n.text("Reload Models")) { Task { await store.refresh(kind) } }.disabled(busy)
-                    if asksKey { Button(L10n.text("Change Key…")) { editingKey=true;key="" } }
-                    if hasAddress { Button(L10n.text("Change Address…")) { editingAddress=true } }
-                    Divider()
-                    Button(L10n.text("Remove…"),role:.destructive) { confirmRemove=true }
-                } label:{ Image(systemName:"ellipsis.circle").font(.system(size:15)) }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help(L10n.text("More")).accessibilityLabel(L10n.text("More"))
             }
         }
     }
@@ -329,7 +336,7 @@ private struct ModelPicker:View {
                 }
                 .onAppear { if let chosen { proxy.scrollTo(chosen,anchor:.center) } }
             }
-            .frame(minHeight:180,maxHeight:.infinity)
+            .frame(minHeight:180,maxHeight:320)
             .background(NarPalette.surface,in:RoundedRectangle(cornerRadius:11))
             .overlay(RoundedRectangle(cornerRadius:11).strokeBorder(NarPalette.border))
         }

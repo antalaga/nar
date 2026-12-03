@@ -102,7 +102,6 @@ struct SettingsRoot:View {
     private let progressToast=ProgressToastController()
     var toolSetupWorking=false
     var toolSetupWindow:NSWindow?
-    private var toolSetupOffered=false
     lazy var downloadModel=WebDownloadModel(state:state)
     private var downloadHotKey:EventHotKeyRef?
     private var downloadHotKeyHandler:EventHandlerRef?
@@ -257,19 +256,15 @@ struct SettingsRoot:View {
         if settings == nil { settings=makeWindow(title:"Nar Settings",size:NSSize(width:760,height:680),view:SettingsRoot(state:state)) }
         settings?.contentMinSize=NSSize(width:680,height:560)
         settings?.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
-        if !toolSetupOffered, Bundle.main.object(forInfoDictionaryKey:"NarExternalTools") as? Bool == true, !ExternalToolSetup.status.ready {
-            showToolSetup()
-        }
     }
     @objc func showToolSetup() {
-        toolSetupOffered=true
         if toolSetupWindow == nil {
             let model=ToolSetupModel();toolSetupModel=model
             model.canStart={ [weak self] in self?.state.termination.allowsNewWork ?? true }
             model.onWorkingChange={ [weak self] working in guard let self else{return};self.toolSetupWorking=working;self.toolSetupWindow?.standardWindowButton(.closeButton)?.isEnabled = !working;if !working { DispatchQueue.main.async { [weak self] in self?.terminateIfWorkStopped() } } }
             toolSetupWindow=makeWindow(title:"Set up tools",size:NSSize(width:646,height:690),view:ToolSetupView(model:model,onDone:{ [weak self] in
                 guard ExternalToolSetup.status.ready else{return}
-                UserDefaults.standard.set(true,forKey:"hasCompletedWelcome");self?.toolSetupWindow?.close()
+                self?.toolSetupWindow?.close()
             }))
         }
         toolSetupWindow?.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
@@ -309,16 +304,20 @@ struct SettingsRoot:View {
         if welcome == nil {
             let panel=ToolPanel(contentRect:NSRect(x:0,y:0,width:760,height:520),styleMask:[.borderless,.closable],backing:.buffered,defer:false)
             panel.title="Welcome to Nar";panel.isReleasedWhenClosed=false;panel.isOpaque=false;panel.backgroundColor = .clear;panel.hasShadow=true;panel.hidesOnDeactivate=false
-            let view=WelcomeView(onDone:{ [weak self] in self?.finishWelcome() },onClose:{ [weak self] in self?.finishWelcome() },onMinimize:{ [weak self] in self?.welcome?.orderOut(nil) })
-            panel.onPerformClose={ [weak self] in self?.finishWelcome() }
+            let view=WelcomeView(onDone:{ [weak self] in self?.finishWelcome(openSettings:true) },
+                                onClose:{ [weak self] in self?.finishWelcome(openSettings:false) })
+            panel.onPerformClose={ [weak self] in self?.finishWelcome(openSettings:false) }
             panel.contentView=NSHostingView(rootView:view.narLanguage());panel.center();welcome=panel
         }
         welcome?.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
     }
-    private func finishWelcome() {
+    private func finishWelcome(openSettings:Bool) {
         welcome?.close();welcome=nil
-        if ExternalToolSetup.status.ready { UserDefaults.standard.set(true,forKey:"hasCompletedWelcome") }
-        if !ExternalToolSetup.status.ready { showToolSetup() }
+        UserDefaults.standard.set(true,forKey:"hasCompletedWelcome")
+        if openSettings || !ExternalToolSetup.status.ready {
+            state.settingsSection = ExternalToolSetup.status.ready ? .general : .tools
+            showSettings()
+        }
     }
     @objc func quit() { NSApp.terminate(nil) }
     func showProgress() {
@@ -356,7 +355,7 @@ struct SettingsRoot:View {
         // Never terminate a conversion before it has committed its results.
         if state.working || toolSetupWorking { NarQuit.allowed=false;return .terminateCancel }
         // Quit from the Dock or ⌘Q closes Nar's windows; Nar keeps running for the wheel.
-        // Only Settings › Quit Nar, a logout or shutdown, a signal, or a self-test really quits.
+        // Only About › Quit Nar, a logout or shutdown, a signal, or a self-test really quits.
         if NarQuit.allowed || NarQuit.systemIsQuitting || NarQuit.selfTest { return .terminateNow }
         closeAllWindows();return .terminateCancel
     }
@@ -418,7 +417,7 @@ final class ToolPanel:NSPanel {
 
 /// Whether a quit request really ends Nar. See AppDelegate.applicationShouldTerminate.
 @MainActor enum NarQuit {
-    /// Set by Settings › Quit Nar (and the SIGTERM handler) right before it quits.
+    /// Set by About › Quit Nar (and the SIGTERM handler) right before it quits.
     static var allowed=false
     /// Self-test and audit runs end themselves with terminate.
     static let selfTest=CommandLine.arguments.dropFirst().contains { $0.hasPrefix("--") && $0 != "--background" }

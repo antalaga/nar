@@ -383,8 +383,42 @@ final class AIConnectionTests:XCTestCase {
         XCTAssertEqual(Array(pictures[0].prefix(2)),[0xff,0xd8])
         let context=await AIFileContextBuilder.build([file],budget:20_000,images:true)
         XCTAssertEqual(context.images.count,1)
-        XCTAssertTrue(context.text.contains("attached page 1 as picture"))
+        XCTAssertTrue(context.text.contains("attached page 1 of this PDF as picture"))
+        XCTAssertTrue(context.text.contains("Page size:"))
         let blind=await AIFileContextBuilder.build([file],budget:20_000,images:false)
         XCTAssertTrue(blind.images.isEmpty)
+    }
+
+    /// A plan keeps its numbers and labels in the drawing, not in the text layer: the model must get them as text.
+    func testPlanPDFsGiveTheNumbersDrawnInThePicture() async throws {
+        let image=NSImage(size:NSSize(width:842,height:595),flipped:false) { rect in
+            NSColor.white.setFill();rect.fill()
+            let attributes:[NSAttributedString.Key:Any]=[.font:NSFont.systemFont(ofSize:30),.foregroundColor:NSColor.black]
+            ("Cocina 7,14 m2" as NSString).draw(at:NSPoint(x:70,y:430),withAttributes:attributes)
+            ("Salon 16,99 m2" as NSString).draw(at:NSPoint(x:380,y:430),withAttributes:attributes)
+            ("Dormitorio 11,01 m2" as NSString).draw(at:NSPoint(x:380,y:270),withAttributes:attributes)
+            return true
+        }
+        let file=FileManager.default.temporaryDirectory.appendingPathComponent("nar-plan-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at:file) }
+        let document=PDFDocument();document.insert(try XCTUnwrap(PDFPage(image:image)),at:0)
+        XCTAssertTrue(document.write(to:file))
+        XCTAssertNil(AIFileText.pdfText(file),"the labels are drawn as shapes, so the text layer is empty")
+        let context=await AIFileContextBuilder.build([file],budget:20_000,images:true)
+        XCTAssertEqual(context.images.count,1)
+        XCTAssertTrue(context.text.contains("Cocina"),context.text)
+        XCTAssertTrue(context.text.contains("16"),context.text)
+        // A model without vision gets the same numbers, as text.
+        let blind=await AIFileContextBuilder.build([file],budget:20_000,images:false)
+        XCTAssertTrue(blind.images.isEmpty)
+        XCTAssertTrue(blind.text.contains("Cocina"),blind.text)
+    }
+
+    func testPictureTextDropsWhatTheTextLayerAlreadySays() {
+        let read="Baño\n≈5,0 m²\nCocina 7,14 m²\n10.93 m\n00"
+        let fresh=AIFileText.withoutRepeats(read,of: "Baño añadido. Medidas interiores estimadas: ≈5,0 m²")
+        XCTAssertEqual(fresh,"Cocina 7,14 m²\n10.93 m\n00")
+        XCTAssertFalse(AIFileText.isUseful("00"))
+        XCTAssertTrue(AIFileText.isUseful("5.92m"))
     }
 }

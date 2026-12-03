@@ -102,10 +102,11 @@ public enum AIFileContextBuilder {
                 if !entries.isEmpty { lines.append("Contains \(entries.count) items:\n"+clip(entries.prefix(400).joined(separator:"\n"),limit:limit)) }
                 else if let found=AIFileText.probe(url) { lines.append(found.title+(found.body.isEmpty ? "":"\n"+clip(found.body,limit:limit))) }
                 else { lines.append("Nar could not list what is inside this archive.") }
+            case .pdf:
+                pdf(url,name:name,lines:&lines,limit:limit)
             default:
                 if let text=AIFileText.text(url),!text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
                     lines.append("Content:\n"+clip(text,limit:limit))
-                    if category == .pdf { pdfPictures(url,name:name,lines:&lines,limit:limit) }
                 } else if let found=AIFileText.probe(url) {
                     lines.append(found.title+(found.body.isEmpty ? "":"\n"+clip(found.body,limit:limit)))
                 } else {
@@ -115,22 +116,41 @@ public enum AIFileContextBuilder {
             sections.append(lines.joined(separator:"\n"))
         }
 
-        /// Plans, drawings, slides and scans hold most of their content in pictures, not text.
-        /// A model that sees images gets the first pages as pictures; others get the text read from them.
-        mutating func pdfPictures(_ url:URL,name:String,lines:inout [String],limit:Int) {
-            guard AIFileText.pdfIsVisual(url) else { return }
-            if allowImages {
-                let room=min(4,maxImages-images.count)
-                guard room>0 else { notes.append("Nar attached only the first \(maxImages) pictures.");return }
-                let pages=AIFileText.pdfPagePictures(url,limit:room)
-                guard !pages.isEmpty else { return }
-                let first=images.count+1
-                for (index,data) in pages.enumerated() { images.append(AIImage(name:"\(name) page \(index+1)",data:data)) }
-                lines.append("Most of this PDF is drawing or picture, so Nar attached page\(pages.count == 1 ? " 1":"s 1–\(pages.count)") as picture\(pages.count == 1 ? "":"s") (image\(pages.count == 1 ? " \(first)":"s \(first)–\(images.count)")). Read the numbers and labels in them.")
-            } else {
-                let read=AIFileText.pdfPictureText(url,limit:3)
-                if !read.isEmpty { lines.append("Text Nar read from the page pictures:\n"+clip(read,limit:limit)) }
+        /// A PDF: its page count and page size, the text it stores, and the first pages as pictures.
+        /// Plans, drawings and scans store their numbers and labels as shapes, not as text, so Nar also
+        /// reads the page pictures here. The model then has the figures to work with, with or without vision.
+        mutating func pdf(_ url:URL,name:String,lines:inout [String],limit:Int) {
+            if PDFDocument(url:url)?.isLocked == true {
+                lines.append("This PDF is locked. Nar needs its password before it can read what is inside.")
+                return
             }
+            if let summary=AIFileText.pdfSummary(url) { lines.append(summary) }
+            let content=AIFileText.pdfText(url)?.trimmingCharacters(in:.whitespacesAndNewlines) ?? ""
+            if !content.isEmpty { lines.append("Content:\n"+clip(content,limit:limit)) }
+            var added=false
+            let room=allowImages ? min(4,maxImages-images.count):0
+            if AIFileText.pdfIsVisual(url) {
+                // The page is drawn once: as a picture for the model, and as the source of the text read from it.
+                let pages=AIFileText.pdfPageImages(url,limit:max(room,3))
+                if room>0 {
+                    let pictures=pages.prefix(room).compactMap(AIFileText.jpeg)
+                    if !pictures.isEmpty {
+                        let first=images.count+1
+                        for (index,data) in pictures.enumerated() { images.append(AIImage(name:"\(name) page \(index+1)",data:data)) }
+                        lines.append("Nar attached page\(pictures.count == 1 ? " 1":"s 1–\(pictures.count)") of this PDF as picture\(pictures.count == 1 ? "":"s") (image\(pictures.count == 1 ? " \(first)":"s \(first)–\(images.count)")).")
+                        added=true
+                    }
+                } else if allowImages {
+                    notes.append("Nar attached only the first \(maxImages) pictures.")
+                }
+                let read=AIFileText.pictureText(pages.prefix(3))
+                let fresh=AIFileText.withoutRepeats(read,of:lines.joined(separator:"\n"))
+                if !fresh.isEmpty {
+                    lines.append("Text Nar read from the page pictures. This is where a drawing keeps its numbers and labels:\n"+clip(fresh,limit:limit))
+                    added=true
+                }
+            }
+            if !added,content.isEmpty { lines.append(AIFileText.unreadableNote(url)) }
         }
 
         mutating func folder(_ url:URL,limit:Int) async {
@@ -246,20 +266,31 @@ enum AIFileText {
         return String(data:head,encoding:.utf8) != nil
     }
 
-    /// PDF text; a scanned PDF without a text layer is read with on-device text recognition (first five pages).
+    /// PDF text; a scanned PDF without a text layer is read from its page pictures by `pictureText`.
     static func pdfText(_ url:URL) -> String? {
         guard let document=PDFDocument(url:url),!document.isLocked else { return nil }
-        var text="Pages: \(document.pageCount)\n"
-        let layer=document.string ?? ""
-        if layer.trimmingCharacters(in:.whitespacesAndNewlines).count>20 { return text+layer }
-        for index in 0..<min(5,document.pageCount) {
-            guard let page=document.page(at:index) else { continue }
-            let box=page.bounds(for:.cropBox),scale=min(2.5,2_400/max(box.width,box.height,1))
-            let image=page.thumbnail(of:NSSize(width:box.width*scale,height:box.height*scale),for:.cropBox)
-            guard let cg=image.cgImage(forProposedRect:nil,context:nil,hints:nil),let read=try? TextReaderEngine.readImage(cg,name:url.lastPathComponent,page:index+1,accurate:false) else { continue }
-            text+="\n[Page \(index+1), read from the scan]\n"+read.text
+        let layer=(document.string ?? "").trimmingCharacters(in:.whitespacesAndNewlines)
+        return layer.isEmpty ? nil:layer
+    }
+
+    /// "Pages: 1 · Page size: 29.7 × 21.0 cm, A4 landscape", so a question about the size of the paper gets an answer.
+    static func pdfSummary(_ url:URL) -> String? {
+        guard let document=PDFDocument(url:url),!document.isLocked,document.pageCount>0 else { return nil }
+        var parts=["Pages: \(document.pageCount)"]
+        if let page=document.page(at:0) {
+            let box=page.bounds(for:.cropBox)
+            if box.width>0,box.height>0 {
+                func cm(_ points:CGFloat) -> String { String(format:"%.1f",points/72*2.54) }
+                var name=""
+                for (label,width,height) in [("A4",595.0,842.0),("A3",842.0,1191.0),("A5",420.0,595.0),("Letter",612.0,792.0),("Legal",612.0,1008.0),("Tabloid",792.0,1224.0)] {
+                    if abs(min(box.width,box.height)-min(width,height))<12,abs(max(box.width,box.height)-max(width,height))<12 {
+                        name=", \(label) \(box.width>box.height ? "landscape":"portrait")"
+                    }
+                }
+                parts.append("Page size: \(cm(box.width)) × \(cm(box.height)) cm"+name)
+            }
         }
-        return text
+        return parts.joined(separator:" · ")
     }
 
     /// Little text per page: a plan, drawing, slide deck or scan.
@@ -270,12 +301,12 @@ enum AIFileText {
         return characters/pages<1_500
     }
 
-    /// The first pages as JPEGs of at most 1568 pixels on the long side, on white.
-    static func pdfPagePictures(_ url:URL,limit:Int) -> [Data] {
+    /// The first pages drawn on white, at most `maxSide` pixels on the long side.
+    static func pdfPageImages(_ url:URL,limit:Int,maxSide:CGFloat=1_568) -> [CGImage] {
         guard let document=PDFDocument(url:url),!document.isLocked else { return [] }
         return (0..<min(limit,document.pageCount)).compactMap { index in
             guard let page=document.page(at:index) else { return nil }
-            let box=page.bounds(for:.cropBox),scale=1_568/max(box.width,box.height,1)
+            let box=page.bounds(for:.cropBox),scale=maxSide/max(box.width,box.height,1)
             let size=CGSize(width:max(1,(box.width*scale).rounded()),height:max(1,(box.height*scale).rounded()))
             guard let context=CGContext(data:nil,width:Int(size.width),height:Int(size.height),bitsPerComponent:8,bytesPerRow:0,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
             context.setFillColor(CGColor(gray:1,alpha:1));context.fill(CGRect(origin:.zero,size:size))
@@ -283,26 +314,53 @@ enum AIFileText {
             context.scaleBy(x:scale,y:scale)
             context.translateBy(x:-box.minX,y:-box.minY)
             page.draw(with:.cropBox,to:context)
-            guard let image=context.makeImage() else { return nil }
-            let data=NSMutableData()
-            guard let destination=CGImageDestinationCreateWithData(data,UTType.jpeg.identifier as CFString,1,nil) else { return nil }
-            CGImageDestinationAddImage(destination,image,[kCGImageDestinationLossyCompressionQuality:0.85] as CFDictionary)
-            return CGImageDestinationFinalize(destination) ? data as Data:nil
+            return context.makeImage()
         }
     }
 
-    /// Text read (OCR) from the first page pictures, for models that cannot see images.
-    static func pdfPictureText(_ url:URL,limit:Int) -> String {
-        guard let document=PDFDocument(url:url),!document.isLocked else { return "" }
-        var text=""
-        for index in 0..<min(limit,document.pageCount) {
-            guard let page=document.page(at:index) else { continue }
-            let box=page.bounds(for:.cropBox),scale=min(2.5,2_400/max(box.width,box.height,1))
-            let image=page.thumbnail(of:NSSize(width:box.width*scale,height:box.height*scale),for:.cropBox)
-            guard let cg=image.cgImage(forProposedRect:nil,context:nil,hints:nil),let read=try? TextReaderEngine.readImage(cg,name:url.lastPathComponent,page:index+1,accurate:true) else { continue }
-            if !read.text.isEmpty { text+="[Page \(index+1)]\n"+read.text+"\n" }
+    /// The first pages as JPEGs of at most 1568 pixels on the long side, on white.
+    static func pdfPagePictures(_ url:URL,limit:Int) -> [Data] {
+        pdfPageImages(url,limit:limit).compactMap(jpeg)
+    }
+
+    /// A JPEG of at most 1568 pixels on the long side, on white.
+    static func jpeg(_ image:CGImage) -> Data? {
+        let data=NSMutableData()
+        guard let destination=CGImageDestinationCreateWithData(data,UTType.jpeg.identifier as CFString,1,nil) else { return nil }
+        CGImageDestinationAddImage(destination,image,[kCGImageDestinationLossyCompressionQuality:0.85] as CFDictionary)
+        return CGImageDestinationFinalize(destination) ? data as Data:nil
+    }
+
+    /// Text read (on this Mac) from page pictures: the numbers and labels of a plan, drawing, slide or
+    /// scan. These are drawn as shapes, so the text layer of the PDF does not hold them.
+    static func pictureText(_ images:ArraySlice<CGImage>) -> String {
+        var lines:[String]=[],seen:Set<String>=[]
+        for (index,image) in images.enumerated() {
+            guard let read=try? TextReaderEngine.readImage(image,name:"page",page:index+1,accurate:true) else { continue }
+            for line in read.text.split(separator:"\n").map({ $0.trimmingCharacters(in:.whitespaces) }) where isUseful(line) && seen.insert(normalized(line)).inserted {
+                lines.append(line)
+            }
         }
-        return text
+        return lines.joined(separator:"\n")
+    }
+
+    /// Short lines of only punctuation or a digit or two are noise from the drawing.
+    static func isUseful(_ line:String) -> Bool { line.count>=3 && line.contains { $0.isLetter || $0.isNumber } }
+
+    /// The lines of `text` that `known` does not already say: a text layer and the pictures of the same
+    /// page often repeat each other, and the model needs each fact once.
+    static func withoutRepeats(_ text:String,of known:String) -> String {
+        let haystack=normalized(known)
+        var seen:Set<String>=[]
+        return text.split(separator:"\n").map { $0.trimmingCharacters(in:.whitespaces) }.filter { line in
+            let key=normalized(line)
+            guard !key.isEmpty,!haystack.contains(key) else { return false }
+            return seen.insert(key).inserted
+        }.joined(separator:"\n")
+    }
+
+    static func normalized(_ text:String) -> String {
+        text.lowercased().replacingOccurrences(of:#"\s+"#,with:" ",options:.regularExpression).trimmingCharacters(in:.whitespaces)
     }
 
     static func pixelSize(_ url:URL) -> (width:Int,height:Int)? {

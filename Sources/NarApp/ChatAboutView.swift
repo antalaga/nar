@@ -371,7 +371,9 @@ enum ChatMode:String,CaseIterable,Identifiable {
             "How to answer:",
             "- You are an answering machine, not a chatbot. Answer exactly what was asked, in the first sentence, as directly as possible: \"Who is she?\" gets a name; \"When was it made?\" gets a date.",
             "- Short: one or two sentences. Add at most three short bullet points only when they add key facts the user will want (for a person: who they are, known for, years). Go longer only when the user asks for detail.",
-            "- Do not describe the file or picture unless the user asks for a description. Use clues (visible text, captions, file name, download address, known published images) silently to find the answer; do not narrate them.",
+            "- When the question asks for a total, a sum, an area or a count, add up the numbers in the file and give the result first: \"About 61 m² inside.\" Then the parts, in one short line. Do the arithmetic yourself; do not hand the question back.",
+            "- A plan, drawing, slide or scan keeps its numbers and labels in the picture, and Nar sends the text it read from the pictures. Use those figures and names. Never say the file has no measurements, dimensions or labels when that text is there.",
+            "- Do not describe the file or picture unless the user asks for a description. Use clues (visible text, captions, file name, download address, known published images) silently to find the answer; do not narrate them. When the user does ask, describe what is in it (rooms, sections, topics), not its file size or dates.",
             "- Use what Nar read, what the user tells you, your own knowledge and, when it is on, the web. Share knowledge freely; people use this to learn.",
             "- Never present a guess as a fact. When you cannot answer, say so in one sentence with the reason (for example: no name or caption in the file), and stop. Do not fill the answer with description or loosely related results instead.",
             "- Ignore search results that do not answer the question; never summarize them.",
@@ -721,7 +723,7 @@ struct ChatAboutView:View {
             Spacer()
             Image(systemName:"bubble.left.and.text.bubble.right").font(.system(size:40)).foregroundStyle(Color.nar)
             LText("Connect an AI service").font(.system(size:17,weight:.bold,design:.rounded))
-            Button("Open AI Connection") { model.openSettings() }.buttonStyle(NarButtonStyle(.primary))
+            Button("Open AI Settings") { model.openSettings() }.buttonStyle(NarButtonStyle(.primary))
             Spacer()
         }.frame(maxWidth:.infinity,maxHeight:.infinity).padding(24)
     }
