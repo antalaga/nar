@@ -295,14 +295,21 @@ private struct ModelPicker:View {
     private var shown:[AIModel] {
         let query=search.trimmingCharacters(in:.whitespaces)
         var list=models.filter { model in
-            (query.isEmpty || model.name.localizedCaseInsensitiveContains(query) || model.id.localizedCaseInsensitiveContains(query))
-                && (!freeOnly || model.isFree) && (!visionOnly || model.vision)
+            if !query.isEmpty,!model.name.localizedCaseInsensitiveContains(query),!model.id.localizedCaseInsensitiveContains(query) { return false }
+            if freeOnly,!model.isFree { return false }
+            if visionOnly,!model.vision { return false }
+            return true
         }
         switch sort {
         case .recommended:
             for id in [recommended?.id,chosen].compactMap({ $0 }) { if let index=list.firstIndex(where:{ $0.id == id }) { list.insert(list.remove(at:index),at:0) } }
         case .name:list.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        case .price:list.sort { ($0.inputPrice ?? .infinity)+($0.outputPrice ?? 0) < ($1.inputPrice ?? .infinity)+($1.outputPrice ?? 0) }
+        case .price:
+            list.sort { left,right in
+                let leftPrice=(left.inputPrice ?? .infinity)+(left.outputPrice ?? 0)
+                let rightPrice=(right.inputPrice ?? .infinity)+(right.outputPrice ?? 0)
+                return leftPrice<rightPrice
+            }
         case .context:list.sort { ($0.contextLength ?? 0) > ($1.contextLength ?? 0) }
         case .newest:list.sort { ($0.created ?? .distantPast) > ($1.created ?? .distantPast) }
         }
