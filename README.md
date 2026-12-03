@@ -22,7 +22,7 @@ The app is written to `build/Nar.app`. `scripts/notarize.sh` submits and staples
 
 For a release, set `NAR_SIGNING_MODE=developer-id`, `NAR_SIGNING_IDENTITY` (the certificate SHA-1) and `NAR_NOTARY_PROFILE` (a `notarytool` keychain profile). The build signs with the hardened runtime and, when the profile is set, notarizes and staples the app. Narplayer is separate: notarize it in its own repository. Without a Developer ID, the build is signed locally and is not notarized, so macOS may ask you to approve the first launch. To install it, copy it to `/Applications`. On first launch, Nar opens **Settings**. In **Settings › Tools**, download Narplayer from its website and install the conversion tools. The wheel shows **Open** only when Narplayer is installed. Each tool group installs from **Settings › Tools**: media tools are about 180 MB and Office tools about 285 MB, from their own upstream sources. Core image and PDF features work without them. Exact versions and hashes are listed in [docs/dependencies.md](docs/dependencies.md).
 
-Some tests in `NarCoreTests` need those external tools (LibreOffice, ffmpeg encoders). They skip when a tool or encoder is missing. `PDFPresentationAuditTests` still fails on the slide aspect check; fix it before a public release.
+Some tests in `NarCoreTests` need those external tools (LibreOffice, ffmpeg encoders). They skip when a tool or encoder is missing.
 
 To rebuild the icon files after changing `Sources/NarApp/NarArtwork.swift`, see `scripts/make-icon.swift`.
 

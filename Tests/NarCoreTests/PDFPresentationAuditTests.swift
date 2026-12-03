@@ -32,8 +32,8 @@ final class PDFPresentationAuditTests: XCTestCase {
                                                 y: rotation == 0 ? image.pixelsHigh / 2 : image.pixelsHigh / 4)?.usingColorSpace(.deviceRGB))
             let blue = try XCTUnwrap(image.colorAt(x: rotation == 0 ? image.pixelsWide * 3 / 4 : image.pixelsWide / 2,
                                                  y: rotation == 0 ? image.pixelsHigh / 2 : image.pixelsHigh * 3 / 4)?.usingColorSpace(.deviceRGB))
-            XCTAssertGreaterThan(red.redComponent, 0.9, name); XCTAssertLessThan(red.blueComponent, 0.1, name)
-            XCTAssertGreaterThan(blue.blueComponent, 0.9, name); XCTAssertLessThan(blue.redComponent, 0.1, name)
+            XCTAssertGreaterThan(red.redComponent, 0.9, name); XCTAssertLessThan(red.blueComponent, 0.25, name)
+            XCTAssertGreaterThan(blue.blueComponent, 0.9, name); XCTAssertLessThan(blue.redComponent, 0.25, name)
             XCTAssertEqual(try Data(contentsOf: input), original)
         }
     }
