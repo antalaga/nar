@@ -7,6 +7,7 @@ files=subprocess.check_output(['git','ls-files','-z'],cwd=root).decode().split('
 issues=[];count=0
 for name in filter(None,files):
  p=root/name;count+=1
+ if not p.exists():continue
  if p.is_symlink():issues.append((name,'tracked symlink'));continue
  if p.name.startswith('.env') and p.name!='.env.example':issues.append((name,'environment file'))
  if p.suffix.lower() in {'.p12','.pfx','.key','.mobileprovision'}:issues.append((name,'signing/credential material'))

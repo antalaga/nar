@@ -6,8 +6,11 @@ import ServiceManagement
 import ApplicationServices
 
 struct SettingsView:View {
+    let state:AppState
     @Binding var section:SettingsSection
+    @ObservedObject private var toolSetup:ToolSetupModel
     @State private var selectedFormat=FormatPreferenceItem.generalID
+    @State private var showsLicenses=false
     @State private var formatSearch=""
     @ObservedObject private var preferences=FormatPreferences.shared
     @AppStorage("enabled") private var enabled=true
@@ -27,8 +30,9 @@ struct SettingsView:View {
     @AppStorage("appAppearance") private var appAppearance="system"
     @AppStorage("windowManagementEnabled") private var windowManagementEnabled=false
     @State private var windowAccessibility=AXIsProcessTrusted()
-    @State private var toolStatus=ExternalToolSetup.status
-    init(section:Binding<SettingsSection>) {
+    init(state:AppState,section:Binding<SettingsSection>) {
+        self.state=state
+        _toolSetup=ObservedObject(wrappedValue:state.toolSetup)
         _section=section
     }
     var body:some View {
@@ -47,8 +51,10 @@ struct SettingsView:View {
             .frame(maxWidth:.infinity,maxHeight:.infinity).id(section).transition(.opacity)
         }.id(accent).background(NarPalette.canvas).tint(.nar)
         .buttonStyle(NarButtonStyle()).toggleStyle(.switch).groupBoxStyle(NarGroupBoxStyle()).narAnimation(value:section)
-        .onAppear { readLaunchStatus();toolStatus=ExternalToolSetup.status;if terminalApplication == "com.termius-dmg.mac" { terminalApplication="com.apple.Terminal" } }
-        .onReceive(NotificationCenter.default.publisher(for:.toolSetupChanged)) { _ in toolStatus=ExternalToolSetup.status }
+        .onAppear { readLaunchStatus();toolSetup.refresh();if terminalApplication == "com.termius-dmg.mac" { terminalApplication="com.apple.Terminal" } }
+        .onReceive(NotificationCenter.default.publisher(for:.toolSetupChanged)) { _ in toolSetup.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in toolSetup.refresh() }
+        .onChange(of:section) { if $0 == .tools { toolSetup.refresh() } }
         .onChange(of:feedback) { UserDefaults.standard.set($0,forKey:"sound") }
         .onChange(of:appAppearance) { NarAppearance.apply($0) }
     }
@@ -67,7 +73,7 @@ struct SettingsView:View {
 
     private var general:some View {
         ScrollView { VStack(alignment:.leading,spacing:20) {
-            NarPageHeading(title:"General",subtitle:"How Nar looks, starts and behaves.").padding(.bottom,4)
+            NarPageHeading(title:"General").padding(.bottom,4)
             GroupBox("Appearance") {
                 VStack(spacing:16) {
                     HStack { Text("Theme");Spacer();Picker("Theme",selection:$appAppearance) { Text("System").tag("system");Text("Light").tag("light");Text("Dark").tag("dark") }.labelsHidden().pickerStyle(.segmented).frame(width:230) }
@@ -98,12 +104,7 @@ struct SettingsView:View {
             GroupBox("Behavior") {
                 VStack(alignment:.leading,spacing:14) {
                     switchRow("Show new files in Finder",$reveal)
-                    HStack(spacing:12) {
-                        LText("Sounds and trackpad taps")
-                        Spacer()
-                        Button("Try it") { _ = WheelFeedback.shared.testPreview() }.buttonStyle(NarButtonStyle(.quiet,compact:true)).disabled(!feedback)
-                        Toggle("Sounds and trackpad taps",isOn:$feedback).labelsHidden()
-                    }
+                    switchRow("Sounds and trackpad taps",$feedback)
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
             }
         }.padding(26).frame(maxWidth:680) }.frame(maxWidth:.infinity)
@@ -114,7 +115,7 @@ struct SettingsView:View {
     /// Everything Nar does outside its window: the drag wheel and window dragging.
     private var wheel:some View {
         ScrollView { VStack(alignment:.leading,spacing:20) {
-            NarPageHeading(title:"Wheel",subtitle:"What the wheel shows, and how a drag opens it.").padding(.bottom,4)
+            NarPageHeading(title:"Wheel").padding(.bottom,4)
             GroupBox {
                 switchRow("Use the drag wheel",$enabled)
                     .frame(maxWidth:.infinity,alignment:.leading).padding(10)
@@ -125,7 +126,6 @@ struct SettingsView:View {
                         LText(wheel.title);Spacer()
                         Picker(LocalizedStringKey(wheel.title),selection:shortcut(wheel)) { ForEach(ModifierPreferences.available(for:wheel)) { chord in Text("\(chord.symbols)  \(chord.title)").tag(chord.rawValue) } }.labelsHidden().frame(maxWidth:240)
                     } }
-                    LText("While you drag files in Finder, hold the key for the wheel you want.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
             }
             GroupBox("Menu order when you scroll") {
@@ -156,8 +156,6 @@ struct SettingsView:View {
                 VStack(alignment:.leading,spacing:13) {
                     switchRow("Arrange windows while dragging",$windowManagementEnabled)
                     if windowManagementEnabled {
-                        LText("While you drag a window, hold ⇧ or ⌘ or scroll. Then drop the window on a layout.")
-                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                         if !windowAccessibility {
                             HStack {
                                 LText("Nar needs \(WindowManagementController.permissionName) permission to move windows.").font(.caption).foregroundStyle(.secondary)
@@ -165,8 +163,6 @@ struct SettingsView:View {
                                 Button("Allow…") { WindowManagementController.requestAccess() }.buttonStyle(NarButtonStyle(.quiet,compact:true))
                             }
                         } else { Label(L10n.text("Permission given"),systemImage:"checkmark.circle").font(.caption).foregroundStyle(.secondary) }
-                    } else {
-                        LText("Off. Nar does not ask for permission unless you turn this on.").font(.caption).foregroundStyle(.secondary)
                     }
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
             }
@@ -178,16 +174,31 @@ struct SettingsView:View {
 
     private var tools:some View {
         ScrollView { VStack(alignment:.leading,spacing:20) {
-            NarPageHeading(title:"Tools",subtitle:"What Nar installs, and which apps it opens.").padding(.bottom,4)
+            NarPageHeading(title:"Tools").padding(.bottom,4)
             GroupBox("Conversion tools") {
                 VStack(alignment:.leading,spacing:14) {
-                    toolRow("Media tools","Audio, video, previews and downloads from the web.",toolStatus.mediaReady)
+                    toolRow("Media tools",toolSetup.status.mediaReady) {
+                        Button("Install") { toolSetup.install(.media) }.disabled(toolSetup.working)
+                    }
                     Divider()
-                    toolRow("Office tools","Word, Excel, PowerPoint and Pages documents.",toolStatus.officeReady)
-                    HStack(spacing:12) {
-                        LText("Nar also uses tools already on this Mac.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-                        Spacer()
-                        Button(L10n.text(toolStatus.ready ? "Manage tools…":"Set up tools…")) { NotificationCenter.default.post(name:.showToolSetup,object:nil) }
+                    toolRow("Office tools",toolSetup.status.officeReady) {
+                        Button("Install") { toolSetup.install(.office) }.disabled(toolSetup.working)
+                    }
+                    if toolSetup.status.mediaReady,!toolSetup.working {
+                        HStack {
+                            Spacer()
+                            Button("Update yt-dlp…") { toolSetup.updateYtDlp() }.buttonStyle(NarButtonStyle(.quiet,compact:true))
+                        }
+                    }
+                    if toolSetup.working {
+                        VStack(alignment:.leading,spacing:8) {
+                            LText(toolSetup.message).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                            if let value=toolSetup.fraction { ProgressView(value:value) }
+                            else { ProgressView().controlSize(.small) }
+                            Button("Cancel") { toolSetup.cancel() }.buttonStyle(NarButtonStyle(.quiet,compact:true))
+                        }.frame(maxWidth:.infinity,alignment:.leading)
+                    } else if let problem=toolSetup.problem {
+                        Text(verbatim:problem).font(.caption).foregroundStyle(.orange).fixedSize(horizontal:false,vertical:true)
                     }
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
             }
@@ -206,29 +217,22 @@ struct SettingsView:View {
                             Text("Other app…").tag("choose")
                         }.labelsHidden().frame(maxWidth:240)
                     }
-                    if let app=DefaultApps.url(terminalApplication),!DefaultApps.opensFolders(terminalApplication,at:app) {
-                        LText("\(DefaultApps.name(terminalApplication)) opens in your home folder. Nar copies the folder's path, so you can paste it.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-                    }
                     HStack(spacing:12) {
                         LText("Show photo places in");Spacer()
                         Picker("Show photo places in",selection:$mapsApplication) { ForEach(DefaultApps.Maps.allCases,id:\.rawValue) { LText($0.title).tag($0.rawValue) } }.labelsHidden().frame(maxWidth:240)
                     }
-                    LText("Nar opens these apps from the wheel's file actions.").font(.caption).foregroundStyle(.secondary)
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
             }
-            Link("Versions and licenses",destination:URL(string:"https://github.com/antalaga/nar/blob/nar-custom/docs/dependencies.md")!).font(.callout)
         }.padding(26).frame(maxWidth:680) }.frame(maxWidth:.infinity)
     }
-    private func toolRow(_ title:String,_ detail:String,_ ready:Bool)->some View {
-        HStack(alignment:.top,spacing:12) {
+    private func toolRow<Content:View>(_ title:String,_ ready:Bool,@ViewBuilder action:()->Content)->some View {
+        HStack(spacing:12) {
             Image(systemName:ready ? "checkmark.circle.fill":"circle.dashed")
-                .font(.system(size:14)).foregroundStyle(ready ? NarPalette.forest:.secondary).padding(.top,1)
-            VStack(alignment:.leading,spacing:3) {
-                LText(title).font(.system(size:13,weight:.medium))
-                LText(detail).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-            }
+                .font(.system(size:14)).foregroundStyle(ready ? NarPalette.forest:.secondary)
+            LText(title).font(.system(size:13,weight:.medium))
             Spacer(minLength:8)
-            Text(L10n.text(ready ? "Installed":"Not installed")).font(.system(size:11,weight:.medium)).foregroundStyle(ready ? NarPalette.forest:.secondary)
+            if ready { Text(L10n.text("Installed")).font(.system(size:11,weight:.medium)).foregroundStyle(NarPalette.forest) }
+            else { action() }
         }
     }
 
@@ -238,20 +242,23 @@ struct SettingsView:View {
         ScrollView { VStack(spacing:22) {
             AboutSettingsView()
             HStack(spacing:18) {
-                Link("Report an issue",destination:URL(string:"https://github.com/antalaga/nar/issues")!)
-                Link("Source code",destination:URL(string:"https://github.com/antalaga/nar")!)
-                Link("Versions and licenses",destination:URL(string:"https://github.com/antalaga/nar/blob/nar-custom/docs/dependencies.md")!)
+                Button("Report an issue") { NSWorkspace.shared.open(URL(string:"https://github.com/antalaga/nar/issues")!) }.buttonStyle(NarButtonStyle(.quiet,compact:true))
+                Button("Source code") { NSWorkspace.shared.open(URL(string:"https://github.com/antalaga/nar")!) }.buttonStyle(NarButtonStyle(.quiet,compact:true))
+                Button("Versions and licenses") { showsLicenses=true }.buttonStyle(NarButtonStyle(.quiet,compact:true))
+                Button("Copy Diagnostics") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(Diagnostics.text,forType:.string)
+                }.buttonStyle(NarButtonStyle(.quiet,compact:true))
             }.font(.callout)
-            Button("Show the welcome tour") { NotificationCenter.default.post(name:.showWelcome,object:nil) }.buttonStyle(NarButtonStyle(.quiet,compact:true))
             Divider().frame(width:220)
             Button("Quit Nar") { NarQuit.quit() }.buttonStyle(NarButtonStyle(.secondary))
-            Text("Nar runs in the background. Open it again from Applications to show this window.").font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }.padding(26).frame(maxWidth:680) }.frame(maxWidth:.infinity)
+        .sheet(isPresented:$showsLicenses) { LicensesView() }
     }
     /// Defaults for each file type Nar saves: the quality and options it uses every time you convert to it.
     private var formats:some View {
         VStack(alignment:.leading,spacing:0) {
-            NarPageHeading(title:"Formats",subtitle:"How Nar saves files when it converts them.")
+            NarPageHeading(title:"Formats")
                 .padding(.horizontal,26).padding(.top,6).padding(.bottom,16)
             HStack(spacing:0) {
                 VStack(spacing:0) {
@@ -362,9 +369,8 @@ private struct RenamePatternEditor:View {
                 LText("Example:").font(.caption).foregroundStyle(.secondary)
                 if let name=NamePattern.render(pattern,time:Self.sample,name:"IMG_1234") {
                     Text(verbatim:"IMG_1234.jpg  →  \(name).jpg").font(.system(size:11,design:.monospaced))
-                } else { LText("The name keeps its old form.").font(.caption).foregroundStyle(.secondary) }
+                }
             }
-            if NamePattern.usesDate(pattern) { LText("Files without a date keep their name.").font(.caption).foregroundStyle(.secondary) }
         }.padding(.leading,2)
     }
 }
@@ -376,7 +382,6 @@ private struct GeneralFormatSettingsView:View {
         ScrollView { VStack(alignment:.leading,spacing:20) {
             VStack(alignment:.leading,spacing:6) {
                 LText("All formats").font(.system(size:20,weight:.bold,design:.rounded)).tracking(-0.4)
-                LText("Every format uses these, unless you change them on its own page.").font(.caption).foregroundStyle(.secondary)
             }
             GroupBox { VStack(alignment:.leading,spacing:18) {
                 HStack { LText("Converting").font(.headline);Spacer();Button("Reset") { preferences.restoreGeneralDefaults() }.controlSize(.small) }
@@ -446,7 +451,7 @@ private struct FormatSettingsDetail:View {
                     if ["docx","pages"].contains(format.id) { row("PDF layout") { Picker("PDF output layout",selection:profile(\.pdfOfficeLayout)) { Text("Editable paragraphs and tables").tag("editable");Text("Preserve original pages").tag("preservePages") }.labelsHidden() } }
                     if format.id=="epub" { row("PDF layout") { Picker("EPUB layout",selection:profile(\.epubLayout)) { Text("Reflowable text").tag("reflowable");Text("Preserve original pages").tag("fixed") }.labelsHidden() } }
                 }.padding(12) }
-            } else if !format.isInputOnly { LText("Nothing to set for this format.").foregroundStyle(.secondary).padding(.vertical,14) }
+            }
             Spacer(minLength:12)
         }.padding(14) }.id(format.id)
     }
@@ -472,7 +477,6 @@ private struct AboutSettingsView:View {
             NarMark(size:96,happy:true)
             Text("Nar").font(.system(size:32,weight:.bold,design:.rounded))
             Text("Version \(version)").foregroundStyle(.secondary)
-            Text("Convert, edit and download files.").multilineTextAlignment(.center).foregroundStyle(.secondary)
         }.padding(.top,30).frame(maxWidth:.infinity)
     }
 }

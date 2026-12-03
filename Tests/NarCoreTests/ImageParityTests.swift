@@ -293,6 +293,7 @@ final class ImageParityTests: XCTestCase {
     }
 
     func testWebPMetadataEditsPreserveEncodedImagePayload() throws {
+        try skipUnlessEncoder("libwebp")
         let folder=try OutputFiles.temporaryDirectory();defer { try? FileManager.default.removeItem(at:folder) }
         let input=folder.appendingPathComponent("source.webp");try ImageEngine.write(canvas(80,60),to:input)
         let original=try Data(contentsOf:input),originalImage=try ImageEngine.load(input)

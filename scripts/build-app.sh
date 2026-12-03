@@ -19,11 +19,13 @@ if [[ -f "$application/Contents/Info.plist" ]]; then
   if [[ "$existing_identifier" != "$expected_identifier" ]]; then print -u2 "Refusing to overwrite a different application at $application"; exit 1; fi
 fi
 mkdir -p "$application/Contents/MacOS" "$application/Contents/Resources/Tools"
-# A stale framework from an older build must not ship.
+# A stale framework or player from an older build must not ship.
 rm -rf "$application/Contents/Frameworks"
+rm -f "$application/Contents/Resources/Narplayer.zip"
 cp "$binary_dir/Nar" "$application/Contents/MacOS/Nar"
 if [[ "$configuration" == release ]]; then /usr/bin/strip -S "$application/Contents/MacOS/Nar"; fi
 cp Resources/Info.plist "$application/Contents/Info.plist"
+cp LICENSE NOTICE THIRD-PARTY-NOTICES.md "$application/Contents/Resources/"
 if [[ -d "$binary_dir/Nar_NarCore.bundle" ]]; then ditto "$binary_dir/Nar_NarCore.bundle" "$application/Contents/Resources/Nar_NarCore.bundle"; fi
 if [[ -n "${NAR_APP_VERSION:-}" ]]; then
   [[ "${NAR_APP_VERSION}" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || { print -u2 "NAR_APP_VERSION must contain one to three numeric components"; exit 1; }
@@ -99,19 +101,6 @@ ditto Resources/Sounds "$application/Contents/Resources/Sounds"
 cp Resources/PagesInterop.js "$application/Contents/Resources/PagesInterop.js"
 cp Resources/PDFLib.js Resources/PDFInterop.js "$application/Contents/Resources/"
 if [[ -f Resources/NarIcon.icns ]]; then cp Resources/NarIcon.icns "$application/Contents/Resources/NarIcon.icns"; fi
-# Narplayer (github.com/antalaga/narplayer) is Nar's media player, a separate app. Nar carries a zip of it
-# and installs it from the Welcome page or Set up tools. NARPLAYER_SOURCE is its checkout (default ../Narplayer).
-narplayer_source=${NARPLAYER_SOURCE:-"$PWD/../Narplayer"}
-rm -f "$application/Contents/Resources/Narplayer.zip"
-if [[ -x "$narplayer_source/scripts/build-app.sh" ]]; then
-  narplayer_stage=$(mktemp -d)
-  NARPLAYER_APP_OUTPUT="$narplayer_stage/Narplayer.app" "$narplayer_source/scripts/build-app.sh" "$configuration" >/dev/null
-  ditto -c -k --keepParent "$narplayer_stage/Narplayer.app" "$application/Contents/Resources/Narplayer.zip"
-  plutil -replace NarplayerBundledVersion -string "$(plutil -extract CFBundleVersion raw -o - "$narplayer_stage/Narplayer.app/Contents/Info.plist")" "$application/Contents/Info.plist"
-  rm -rf "$narplayer_stage"
-else
-  print -u2 "Narplayer was not found at $narplayer_source. Nar is built without it; set NARPLAYER_SOURCE to include it."
-fi
 if [[ "$nar_public_build" == false ]]; then
 codesign "${nar_signing_flags[@]}" "$application/Contents/Resources/Tools/ffmpeg"
 codesign "${nar_signing_flags[@]}" "$application/Contents/Resources/Tools/ffprobe"
@@ -121,5 +110,6 @@ fi
 codesign "${nar_signing_flags[@]}" "$application"
 codesign --verify --deep --strict "$application"
 nar_verify_signing_identity "$application"
+if [[ "$nar_signing_mode" == developer-id && -n "${NAR_NOTARY_PROFILE:-}" ]]; then scripts/notarize.sh "$application"; fi
 if [[ "$nar_signing_mode" != ad-hoc && "$nar_public_build" == false ]]; then python3 scripts/build-credential-broker.py --verify-app "$application"; fi
 print "$application"

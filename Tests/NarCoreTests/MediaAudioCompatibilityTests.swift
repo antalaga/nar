@@ -2,6 +2,7 @@ import XCTest
 @testable import NarCore
 
 final class MediaAudioCompatibilityTests: XCTestCase {
+    override func setUpWithError() throws { try skipUnlessEncoder("libvorbis") }
     func testMonoVorbisKeepsSampleRateAndContentWhenManagedBitrateIsUnsupported() throws {
         let directory = try OutputFiles.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

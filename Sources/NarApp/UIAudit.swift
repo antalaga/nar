@@ -4,9 +4,9 @@ import PDFKit
 import NarCore
 
 struct UIAuditOptions {
-    static let scenes=["download","settings.general","settings.wheel","settings.formats","settings.tools","settings.ai","settings.about","settings.ai-firecrawl","chat.setup","chat.conversation","wheel.pdf-multiple","editor.crop-image","editor.annotate-image","editor.frame-image"]
+    static let scenes=["download","settings.general","settings.wheel","settings.formats","settings.tools","settings.ai","settings.about","chat.setup","chat.conversation","wheel.pdf-multiple","editor.crop-image","editor.annotate-image","editor.frame-image"]
     var output:URL
-    static let supportedScenes=scenes+["pdf.password"]+photoScenes+videoScenes+["editor.audio","setup.tools","welcome.done","wheel.windows"]
+    static let supportedScenes=scenes+["pdf.password"]+photoScenes+videoScenes+["editor.audio","setup.tools","wheel.windows"]
     /// Review scenes for the photo tools; run them with --scenes.
     static let photoScenes=["editor.edit-image","editor.redact-image","editor.compress-image","editor.metadata-image","reader.text"]
     /// Review scenes for the video tools. They need ffmpeg to make the sample video.
@@ -166,13 +166,8 @@ struct UIAuditError:LocalizedError { let message:String;init(_ message:String){s
             print("CHAT_PASTE picture=\(picture) text=\(words) file=\(file) pending=\(model.pending.map(\.lastPathComponent))")
             view=AnyView(ChatAboutView(model:model));size=NSSize(width:620,height:1000)
         case "setup.tools":view=AnyView(ToolSetupView(model:ToolSetupModel()));size=NSSize(width:600,height:720)
-        case "welcome.done":view=AnyView(WelcomeView(onDone:{},onClose:{}));size=NSSize(width:760,height:520)
         case "download":view=AnyView(WebDownloadView(model:WebDownloadModel(state:state),state:state));size=NSSize(width:660,height:640)
-        case "settings.ai-firecrawl":
-            AIConnectionSettingsView.opensFirecrawl=true;state.settingsSection = .ai
-            view=AnyView(SettingsRoot(state:state));size=NSSize(width:700,height:590)
         case "settings.general","settings.wheel","settings.formats","settings.tools","settings.ai","settings.about":
-            AIConnectionSettingsView.opensFirecrawl=false
             state.settingsSection=scene=="settings.formats" ? .formats:scene=="settings.wheel" ? .wheel:scene=="settings.tools" ? .tools:scene=="settings.ai" ? .ai:scene=="settings.about" ? .about:.general
             view=AnyView(SettingsRoot(state:state));size=NSSize(width:700,height:590)
         case "editor.crop-image","editor.annotate-image","editor.frame-image":

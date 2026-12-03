@@ -27,7 +27,7 @@ Both audit commands accept these optional filters:
 --language en|tr|fr|both
 ```
 
-Unknown scenes/options, empty selections, repeated scenes and invalid themes/languages fail. No filter means the complete matrix: **14 scenes × 2 appearances = 28 captures**.
+Unknown scenes/options, empty selections, repeated scenes and invalid themes/languages fail. No filter means the complete matrix: **13 scenes × 2 appearances = 26 captures**.
 
 | Scene ID | Production surface |
 | --- | --- |

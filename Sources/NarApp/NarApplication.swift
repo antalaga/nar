@@ -88,29 +88,26 @@ enum NarApplication {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool { true }
 }
 
-extension Notification.Name { static let showWelcome=Notification.Name("NarShowWelcome") }
 /// Keeps the open Settings tab in app state so the window and the audit share it.
 struct SettingsRoot:View {
     @ObservedObject var state:AppState
-    var body:some View { SettingsView(section:$state.settingsSection) }
+    var body:some View { SettingsView(state:state,section:$state.settingsSection) }
 }
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     let state=AppState()
     private var updateObservations=Set<AnyCancellable>()
     var settings:NSWindow?
+    private var statusItem:NSStatusItem?
     var downloadWindow:NSWindow?
     private let progressToast=ProgressToastController()
     var toolSetupWorking=false
-    var toolSetupWindow:NSWindow?
     lazy var downloadModel=WebDownloadModel(state:state)
     private var downloadHotKey:EventHotKeyRef?
     private var downloadHotKeyHandler:EventHandlerRef?
     private let successToast=SuccessToastController()
-    var welcome:NSWindow?
     var monitor:DragMonitor!
     var wheel:WheelController!
     var windowManagement:WindowManagementController!
-    private var toolSetupModel:ToolSetupModel?
     private var terminationSignal:DispatchSourceSignal?
 
     func applicationWillFinishLaunching(_ notification:Notification) {
@@ -124,7 +121,7 @@ struct SettingsRoot:View {
     private func terminateAfterStoppingWork() {
         // A cancelled job stops its tools and removes its staging folder before it stops working.
         // The request stays pending meanwhile, and no new job or tool setup starts while it does.
-        if state.termination.request(working:state.working || toolSetupWorking,cancel:{ if state.working { state.token.cancel() };toolSetupModel?.cancel() }) { terminateIfWorkStopped() }
+        if state.termination.request(working:state.working || toolSetupWorking,cancel:{ if state.working { state.token.cancel() };state.toolSetup.cancel() }) { terminateIfWorkStopped() }
     }
     private func terminateIfWorkStopped() {
         guard state.termination.canTerminate(working:state.working || toolSetupWorking) else { return }
@@ -138,7 +135,7 @@ struct SettingsRoot:View {
         NarAppearance.apply()
         UserDefaults.standard.register(defaults:["enabled":true,"reveal":true,"sound":true,"convertKey":"shift","toolsKey":"command","actionsKey":"control","wheelScale":1.0,"windowManagementEnabled":false])
         // Settings left behind by removed switches would otherwise apply with no way to change them.
-        for key in ["reduceAnimations","hiddenStatusMenuItems","history"] { UserDefaults.standard.removeObject(forKey:key) }
+        for key in ["reduceAnimations","hiddenStatusMenuItems","history","hasCompletedWelcome"] { UserDefaults.standard.removeObject(forKey:key) }
         // The wheel color setting became the app color. Keep a color picked before.
         if UserDefaults.standard.string(forKey:NarAccent.key) == nil,let old=UserDefaults.standard.string(forKey:"wheelColor"),
            let hex=["nar":"#ED665E","ocean":"#4085ED","forest":"#3DA86B","violet":"#8F66E6","amber":"#F59E2E","graphite":"#6B7079"][old] {
@@ -154,6 +151,15 @@ struct SettingsRoot:View {
         let editItem=NSMenuItem(title:"Edit",action:nil,keyEquivalent:"");editItem.submenu=edit;mainMenu.addItem(editItem);NSApp.mainMenu=mainMenu
         let windowMenu=NSMenu(title:"Window");windowMenu.addItem(withTitle:"Close Window",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w");let windowItem=NSMenuItem(title:"Window",action:nil,keyEquivalent:"");windowItem.submenu=windowMenu;mainMenu.addItem(windowItem);NSApp.windowsMenu=windowMenu
         L10n.localize(mainMenu)
+        let status=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
+        status.button?.image=NarArtwork.menuIcon()
+        let statusMenu=NSMenu()
+        for (title,action) in [(L10n.text("Settings…"),#selector(showSettings)),(L10n.text("Check for Updates…"),#selector(showReleases)),(L10n.text("Quit Nar"),#selector(quit))] {
+            if title == L10n.text("Quit Nar") { statusMenu.addItem(.separator()) }
+            let item=NSMenuItem(title:title,action:action,keyEquivalent:"")
+            item.target=self;statusMenu.addItem(item)
+        }
+        status.menu=statusMenu;statusItem=status
         NotificationCenter.default.publisher(for:.narLanguageChanged).sink { _ in L10n.localize(NSApp.mainMenu);L10n.updateWindowTitles() }.store(in:&updateObservations)
         // The value is published before it is stored, so look again once the job has really stopped.
         state.$working.filter { !$0 }.receive(on:DispatchQueue.main).sink { [weak self] _ in self?.terminateIfWorkStopped() }.store(in:&updateObservations)
@@ -177,7 +183,6 @@ struct SettingsRoot:View {
             guard let self,working else { return }
             NSApp.dockTile.badgeLabel=self.state.progressIsDeterminate ? "\(Int((progress*100).rounded()))%":"…"
         }.store(in:&updateObservations)
-        NotificationCenter.default.publisher(for:.showToolSetup).sink { [weak self] _ in self?.showToolSetup() }.store(in:&updateObservations)
         wheel=WheelController(state:state)
         monitor=DragMonitor(onEnd:{ [weak self] in self?.wheel.endDrag() }) { [weak self] urls,mode,point in self?.wheel.show(inputs:urls,mode:mode,at:point) }
         windowManagement=WindowManagementController(fileWheelIsVisible:{ [weak self] in self?.wheel.panel?.isVisible == true })
@@ -188,7 +193,8 @@ struct SettingsRoot:View {
         state.onOpenWheel = { [weak self] in self?.wheel.show(inputs:self?.state.inputs ?? [],mode:.tools,at:NSEvent.mouseLocation,keyboard:true) }
         state.onWebDownload = { [weak self] url,mode in self?.showWebDownload(url,mode:mode) }
         registerDownloadShortcut()
-        NotificationCenter.default.publisher(for:.showWelcome).sink { [weak self] _ in self?.showWelcome() }.store(in:&updateObservations)
+        state.toolSetup.canStart={ [weak self] in self?.state.termination.allowsNewWork ?? true }
+        state.toolSetup.onWorkingChange={ [weak self] working in guard let self else{return};self.toolSetupWorking=working;if !working { DispatchQueue.main.async { [weak self] in self?.terminateIfWorkStopped() } } }
         state.onShowTool = { [weak self] tool in self?.showTool(tool) }
         state.onPlay = { [weak self] urls in Narplayer.open(urls) { self?.state.error=$0 } }
         state.onChat = { [weak self] urls in self?.showChat(urls) }
@@ -198,10 +204,7 @@ struct SettingsRoot:View {
         // macOS does not always flag a Login Item launch, so a start within minutes of boot counts as one too.
         let loginLaunch=(NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword:keyAELaunchedAsLogInItem)?.booleanValue ?? false) || ProcessInfo.processInfo.systemUptime<600
         silentLaunchDeadline=loginLaunch ? Date().addingTimeInterval(20):nil
-        if !loginLaunch,!CommandLine.arguments.contains("--background") {
-            if UserDefaults.standard.bool(forKey:"hasCompletedWelcome") { showSettings() } else { showWelcome() }
-        }
-        UserDefaults.standard.set(true,forKey:"hasOpened")
+        if !loginLaunch,!CommandLine.arguments.contains("--background") { showSettings() }
         // Self-test for the Settings window size: --settings-smoke OUT.txt
         if let index=CommandLine.arguments.firstIndex(of:"--settings-smoke"),index+1<CommandLine.arguments.count {
             let output=URL(fileURLWithPath:CommandLine.arguments[index+1])
@@ -257,18 +260,6 @@ struct SettingsRoot:View {
         settings?.contentMinSize=NSSize(width:680,height:560)
         settings?.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
     }
-    @objc func showToolSetup() {
-        if toolSetupWindow == nil {
-            let model=ToolSetupModel();toolSetupModel=model
-            model.canStart={ [weak self] in self?.state.termination.allowsNewWork ?? true }
-            model.onWorkingChange={ [weak self] working in guard let self else{return};self.toolSetupWorking=working;self.toolSetupWindow?.standardWindowButton(.closeButton)?.isEnabled = !working;if !working { DispatchQueue.main.async { [weak self] in self?.terminateIfWorkStopped() } } }
-            toolSetupWindow=makeWindow(title:"Set up tools",size:NSSize(width:646,height:690),view:ToolSetupView(model:model,onDone:{ [weak self] in
-                guard ExternalToolSetup.status.ready else{return}
-                self?.toolSetupWindow?.close()
-            }))
-        }
-        toolSetupWindow?.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
-    }
     @objc func showDownloadLink() { showWebDownload(WebLinkPayload.clipboardLink(),mode:.video) }
     func showWebDownload(_ url:URL?,mode:WebDownloadMode) {
         if downloadWindow == nil {
@@ -294,31 +285,14 @@ struct SettingsRoot:View {
         downloadModel.shortcutAvailable=state.webShortcutAvailable
     }
     func applicationWillTerminate(_ notification:Notification) {
+        if let statusItem { NSStatusBar.system.removeStatusItem(statusItem);self.statusItem=nil }
         windowManagement?.stop()
         // Previews and file inspection don't block quitting; their ffmpeg/ffprobe must not outlive Nar.
         ProcessRunner.terminateAll()
         if let downloadHotKey { UnregisterEventHotKey(downloadHotKey) }
         if let downloadHotKeyHandler { RemoveEventHandler(downloadHotKeyHandler) }
     }
-    @objc func showWelcome() {
-        if welcome == nil {
-            let panel=ToolPanel(contentRect:NSRect(x:0,y:0,width:760,height:520),styleMask:[.borderless,.closable],backing:.buffered,defer:false)
-            panel.title="Welcome to Nar";panel.isReleasedWhenClosed=false;panel.isOpaque=false;panel.backgroundColor = .clear;panel.hasShadow=true;panel.hidesOnDeactivate=false
-            let view=WelcomeView(onDone:{ [weak self] in self?.finishWelcome(openSettings:true) },
-                                onClose:{ [weak self] in self?.finishWelcome(openSettings:false) })
-            panel.onPerformClose={ [weak self] in self?.finishWelcome(openSettings:false) }
-            panel.contentView=NSHostingView(rootView:view.narLanguage());panel.center();welcome=panel
-        }
-        welcome?.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
-    }
-    private func finishWelcome(openSettings:Bool) {
-        welcome?.close();welcome=nil
-        UserDefaults.standard.set(true,forKey:"hasCompletedWelcome")
-        if openSettings || !ExternalToolSetup.status.ready {
-            state.settingsSection = ExternalToolSetup.status.ready ? .general : .tools
-            showSettings()
-        }
-    }
+    @objc func showReleases() { NSWorkspace.shared.open(URL(string:"https://github.com/antalaga/nar/releases/latest")!) }
     @objc func quit() { NSApp.terminate(nil) }
     func showProgress() {
         guard state.working else { return }
@@ -406,10 +380,6 @@ extension AppDelegate:NSMenuItemValidation {
 final class ToolPanel:NSPanel {
     override var canBecomeKey:Bool { true }
     override var canBecomeMain:Bool { true }
-    // A borderless panel has no standard close button for AppKit to click or to validate
-    // Close Window against. An owner with its own close flow (Welcome) takes it through that flow.
-    var onPerformClose:(()->Void)?
-    override func performClose(_ sender:Any?) { if let onPerformClose { onPerformClose() } else { close() } }
     override func validateUserInterfaceItem(_ item:NSValidatedUserInterfaceItem)->Bool {
         item.action == #selector(performClose(_:)) ? styleMask.contains(.closable):super.validateUserInterfaceItem(item)
     }

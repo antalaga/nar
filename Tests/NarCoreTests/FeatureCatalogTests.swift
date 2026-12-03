@@ -26,6 +26,7 @@ final class FeatureCatalogTests: XCTestCase {
     }
 
     func testMediaEngineConvertsVideoToAdvertisedAudioTargets() throws {
+        try skipUnlessEncoder("libvorbis")
         let directory = try OutputFiles.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let video = directory.appendingPathComponent("Catalog.mp4")

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Installs Narplayer, Nar's media player, from the zip that Nar carries (Contents/Resources/Narplayer.zip).
+/// Reads Narplayer's identity and installs it for the QA fixtures. Nar no longer ships Narplayer.
 public enum NarplayerInstaller {
     public static let bundleID="local.narplayer.app"
 

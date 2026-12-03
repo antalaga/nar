@@ -58,6 +58,7 @@ final class MediaPreviewEngineTests: XCTestCase {
     }
 
     func testUnsupportedAudioContainersProducePlayableAudioPreviews() async throws {
+        try skipUnlessEncoder("libvorbis")
         let f = try Fixtures(); defer { f.remove() }
         for format in ["ogg", "opus", "wma"] {
             let outputs = try MediaEngine.convert(f.audio, to: format, options: .init(), token: .init())

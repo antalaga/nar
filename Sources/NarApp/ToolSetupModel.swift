@@ -4,12 +4,15 @@ import NarCore
 
 @MainActor final class ToolSetupModel: ObservableObject {
     typealias Install = (ToolGroup, CancellationToken, @escaping @Sendable (Double?, String) -> Void) async throws -> Void
+    typealias Update = (CancellationToken, @escaping @Sendable (Double?, String) -> Void) async throws -> Void
     @Published private(set) var status: ToolSetupStatus
     @Published private(set) var working = false
     @Published private(set) var fraction: Double?
     @Published private(set) var message: String
+    @Published private(set) var problem: String?
     private let probe: () -> ToolSetupStatus
     private let installer: Install
+    private let updater: Update
     private var task: Task<Void, Never>?
     private var token = CancellationToken()
     var onWorkingChange: (Bool) -> Void = { _ in }
@@ -18,8 +21,10 @@ import NarCore
     init(probe: @escaping () -> ToolSetupStatus = { ExternalToolSetup.status }, install: @escaping Install = { group, token, report in
         if group == .media { try await ExternalToolSetup.installMedia(token: token, progress: report) }
         else { try await ExternalToolSetup.installOffice(token: token, progress: report) }
+    }, update: @escaping Update = { token, report in
+        try await ExternalToolSetup.updateYtDlp(token: token, progress: report)
     }) {
-        self.probe = probe; self.installer = install; let initial = probe(); status = initial
+        self.probe = probe; self.installer = install; self.updater = update; let initial = probe(); status = initial
         message = initial.ready ? "Ready. You can go back to your files." : "Download the missing tools to enable all conversions, previews and web downloads. Tools already found on your computer are kept."
     }
     func refresh() {
@@ -33,7 +38,7 @@ import NarCore
         refresh()
         let groups = status.missing.filter { group == nil || $0 == group }
         guard !groups.isEmpty else { return }
-        working = true; fraction = nil; message = "Starting download…"; token = CancellationToken(); onWorkingChange(true)
+        working = true; fraction = nil; problem = nil; message = "Starting download…"; token = CancellationToken(); onWorkingChange(true)
         let currentToken = token
         task = Task {
             defer { status = probe(); working = false; onWorkingChange(false); task = nil; NotificationCenter.default.post(name:.toolSetupChanged,object:nil) }
@@ -52,12 +57,38 @@ import NarCore
                 guard probe().missing.allSatisfy({ !groups.contains($0) }) else {
                     throw NarError.failed("The downloaded tools are incomplete. Run setup again.")
                 }
+                problem = nil
                 message = probe().ready ? "Ready. You can go back to your files." : "One tool group is ready. Download the remaining tools to finish setup."
                 fraction = 1
             } catch {
-                message = currentToken.isCancelled || error is CancellationError ? "Setup cancelled. Existing tools were kept." : error.localizedDescription
+                if currentToken.isCancelled || error is CancellationError { problem = nil; message = "Setup cancelled. Existing tools were kept." }
+                else { problem = error.localizedDescription; message = error.localizedDescription }
             }
         }
     }
+    /// Downloads the latest official yt-dlp and checks its published checksum.
+    func updateYtDlp() {
+        guard !working, canStart() else { return }
+        refresh()
+        guard status.mediaReady else { problem = L10n.text("Install the media tools first."); return }
+        working = true; fraction = nil; problem = nil; message = "Checking the latest yt-dlp…"; token = CancellationToken(); onWorkingChange(true)
+        let currentToken = token
+        task = Task {
+            defer { working = false; onWorkingChange(false); task = nil; status = probe(); NotificationCenter.default.post(name: .toolSetupChanged, object: nil) }
+            do {
+                try await updater(currentToken) { [weak self] value, label in
+                    Task { @MainActor in
+                        guard let self, self.working, !currentToken.isCancelled else { return }
+                        self.fraction = value; self.message = label
+                    }
+                }
+                problem = nil; message = "yt-dlp is up to date."; fraction = 1
+            } catch {
+                if currentToken.isCancelled || error is CancellationError { problem = nil; message = "Update cancelled. Existing tools were kept." }
+                else { problem = error.localizedDescription; message = error.localizedDescription }
+            }
+        }
+    }
+
     func cancel() { token.cancel(); task?.cancel() }
 }

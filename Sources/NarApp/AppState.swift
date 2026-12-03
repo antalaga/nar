@@ -22,6 +22,8 @@ import NarCore
     var onWebDownload:((URL?,WebDownloadMode)->Void)?
     @Published var webShortcutAvailable=false
     var onShowTool:((ToolKind)->Void)?
+    /// The media and Office tools, shared by Settings › Tools and quit handling.
+    let toolSetup=ToolSetupModel()
     /// Opens the player for photos, videos and sound.
     var onPlay:(([URL])->Void)?
     /// Opens a Chat About This window for these items.

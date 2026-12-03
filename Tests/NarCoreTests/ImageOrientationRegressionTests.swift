@@ -4,6 +4,7 @@ import ImageIO
 @testable import NarCore
 
 final class ImageOrientationRegressionTests: XCTestCase {
+    override func setUpWithError() throws { try skipUnlessEncoder("libwebp") }
     private let author = "Orientation QA İstanbul"
     private let title = "Preserve this title"
 

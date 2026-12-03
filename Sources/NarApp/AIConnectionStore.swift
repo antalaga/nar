@@ -89,6 +89,9 @@ struct AIProviderConfig:Codable,Equatable {
         activeKind=kind;save()
     }
 
+    /// Turns AI off but keeps the saved connections and keys.
+    func deactivate() { if activeKind != nil { activeKind=nil;save() } }
+
     func remove(_ kind:AIProviderKind) {
         AIKeyStore.remove(for:kind.rawValue);keys[kind]=nil
         configs[kind]=nil;models[kind]=nil;errors[kind]=nil

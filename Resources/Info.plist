@@ -10,25 +10,12 @@
 	</array>
 	<key>CFBundleDisplayName</key>
 	<string>Nar</string>
-	<key>CFBundleDocumentTypes</key>
-	<array>
-		<dict>
-			<key>CFBundleTypeRole</key>
-			<string>Viewer</string>
-			<key>LSHandlerRank</key>
-			<string>Alternate</string>
-			<key>LSItemContentTypes</key>
-			<array>
-				<string>public.data</string>
-			</array>
-		</dict>
-	</array>
 	<key>CFBundleExecutable</key>
 	<string>Nar</string>
 	<key>CFBundleIconFile</key>
 	<string>NarIcon</string>
 	<key>CFBundleIdentifier</key>
-	<string>local.nar.app</string>
+	<string>com.antalaga.nar</string>
 	<key>CFBundleName</key>
 	<string>Nar</string>
 	<key>CFBundlePackageType</key>

@@ -20,7 +20,6 @@ import NarCore
                           detail: "Convert Office documents. About 285 MB to download, about 1 GB installed.",
                           button: "Download office tools", id: "SetupOffice", action: { model.install(.office) })
                     GroupBox { NarplayerSetupRow().padding(10).frame(maxWidth: .infinity, alignment: .leading) }
-                    Link("Versions and licenses", destination: URL(string: "https://github.com/antalaga/nar/blob/nar-custom/docs/dependencies.md")!).font(.callout)
                 }.padding(28)
             }
             Divider()
@@ -62,6 +61,5 @@ import NarCore
     }
 }
 extension Notification.Name {
-    static let showToolSetup = Notification.Name("NarShowToolSetup")
     static let toolSetupChanged = Notification.Name("NarToolSetupChanged")
 }

@@ -1,256 +1,193 @@
 import SwiftUI
 import NarCore
 
-/// Settings › AI: services on the left, the chosen one's key and models on the right.
+/// Settings › AI: one service, its key and model, then optional web search.
 struct AIConnectionSettingsView:View {
     @ObservedObject private var store=AIConnectionStore.shared
-    @State private var selected:AIProviderKind = AIConnectionStore.shared.activeKind ?? .openRouter
-    @State private var showsFirecrawl=Self.opensFirecrawl
-    /// Set only by the UI review screens.
-    static var opensFirecrawl=false
-    var body:some View {
-        ScrollView {
-        VStack(alignment:.leading,spacing:18) {
-            NarPageHeading(title:"AI",subtitle:"Ask about your files with a service you choose.")
-            Label { LText("Keys are saved on this Mac. Each key is sent only to its own service.") } icon:{ Image(systemName:"lock.shield") }
-                .font(.caption).foregroundStyle(.secondary)
-            HStack(alignment:.top,spacing:16) {
-                ProviderList(selected:$selected,showsFirecrawl:$showsFirecrawl)
-                Group {
-                    if showsFirecrawl { FirecrawlDetail() } else { ProviderDetail(kind:selected).id(selected) }
-                }.frame(maxWidth:.infinity,alignment:.top)
-            }
-        }
-        .padding(24)
-        }
-        .task { await store.detectLocalServers() }
-    }
-}
-
-/// The services, one per row. The dot shows the state: accent in use, green connected, green ring found on this Mac.
-private struct ProviderList:View {
-    @Binding var selected:AIProviderKind
-    @Binding var showsFirecrawl:Bool
-    @ObservedObject private var store=AIConnectionStore.shared
-    var body:some View {
-        VStack(alignment:.leading,spacing:2) {
-            ForEach(AIProviderKind.allCases) { kind in
-                let isSelected=selected == kind && !showsFirecrawl
-                Button { selected=kind;showsFirecrawl=false } label:{
-                    HStack(spacing:9) {
-                        Image(systemName:kind.symbol).font(.system(size:12.5,weight:.semibold)).foregroundStyle(isSelected ? NarPalette.goldInk:Color.nar).frame(width:18)
-                        Text(kind.title).font(.system(size:13,weight:isSelected ? .semibold:.regular)).lineLimit(1)
-                        Spacer(minLength:4)
-                        dot(kind)
-                    }
-                    .padding(.horizontal,10).padding(.vertical,8)
-                    .background(RoundedRectangle(cornerRadius:9,style:.continuous).fill(isSelected ? Color.nar.opacity(0.14):.clear))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).accessibilityAddTraits(isSelected ? .isSelected:[]).accessibilityValue(L10n.text(statusName(kind))).help(L10n.text(statusName(kind)))
-            }
-            Divider().padding(.vertical,6).padding(.horizontal,4)
-            LText("Web search").font(.system(size:11,weight:.semibold)).foregroundStyle(.secondary).padding(.horizontal,10).padding(.bottom,2)
-            Button { showsFirecrawl=true } label:{
-                HStack(spacing:9) {
-                    Image(systemName:"flame").font(.system(size:12.5,weight:.semibold)).foregroundStyle(showsFirecrawl ? NarPalette.goldInk:Color.nar).frame(width:18)
-                    Text("Firecrawl").font(.system(size:13,weight:showsFirecrawl ? .semibold:.regular)).lineLimit(1)
-                    Spacer(minLength:4)
-                    if store.hasFirecrawl { Circle().fill(NarPalette.forest).frame(width:7,height:7) }
-                }
-                .padding(.horizontal,10).padding(.vertical,8)
-                .background(RoundedRectangle(cornerRadius:9,style:.continuous).fill(showsFirecrawl ? Color.nar.opacity(0.14):.clear))
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).accessibilityAddTraits(showsFirecrawl ? .isSelected:[])
-            .accessibilityValue(L10n.text(store.hasFirecrawl ? "Connected":"Not set up")).help(L10n.text(store.hasFirecrawl ? "Connected":"Not set up"))
-        }
-        .padding(6).frame(width:190)
-        .background(NarPalette.surface,in:RoundedRectangle(cornerRadius:13,style:.continuous))
-        .overlay(RoundedRectangle(cornerRadius:13,style:.continuous).strokeBorder(NarPalette.border))
-    }
-    @ViewBuilder private func dot(_ kind:AIProviderKind) -> some View {
-        if store.activeKind == kind,store.isConnected(kind) { Circle().fill(Color.nar).frame(width:7,height:7) }
-        else if store.isConnected(kind) { Circle().fill(NarPalette.forest).frame(width:7,height:7) }
-        else if store.running.contains(kind) { Circle().strokeBorder(NarPalette.forest,lineWidth:1.5).frame(width:7,height:7) }
-    }
-    private func statusName(_ kind:AIProviderKind) -> String {
-        if store.activeKind == kind,store.isConnected(kind) { return "In use" }
-        if store.isConnected(kind) { return "Connected" }
-        if store.running.contains(kind) { return "Running on this Mac" }
-        return "Not set up"
-    }
-}
-
-/// Optional web search with the user's Firecrawl key, for services that cannot search by themselves.
-private struct FirecrawlDetail:View {
-    @ObservedObject private var store=AIConnectionStore.shared
-    @State private var key=""
-    @State private var editingKey=false
-    @State private var confirmRemove=false
-    @State private var autoConnect:Task<Void,Never>?
-    private var showsKey:Bool { !store.hasFirecrawl || editingKey }
-    var body:some View {
-        VStack(alignment:.leading,spacing:14) {
-            HStack(spacing:10) {
-                Text("Firecrawl").font(.system(size:18,weight:.bold,design:.rounded))
-                if store.firecrawlLoading { ProgressView().controlSize(.small) }
-                Spacer()
-                if store.hasFirecrawl {
-                    NarPill(title:"Connected",symbol:"checkmark",color:NarPalette.forest)
-                    Button(L10n.text("Change Key…")) { editingKey=true;key="" }.buttonStyle(NarButtonStyle(.quiet,compact:true))
-                    Button(L10n.text("Remove…"),role:.destructive) { confirmRemove=true }.buttonStyle(NarButtonStyle(.quiet,compact:true))
-                }
-            }
-            LText("Web search for OpenRouter, Ollama, LM Studio and Custom.").font(.system(size:12)).foregroundStyle(.secondary)
-            if showsKey {
-                SecureField(L10n.text("Firecrawl API key"),text:$key).textFieldStyle(.roundedBorder)
-                    .onSubmit { connectNow() }
-                    .onChange(of:key) { value in
-                        autoConnect?.cancel()
-                        guard value.trimmingCharacters(in:.whitespacesAndNewlines).count>=20 else { return }
-                        autoConnect=Task { try? await Task.sleep(nanoseconds:700_000_000);if !Task.isCancelled { connectNow() } }
-                    }
-                HStack(spacing:8) {
-                    if !store.hasFirecrawl {
-                        Link(destination:FirecrawlSearch.keyPage) { Label { LText("Get a Key") } icon:{ Image(systemName:"arrow.up.right") } }.buttonStyle(NarButtonStyle(.quiet,compact:true))
-                    }
-                    Spacer()
-                    if store.hasFirecrawl { Button("Cancel") { editingKey=false;key="" }.buttonStyle(NarButtonStyle(.quiet,compact:true)) }
-                    Button("Connect") { connectNow() }.buttonStyle(NarButtonStyle(.primary,compact:true))
-                        .disabled(key.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || store.firecrawlLoading)
-                }
-            }
-            if let error=store.firecrawlError {
-                Label { Text(error).textSelection(.enabled) } icon:{ Image(systemName:"exclamationmark.triangle.fill") }.font(.caption).foregroundStyle(.red)
-            }
-            if store.hasFirecrawl,!editingKey,let credits=store.firecrawlCredits {
-                HStack(spacing:8) {
-                    Image(systemName:"checkmark.circle.fill").foregroundStyle(NarPalette.forest)
-                    Text(L10n.text("Credits left")+": "+credits.formatted()).font(.system(size:13,weight:.semibold))
-                    Spacer()
-                }
-                .padding(12).background(NarPalette.surface,in:RoundedRectangle(cornerRadius:11))
-            }
-            LText("Nar keeps this key in its settings folder on this Mac. Removing the connection deletes it.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-        }
-        .task { await store.refreshFirecrawlCredits() }
-        .confirmationDialog(L10n.text("Remove the Firecrawl connection?"),isPresented:$confirmRemove) {
-            Button(L10n.text("Remove"),role:.destructive) { store.removeFirecrawl();key="";editingKey=false }
-        }
-    }
-    private func connectNow() {
-        autoConnect?.cancel()
-        let value=key
-        Task {
-            await store.connectFirecrawl(key:value)
-            if store.firecrawlError == nil { key="";editingKey=false }
-        }
-    }
-}
-
-private struct ProviderDetail:View {
-    let kind:AIProviderKind
-    @ObservedObject private var store=AIConnectionStore.shared
+    @State private var service:AIProviderKind?
     @State private var key=""
     @State private var address=""
     @State private var editingKey=false
     @State private var editingAddress=false
     @State private var confirmRemove=false
-    @State private var autoConnect:Task<Void,Never>?
-    private var connected:Bool { store.isConnected(kind) }
-    private var busy:Bool { store.loading.contains(kind) }
-    private var hasAddress:Bool { kind == .custom || kind.isLocal }
-    private var asksKey:Bool { kind.needsKey || kind == .custom }
-    /// Before the first connection everything needed shows; afterwards only what the user chose to change.
-    private var showsKey:Bool { asksKey && (!connected || editingKey) }
-    private var showsAddress:Bool { hasAddress && (!connected || editingAddress) }
-
+    @State private var showsModels=false
+    @State private var firecrawlKey=""
+    @State private var editingFirecrawl=false
+    @State private var confirmRemoveFirecrawl=false
+    init() { _service=State(initialValue:AIConnectionStore.shared.activeKind) }
     var body:some View {
-        VStack(alignment:.leading,spacing:14) {
-            header
-            if connected {
-                VStack(alignment:.leading,spacing:8) {
-                    HStack(spacing:10) {
-                        Label(L10n.text(asksKey ? "Key saved":"No key needed"),systemImage:asksKey ? "key.fill":"lock.open")
-                            .font(.caption).foregroundStyle(.secondary)
-                        Spacer()
-                        Button(L10n.text("Remove…"),role:.destructive) { confirmRemove=true }.buttonStyle(NarButtonStyle(.quiet,compact:true))
-                    }
-                    HStack(spacing:6) {
-                        Button(L10n.text("Reload Models")) { Task { await store.refresh(kind) } }.buttonStyle(NarButtonStyle(.quiet,compact:true)).disabled(busy)
-                        if asksKey { Button(L10n.text("Change Key…")) { editingKey=true;key="" }.buttonStyle(NarButtonStyle(.quiet,compact:true)) }
-                        if hasAddress { Button(L10n.text("Change Address…")) { editingAddress=true }.buttonStyle(NarButtonStyle(.quiet,compact:true)) }
-                    }
-                }.padding(10).background(NarPalette.surface,in:RoundedRectangle(cornerRadius:10))
-            }
-            if showsAddress { TextField(kind == .custom ? "https://example.com/v1":kind.defaultBaseURL,text:$address).textFieldStyle(.roundedBorder).onSubmit { connectNow() } }
-            if showsKey { keyField }
-            if showsAddress || showsKey || (!connected && !asksKey) {
-                HStack(spacing:8) {
-                    if let page=kind.keyPage,!connected {
-                        Link(destination:page) { Label { LText(kind.isLocal ? "Download":"Get a Key") } icon:{ Image(systemName:"arrow.up.right") } }.buttonStyle(NarButtonStyle(.quiet,compact:true))
-                    }
-                    Spacer()
-                    if connected { Button("Cancel") { editingKey=false;editingAddress=false;key="";address=store.baseURL(kind) }.buttonStyle(NarButtonStyle(.quiet,compact:true)) }
-                    Button("Connect") { connectNow() }.buttonStyle(NarButtonStyle(.primary,compact:true)).disabled(!canConnect)
-                }
-            }
-            if let error=store.errors[kind] {
-                Label { Text(error).textSelection(.enabled) } icon:{ Image(systemName:"exclamationmark.triangle.fill") }.font(.caption).foregroundStyle(.red)
-            }
-            if connected,let list=store.models[kind] {
-                ModelPicker(kind:kind,models:list).frame(maxHeight:.infinity)
-            } else if connected,let model=store.configs[kind]?.model {
-                HStack(spacing:8) {
-                    Image(systemName:"checkmark.circle.fill").foregroundStyle(Color.nar)
-                    Text(model.name).font(.system(size:13,weight:.semibold)).lineLimit(1)
-                    Spacer()
-                    Button("Change Model") { Task { await store.refresh(kind) } }.buttonStyle(NarButtonStyle(.secondary,compact:true)).disabled(busy)
-                }
-                .padding(12).background(NarPalette.surface,in:RoundedRectangle(cornerRadius:11))
-            }
-            LText("Nar keeps the key in its settings folder on this Mac. Removing the connection deletes it.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-        }
-        .onAppear {
-            address=store.baseURL(kind)
-            // A running local server needs nothing from the user: connect at once.
-            if kind.isLocal,!connected,store.running.contains(kind) { Task { await store.connect(kind,key:nil,baseURL:address) } }
-            if connected,store.models[kind] == nil,kind.isLocal { Task { await store.refresh(kind) } }
-        }
+        ScrollView { VStack(alignment:.leading,spacing:20) {
+            NarPageHeading(title:"AI").padding(.bottom,4)
+            GroupBox("Service") { serviceSection }
+            GroupBox("Web search") { firecrawlSection }
+        }.padding(26).frame(maxWidth:680) }.frame(maxWidth:.infinity)
+        .onAppear { if let service { address=store.baseURL(service) } }
+        .onChange(of:service) { _ in serviceChanged() }
         .onChange(of:store.running) { running in
-            if kind.isLocal,!connected,running.contains(kind),!busy { Task { await store.connect(kind,key:nil,baseURL:address) } }
+            if let service,service.isLocal,!store.isConnected(service),running.contains(service),!store.loading.contains(service) { connect(service) }
         }
-        .confirmationDialog(L10n.text("Remove the \(kind.title) connection?"),isPresented:$confirmRemove) {
-            Button(L10n.text("Remove"),role:.destructive) { store.remove(kind);key="";editingKey=false;editingAddress=false;address=kind.defaultBaseURL }
+        .task { await store.detectLocalServers() }
+        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in Task { await store.detectLocalServers() } }
+        .sheet(isPresented:$showsModels) { ModelSheet(kind:service ?? .openRouter) }
+        .confirmationDialog(L10n.text("Remove the connection?"),isPresented:$confirmRemove) {
+            Button(L10n.text("Remove"),role:.destructive) {
+                guard let service else { return }
+                store.remove(service);self.service=store.activeKind;key="";editingKey=false;editingAddress=false
+            }
+        }
+        .confirmationDialog(L10n.text("Remove the Firecrawl connection?"),isPresented:$confirmRemoveFirecrawl) {
+            Button(L10n.text("Remove"),role:.destructive) { store.removeFirecrawl();firecrawlKey="";editingFirecrawl=false }
+        }
+    }
+    // MARK: Service
+
+    @ViewBuilder private var serviceSection:some View {
+        VStack(alignment:.leading,spacing:14) {
+            HStack(spacing:12) {
+                LText("Provider");Spacer()
+                Picker("Service",selection:$service) {
+                    Text(L10n.text("Off")).tag(AIProviderKind?.none)
+                    ForEach(AIProviderKind.allCases) { kind in Text(kind.title).tag(Optional(kind)) }
+                }.labelsHidden().frame(maxWidth:240)
+            }
+            if let service {
+                if store.isConnected(service) { connectedRows(service) } else { connectRows(service) }
+                if let error=store.errors[service] { Label { Text(error).textSelection(.enabled) } icon:{ Image(systemName:"exclamationmark.triangle.fill") }.font(.caption).foregroundStyle(.red) }
+            }
+        }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
+    }
+
+    @ViewBuilder private func connectedRows(_ service:AIProviderKind) -> some View {
+        if asksKey(service) {
+            HStack(spacing:10) {
+                Label(L10n.text("Key saved"),systemImage:"key.fill").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button(L10n.text("Change…")) { editingKey=true;key="" }.buttonStyle(NarButtonStyle(.quiet,compact:true))
+                Button(L10n.text("Remove…"),role:.destructive) { confirmRemove=true }.buttonStyle(NarButtonStyle(.quiet,compact:true))
+            }
+        } else {
+            HStack(spacing:10) {
+                Label(L10n.text("No key needed"),systemImage:"lock.open").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button(L10n.text("Remove…"),role:.destructive) { confirmRemove=true }.buttonStyle(NarButtonStyle(.quiet,compact:true))
+            }
+        }
+        if hasAddress(service),service == .custom,!editingAddress {
+            HStack(spacing:10) {
+                LText("Address").font(.caption).foregroundStyle(.secondary)
+                Text(verbatim:store.baseURL(service)).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                Spacer()
+                Button(L10n.text("Change…")) { editingAddress=true;address=store.baseURL(service) }.buttonStyle(NarButtonStyle(.quiet,compact:true))
+            }
+        }
+        modelRow(service)
+        if editingKey || editingAddress {
+            if editingAddress { addressField(service) }
+            if editingKey { keyField(service) }
+            connectButtons(service)
         }
     }
 
-    private var header:some View {
-        HStack(spacing:10) {
-            Text(kind.title).font(.system(size:18,weight:.bold,design:.rounded))
-            if busy { ProgressView().controlSize(.small) }
+    @ViewBuilder private func connectRows(_ service:AIProviderKind) -> some View {
+        if hasAddress(service) { addressField(service) }
+        if asksKey(service) { keyField(service) }
+        connectButtons(service)
+    }
+
+    private func modelRow(_ service:AIProviderKind) -> some View {
+        HStack(spacing:12) {
+            LText("Model");Spacer()
+            if let model=store.configs[service]?.model {
+                Text(model.name).font(.system(size:12.5,weight:.medium)).lineLimit(1).truncationMode(.middle)
+            }
+            Button(L10n.text("Choose…")) { showsModels=true }.buttonStyle(NarButtonStyle(.quiet,compact:true))
+        }
+    }
+
+    private func keyField(_ service:AIProviderKind) -> some View {
+        SecureField(L10n.text(placeholder(service)),text:$key).textFieldStyle(.roundedBorder).onSubmit { connect(service) }
+    }
+
+    private func addressField(_ service:AIProviderKind) -> some View {
+        TextField(service == .custom ? "https://example.com/v1":service.defaultBaseURL,text:$address).textFieldStyle(.roundedBorder).onSubmit { connect(service) }
+    }
+
+    private func connectButtons(_ service:AIProviderKind) -> some View {
+        HStack(spacing:8) {
+            if let page=service.keyPage,(editingKey || !store.isConnected(service)) { Link(destination:page) { Label { LText("Get a Key") } icon:{ Image(systemName:"arrow.up.right") } }.buttonStyle(NarButtonStyle(.quiet,compact:true)) }
             Spacer()
-            if connected {
-                if store.activeKind == kind { NarPill(title:"In use",symbol:"checkmark",color:.nar) }
-                else { Button("Use") { store.activate(kind) }.buttonStyle(NarButtonStyle(.primary,compact:true)) }
-            }
+            if editingKey || editingAddress { Button(L10n.text("Cancel")) { editingKey=false;editingAddress=false;key="";address=store.baseURL(service) }.buttonStyle(NarButtonStyle(.quiet,compact:true)) }
+            Button(L10n.text("Connect")) { connect(service) }.buttonStyle(NarButtonStyle(.primary,compact:true)).disabled(!canConnect(service))
         }
     }
 
-    private var keyField:some View {
-        SecureField(L10n.text(placeholder),text:$key).textFieldStyle(.roundedBorder)
-            .onSubmit { connectNow() }
-            .onChange(of:key) { value in
-                // Connect by itself shortly after a full key is pasted.
-                autoConnect?.cancel()
-                let trimmed=value.trimmingCharacters(in:.whitespacesAndNewlines)
-                guard trimmed.count>=20,kind != .custom else { return }
-                autoConnect=Task { try? await Task.sleep(nanoseconds:700_000_000);if !Task.isCancelled { connectNow() } }
+    // MARK: Web search
+
+    @ViewBuilder private var firecrawlSection:some View {
+        VStack(alignment:.leading,spacing:14) {
+            HStack(spacing:10) {
+                LText("Firecrawl")
+                Spacer()
+                if store.hasFirecrawl {
+                    Label(L10n.text("Connected"),systemImage:"checkmark.circle.fill").font(.caption).foregroundStyle(NarPalette.forest)
+                    if store.firecrawlLoading { ProgressView().controlSize(.small) }
+                    Button(L10n.text("Change…")) { editingFirecrawl=true;firecrawlKey="" }.buttonStyle(NarButtonStyle(.quiet,compact:true))
+                    Button(L10n.text("Remove…"),role:.destructive) { confirmRemoveFirecrawl=true }.buttonStyle(NarButtonStyle(.quiet,compact:true))
+                }
             }
+            if store.hasFirecrawl,!editingFirecrawl,let credits=store.firecrawlCredits {
+                Text(L10n.text("Credits left")+": "+credits.formatted()).font(.system(size:12,weight:.medium)).foregroundStyle(.secondary)
+            }
+            if !store.hasFirecrawl || editingFirecrawl {
+                SecureField(L10n.text("API key · fc-…"),text:$firecrawlKey).textFieldStyle(.roundedBorder).onSubmit { connectFirecrawl() }
+                HStack(spacing:8) {
+                    Link(destination:FirecrawlSearch.keyPage) { Label { LText("Get a Key") } icon:{ Image(systemName:"arrow.up.right") } }.buttonStyle(NarButtonStyle(.quiet,compact:true))
+                    Spacer()
+                    if editingFirecrawl,store.hasFirecrawl { Button(L10n.text("Cancel")) { editingFirecrawl=false;firecrawlKey="" }.buttonStyle(NarButtonStyle(.quiet,compact:true)) }
+                    Button(L10n.text("Connect")) { connectFirecrawl() }.buttonStyle(NarButtonStyle(.primary,compact:true)).disabled(firecrawlKey.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || store.firecrawlLoading)
+                }
+            }
+            if let error=store.firecrawlError { Label { Text(error).textSelection(.enabled) } icon:{ Image(systemName:"exclamationmark.triangle.fill") }.font(.caption).foregroundStyle(.red) }
+        }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
+        .task { await store.refreshFirecrawlCredits() }
     }
-    private var placeholder:String {
-        switch kind {
+
+    // MARK: Actions
+
+    private func serviceChanged() {
+        key="";editingKey=false;editingAddress=false
+        guard let service else { store.deactivate();return }
+        address=store.baseURL(service)
+        if store.isConnected(service) { store.activate(service) }
+        else { store.deactivate();if service.isLocal,store.running.contains(service) { connect(service) } }
+    }
+    private func connect(_ service:AIProviderKind) {
+        guard canConnect(service) else { return }
+        let typed=key.trimmingCharacters(in:.whitespacesAndNewlines)
+        let used=typed.isEmpty ? (store.isConnected(service) ? store.key(service):nil):typed
+        Task {
+            await store.connect(service,key:used,baseURL:hasAddress(service) ? address:service.defaultBaseURL)
+            if store.errors[service] == nil { editingKey=false;editingAddress=false;key="" }
+        }
+    }
+    private func connectFirecrawl() {
+        let value=firecrawlKey.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !value.isEmpty else { return }
+        Task {
+            await store.connectFirecrawl(key:value)
+            if store.firecrawlError == nil { firecrawlKey="";editingFirecrawl=false }
+        }
+    }
+    private func canConnect(_ service:AIProviderKind) -> Bool {
+        if store.loading.contains(service) { return false }
+        if hasAddress(service),address.trimmingCharacters(in:.whitespaces).isEmpty { return false }
+        if asksKey(service),!store.isConnected(service),key.trimmingCharacters(in:.whitespaces).isEmpty { return false }
+        return true
+    }
+    private func asksKey(_ service:AIProviderKind) -> Bool { service.needsKey }
+    private func hasAddress(_ service:AIProviderKind) -> Bool { service == .custom || service.isLocal }
+    private func placeholder(_ service:AIProviderKind) -> String {
+        switch service {
         case .openRouter:return "API key · sk-or-…"
         case .openAI:return "API key · sk-…"
         case .anthropic:return "API key · sk-ant-…"
@@ -258,30 +195,42 @@ private struct ProviderDetail:View {
         default:return "API key (optional)"
         }
     }
-    private var canConnect:Bool {
-        if busy { return false }
-        if kind.needsKey,showsKey,key.trimmingCharacters(in:.whitespaces).isEmpty { return false }
-        if kind == .custom,address.trimmingCharacters(in:.whitespaces).isEmpty { return false }
-        return true
-    }
+}
 
-    private func connectNow() {
-        autoConnect?.cancel()
-        guard canConnect else { return }
-        let typed=key.trimmingCharacters(in:.whitespacesAndNewlines)
-        let useKey:String?=showsKey ? (typed.isEmpty ? nil:typed):store.key(kind)
-        Task {
-            await store.connect(kind,key:useKey,baseURL:hasAddress ? address:kind.defaultBaseURL)
-            if store.errors[kind] == nil { editingKey=false;editingAddress=false;key="" }
-        }
+/// Choose the model for one service, then close.
+private struct ModelSheet:View {
+    let kind:AIProviderKind
+    @ObservedObject private var store=AIConnectionStore.shared
+    @Environment(\.dismiss) private var dismiss
+    var body:some View {
+        VStack(spacing:0) {
+            HStack(spacing:10) {
+                Text(kind.title).font(.system(size:18,weight:.bold,design:.rounded))
+                Spacer()
+                Button(L10n.text("Reload Models")) { Task { await store.refresh(kind) } }.buttonStyle(NarButtonStyle(.quiet,compact:true)).disabled(store.loading.contains(kind))
+                Button(L10n.text("Done")) { dismiss() }.buttonStyle(NarButtonStyle(.secondary,compact:true)).keyboardShortcut(.defaultAction)
+            }.padding(18)
+            Divider()
+            if let models=store.models[kind] {
+                ModelPicker(kind:kind,models:models) { dismiss() }.padding(18)
+            } else if store.loading.contains(kind) { ProgressView().controlSize(.small).frame(maxWidth:.infinity,maxHeight:.infinity) }
+            else {
+                VStack(spacing:10) {
+                    LText("No models loaded.").font(.callout).foregroundStyle(.secondary)
+                    if let error=store.errors[kind] { Text(error).font(.caption).foregroundStyle(.orange).multilineTextAlignment(.center).textSelection(.enabled).fixedSize(horizontal:false,vertical:true).padding(.horizontal,30) }
+                }.frame(maxWidth:.infinity,maxHeight:.infinity)
+            }
+        }.frame(width:560,height:600).background(NarPalette.canvas).tint(.nar)
+        .task { if store.models[kind] == nil,!store.loading.contains(kind) { await store.refresh(kind) } }
     }
 }
 
 /// Search and choose a model. The chosen one comes first, then the recommended one (with a star).
 private struct ModelPicker:View {
-    enum Sort:String,CaseIterable { case recommended="Recommended",name="Name",price="Price",context="Context",newest="Newest" }
+    enum Sort:String,CaseIterable { case recommended="Recommended",name="Name",input="Input price",output="Output price",context="Context",newest="Newest" }
     let kind:AIProviderKind
     let models:[AIModel]
+    var onPick:()->Void = {}
     @ObservedObject private var store=AIConnectionStore.shared
     @State private var search=""
     @State private var freeOnly=false
@@ -290,7 +239,12 @@ private struct ModelPicker:View {
     private var chosen:String? { store.configs[kind]?.model?.id }
     private var recommended:AIModel? { AIModelCatalog.recommended(kind,in:models) }
     private var hasPrices:Bool { models.contains { $0.inputPrice != nil } && !kind.isLocal }
-    private var sorts:[Sort] { Sort.allCases.filter { ($0 != .price || hasPrices) && ($0 != .newest || models.contains { $0.created != nil }) && ($0 != .context || models.contains { $0.contextLength != nil }) } }
+    private var sorts:[Sort] { Sort.allCases.filter { sort in
+        if sort == .input || sort == .output { return hasPrices }
+        if sort == .newest { return models.contains { $0.created != nil } }
+        if sort == .context { return models.contains { $0.contextLength != nil } }
+        return true
+    } }
     private var filtered:Bool { freeOnly || visionOnly || sort != .recommended }
     private var shown:[AIModel] {
         let query=search.trimmingCharacters(in:.whitespaces)
@@ -304,11 +258,17 @@ private struct ModelPicker:View {
         case .recommended:
             for id in [recommended?.id,chosen].compactMap({ $0 }) { if let index=list.firstIndex(where:{ $0.id == id }) { list.insert(list.remove(at:index),at:0) } }
         case .name:list.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        case .price:
+        case .input:
             list.sort { left,right in
-                let leftPrice=(left.inputPrice ?? .infinity)+(left.outputPrice ?? 0)
-                let rightPrice=(right.inputPrice ?? .infinity)+(right.outputPrice ?? 0)
-                return leftPrice<rightPrice
+                let leftInput=left.inputPrice ?? .infinity,rightInput=right.inputPrice ?? .infinity
+                if leftInput != rightInput { return leftInput<rightInput }
+                return (left.outputPrice ?? .infinity)<(right.outputPrice ?? .infinity)
+            }
+        case .output:
+            list.sort { left,right in
+                let leftOutput=left.outputPrice ?? .infinity,rightOutput=right.outputPrice ?? .infinity
+                if leftOutput != rightOutput { return leftOutput<rightOutput }
+                return (left.inputPrice ?? .infinity)<(right.inputPrice ?? .infinity)
             }
         case .context:list.sort { ($0.contextLength ?? 0) > ($1.contextLength ?? 0) }
         case .newest:list.sort { ($0.created ?? .distantPast) > ($1.created ?? .distantPast) }
@@ -336,14 +296,14 @@ private struct ModelPicker:View {
                 ScrollView {
                     LazyVStack(spacing:0) {
                         ForEach(list) { model in
-                            ModelRow(model:model,selected:chosen == model.id,recommended:model.id == recommended?.id,showPrice:hasPrices) { store.choose(model,for:kind) }.id(model.id)
+                            ModelRow(model:model,selected:chosen == model.id,recommended:model.id == recommended?.id,showPrice:hasPrices) { store.choose(model,for:kind);onPick() }.id(model.id)
                         }
                         if list.isEmpty { LText("No models match.").font(.caption).foregroundStyle(.secondary).padding(20) }
                     }.padding(4)
                 }
                 .onAppear { if let chosen { proxy.scrollTo(chosen,anchor:.center) } }
             }
-            .frame(minHeight:180,maxHeight:320)
+            .frame(minHeight:180,maxHeight:.infinity)
             .background(NarPalette.surface,in:RoundedRectangle(cornerRadius:11))
             .overlay(RoundedRectangle(cornerRadius:11).strokeBorder(NarPalette.border))
         }

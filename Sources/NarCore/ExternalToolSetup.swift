@@ -22,6 +22,41 @@ public enum ExternalToolSetup {
         guard let values=try? url.resolvingSymlinksInPath().resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey]) else{return false}
         return FileManager.default.isExecutableFile(atPath:url.path) && values.isRegularFile == true && (values.fileSize ?? 0)>0
     }
+    /// Replaces the installed yt-dlp with the latest official release. The release's
+    /// published SHA2-256SUMS is checked before the old file is replaced.
+    public static func updateYtDlp(token:CancellationToken,progress:@escaping @Sendable (Double?,String)->Void) async throws {
+        try token.check();try Task.checkCancellation()
+        let fm=FileManager.default,folder=root.appendingPathComponent("media-v1",isDirectory:true)
+        let target=folder.appendingPathComponent("yt-dlp")
+        guard usable(target) else { throw NarError.missingDependency("Media tools; install them in Settings › Tools.") }
+        guard let sums=URL(string:"https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS"),
+              let binary=URL(string:"https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos") else { throw NarError.failed("The yt-dlp address is not valid.") }
+        progress(0.05,"Checking the latest yt-dlp…")
+        let (data,response)=try await URLSession.shared.data(from:sums)
+        guard (response as? HTTPURLResponse)?.statusCode == 200,let text=String(data:data,encoding:.utf8),
+              let expected=text.split(separator:"\n").compactMap({ line -> String? in
+                  let parts=line.split(separator:" ",omittingEmptySubsequences:true)
+                  guard parts.count==2,parts[1]=="yt-dlp_macos",parts[0].count==64 else { return nil }
+                  return String(parts[0]).lowercased()
+              }).first else { throw NarError.failed("Nar could not read the yt-dlp checksums.") }
+        let stage=folder.appendingPathComponent(".yt-dlp-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at:stage) }
+        try await CheckedToolDownload.fetch(binary,to:stage,maximum:100*1024*1024) { fraction in
+            progress(fraction.map{0.1+$0*0.85},"Downloading yt-dlp…")
+        }
+        let bytes=try Data(contentsOf:stage)
+        let digest=SHA256.hash(data:bytes).map{String(format:"%02x",$0)}.joined()
+        guard digest==expected else { throw NarError.failed("The yt-dlp download did not match its published checksum.") }
+        try fm.setAttributes([.posixPermissions:0o755],ofItemAtPath:stage.path)
+        try token.check()
+        let backup=folder.appendingPathComponent(".yt-dlp-old-\(UUID().uuidString)")
+        if fm.fileExists(atPath:target.path) { try fm.moveItem(at:target,to:backup) }
+        do { try fm.moveItem(at:stage,to:target) }
+        catch { if fm.fileExists(atPath:backup.path) { try? fm.moveItem(at:backup,to:target) };throw error }
+        try? fm.removeItem(at:backup)
+        progress(1,"yt-dlp is up to date.")
+    }
+
     public static var status:ToolSetupStatus { ToolSetupStatus { try? Dependencies.executable($0) } }
     public static var mediaReady:Bool { status.mediaReady }
     public static var officeReady:Bool { status.officeReady }

@@ -22,6 +22,7 @@ final class MediaEngineTests: XCTestCase {
     }
 
     func testEveryAudioFormatDecodesAndRoundTrips() throws {
+        try skipUnlessEncoder("libvorbis")
         let f = try Fixtures(); defer { f.remove() }
         let original = try Data(contentsOf: f.audio)
         let expectedCodecs = ["mp3": "mp3", "m4a": "aac", "wav": "pcm_s16le", "flac": "flac", "ogg": "vorbis", "opus": "opus", "aiff": "pcm_s16be", "wma": "wmav2"]

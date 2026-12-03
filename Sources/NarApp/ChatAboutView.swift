@@ -253,10 +253,6 @@ enum ChatMode:String,CaseIterable,Identifiable {
             } catch {
                 if !Task.isCancelled { self.update(entry.id) { $0.failure=error.localizedDescription } }
             }
-            // Plainly ordered actions run at once; others wait for a click.
-            if !Task.isCancelled,let done=self.entries.first(where:{ $0.id == entry.id }),done.failure == nil {
-                for action in done.actions where action.now { self.run(action,in:entry.id) }
-            }
             self.update(entry.id) {
                 $0.finished=true;$0.searching=false
                 if let used=AISourceTag.split($0.raw).used { $0.sources=AISourceTag.filter($0.sources,used:used) }
@@ -385,8 +381,7 @@ enum ChatMode:String,CaseIterable,Identifiable {
             "",
             "Actions:",
             "Nar can act on these items, but never offer or suggest an action on your own. Only when the user asks for something Nar can do, reply with one short sentence and the matching action line.",
-            "- When the user's last message plainly orders the action and nothing is unclear (for example \"rename this folder to Photos 2024\", \"delete it\", \"convert it to PDF\"), add \"now\":true. Nar does it at once and shows the result, so write the sentence as it happens, for example \"Renaming it to Photos 2024.\"",
-            "- When the user only asks how, asks for advice, or the file, name or format is unclear, leave \"now\" out. Nar shows a button the user clicks to confirm.",
+            "- Suggest the action with one short sentence and the matching action line. Never add \"now\":true. Nar always shows a button, and the user clicks it to run the action.",
             #"Form: <nar-action>{"action":"convert","format":"pdf","files":["Report.docx"]}</nar-action>"#,
             "- convert: needs \"format\", one of the formats listed below.",
             "- tool: needs \"tool\", a tool id listed below. It opens that tool's window.",
@@ -723,6 +718,7 @@ struct ChatAboutView:View {
             Spacer()
             Image(systemName:"bubble.left.and.text.bubble.right").font(.system(size:40)).foregroundStyle(Color.nar)
             LText("Connect an AI service").font(.system(size:17,weight:.bold,design:.rounded))
+            LText("Nar sends the text and pictures it read from your files to the service you choose.").font(.system(size:11)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true).multilineTextAlignment(.center)
             Button("Open AI Settings") { model.openSettings() }.buttonStyle(NarButtonStyle(.primary))
             Spacer()
         }.frame(maxWidth:.infinity,maxHeight:.infinity).padding(24)
