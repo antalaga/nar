@@ -125,6 +125,8 @@ Open **Settings › Tools** and click **Install**:
 
 Nar downloads each group from its own official source. It checks the file before it uses it. Nar does not change the license of these tools. The licenses are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) and in **Settings › About › Versions and licenses**.
 
+**Remove…** deletes Nar's own copy of a group. A copy already on the Mac, in Applications or from Homebrew, stays. Nar can download the group again later.
+
 If Nar installed `yt-dlp` itself, **Update yt-dlp…** in **Settings › Tools** downloads the latest official version. If `yt-dlp` came from Homebrew, update it there.
 
 ## Open needs Narplayer

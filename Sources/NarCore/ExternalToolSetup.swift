@@ -18,6 +18,17 @@ public enum ExternalToolSetup {
         let url=root.appendingPathComponent(relative)
         return usable(url) ? url:nil
     }
+    private static func folder(_ group:ToolGroup)->URL {
+        group == .media ? root.appendingPathComponent("media-v1",isDirectory:true):root.appendingPathComponent("office-26.8.1",isDirectory:true)
+    }
+    /// True when Nar has its own copy of the group. A system copy is not Nar's to remove.
+    public static func manages(_ group:ToolGroup)->Bool { FileManager.default.fileExists(atPath:folder(group).path) }
+    /// Removes only Nar's copy. A system copy in Applications or Homebrew stays.
+    public static func remove(_ group:ToolGroup) throws {
+        let folder=folder(group)
+        guard FileManager.default.fileExists(atPath:folder.path) else { return }
+        try FileManager.default.removeItem(at:folder)
+    }
     private static func usable(_ url:URL)->Bool {
         guard let values=try? url.resolvingSymlinksInPath().resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey]) else{return false}
         return FileManager.default.isExecutableFile(atPath:url.path) && values.isRegularFile == true && (values.fileSize ?? 0)>0
@@ -32,7 +43,7 @@ public enum ExternalToolSetup {
         guard let sums=URL(string:"https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS"),
               let binary=URL(string:"https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos") else { throw NarError.failed("The yt-dlp address is not valid.") }
         progress(0.05,"Checking the latest yt-dlp…")
-        let (data,response)=try await URLSession.shared.data(from:sums)
+        let (data,response)=try await NetworkSession.ephemeral.data(from:sums)
         guard (response as? HTTPURLResponse)?.statusCode == 200,let text=String(data:data,encoding:.utf8),
               let expected=text.split(separator:"\n").compactMap({ line -> String? in
                   let parts=line.split(separator:" ",omittingEmptySubsequences:true)

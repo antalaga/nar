@@ -5,6 +5,7 @@ import NarCore
 @MainActor final class ToolSetupModel: ObservableObject {
     typealias Install = (ToolGroup, CancellationToken, @escaping @Sendable (Double?, String) -> Void) async throws -> Void
     typealias Update = (CancellationToken, @escaping @Sendable (Double?, String) -> Void) async throws -> Void
+    typealias Remove = (ToolGroup) throws -> Void
     @Published private(set) var status: ToolSetupStatus
     @Published private(set) var working = false
     @Published private(set) var fraction: Double?
@@ -13,6 +14,7 @@ import NarCore
     private let probe: () -> ToolSetupStatus
     private let installer: Install
     private let updater: Update
+    private let remover: Remove
     private var task: Task<Void, Never>?
     private var token = CancellationToken()
     var onWorkingChange: (Bool) -> Void = { _ in }
@@ -23,8 +25,8 @@ import NarCore
         else { try await ExternalToolSetup.installOffice(token: token, progress: report) }
     }, update: @escaping Update = { token, report in
         try await ExternalToolSetup.updateYtDlp(token: token, progress: report)
-    }) {
-        self.probe = probe; self.installer = install; self.updater = update; let initial = probe(); status = initial
+    }, remove: @escaping Remove = { try ExternalToolSetup.remove($0) }) {
+        self.probe = probe; self.installer = install; self.updater = update; self.remover = remove; let initial = probe(); status = initial
         message = initial.ready ? "Ready. You can go back to your files." : "Download the missing tools to enable all conversions, previews and web downloads. Tools already found on your computer are kept."
     }
     func refresh() {
@@ -88,6 +90,18 @@ import NarCore
                 else { problem = error.localizedDescription; message = error.localizedDescription }
             }
         }
+    }
+
+    /// Removes Nar's copy of a group. A system copy stays.
+    func remove(_ group:ToolGroup) {
+        guard !working, canStart() else { return }
+        problem = nil
+        do {
+            try remover(group)
+            status = probe()
+            message = "Removed. Nar can download the tools again in Settings › Tools."
+            NotificationCenter.default.post(name:.toolSetupChanged,object:nil)
+        } catch { problem = error.localizedDescription }
     }
 
     func cancel() { token.cancel(); task?.cancel() }

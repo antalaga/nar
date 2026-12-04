@@ -11,6 +11,7 @@ struct SettingsView:View {
     @ObservedObject private var toolSetup:ToolSetupModel
     @State private var selectedFormat=FormatPreferenceItem.generalID
     @State private var showsLicenses=false
+    @State private var confirmRemove:ToolGroup?
     @State private var formatSearch=""
     @ObservedObject private var preferences=FormatPreferences.shared
     @AppStorage("enabled") private var enabled=true
@@ -188,13 +189,13 @@ struct SettingsView:View {
             NarPageHeading(title:"Tools").padding(.bottom,4)
             GroupBox("Conversion tools") {
                 VStack(alignment:.leading,spacing:14) {
-                    toolRow("Media tools",toolSetup.status.mediaReady) {
+                    toolRow("Media tools",toolSetup.status.mediaReady,canRemove:ExternalToolSetup.manages(.media)) {
                         Button("Install") { toolSetup.install(.media) }.disabled(toolSetup.working)
-                    }
+                    } onRemove:{ confirmRemove = .media }
                     Divider()
-                    toolRow("Office tools",toolSetup.status.officeReady) {
+                    toolRow("Office tools",toolSetup.status.officeReady,canRemove:ExternalToolSetup.manages(.office)) {
                         Button("Install") { toolSetup.install(.office) }.disabled(toolSetup.working)
-                    }
+                    } onRemove:{ confirmRemove = .office }
                     if toolSetup.status.mediaReady,ExternalToolSetup.managesYtDlp,!toolSetup.working {
                         HStack {
                             Spacer()
@@ -236,14 +237,18 @@ struct SettingsView:View {
             }
         }.padding(26).frame(maxWidth:680) }.frame(maxWidth:.infinity)
     }
-    private func toolRow<Content:View>(_ title:String,_ ready:Bool,@ViewBuilder action:()->Content)->some View {
+    private func toolRow<Content:View>(_ title:String,_ ready:Bool,canRemove:Bool=false,@ViewBuilder action:()->Content,onRemove:@escaping()->Void={})->some View {
         HStack(spacing:12) {
             Image(systemName:ready ? "checkmark.circle.fill":"circle.dashed")
                 .font(.system(size:14)).foregroundStyle(ready ? NarPalette.forest:.secondary)
             LText(title).font(.system(size:13,weight:.medium))
             Spacer(minLength:8)
-            if ready { Text(L10n.text("Installed")).font(.system(size:11,weight:.medium)).foregroundStyle(NarPalette.forest) }
-            else { action() }
+            if ready {
+                Text(L10n.text("Installed")).font(.system(size:11,weight:.medium)).foregroundStyle(NarPalette.forest)
+                if canRemove {
+                    Button(L10n.text("Remove…")) { onRemove() }.buttonStyle(NarButtonStyle(.quiet,compact:true)).disabled(toolSetup.working)
+                }
+            } else { action() }
         }
     }
 
@@ -265,6 +270,20 @@ struct SettingsView:View {
             Button("Quit Nar") { NarQuit.quit() }.buttonStyle(NarButtonStyle(.secondary))
         }.padding(26).frame(maxWidth:680) }.frame(maxWidth:.infinity)
         .sheet(isPresented:$showsLicenses) { LicensesView() }
+        .confirmationDialog(removeTitle,isPresented:Binding(get:{confirmRemove != nil},set:{ if !$0 { confirmRemove=nil } })) {
+            Button(L10n.text("Remove"),role:.destructive) {
+                if let group=confirmRemove { toolSetup.remove(group) }
+                confirmRemove=nil
+            }
+            Button(L10n.text("Cancel"),role:.cancel) { confirmRemove=nil }
+        }
+    }
+    private var removeTitle:String {
+        switch confirmRemove {
+        case .media:return L10n.text("Remove the media tools?")
+        case .office:return L10n.text("Remove the office tools?")
+        case nil:return ""
+        }
     }
     /// Defaults for each file type Nar saves: the quality and options it uses every time you convert to it.
     private var formats:some View {

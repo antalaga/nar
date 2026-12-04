@@ -49,7 +49,7 @@ import NarCore
         guard let address=URL(string:"https://api.github.com/repos/antalaga/nar/releases/latest") else { throw UpdateError.failed("The update address is not valid.") }
         var request=URLRequest(url:address);request.timeoutInterval=15
         request.setValue("Nar/\(currentVersion)",forHTTPHeaderField:"User-Agent")
-        let (data,response)=try await URLSession.shared.data(for:request)
+        let (data,response)=try await NetworkSession.ephemeral.data(for:request)
         guard let http=response as? HTTPURLResponse else { throw UpdateError.failed("GitHub did not answer.") }
         if http.statusCode == 404 { throw UpdateError.failed("There is no release on GitHub yet.") }
         guard http.statusCode == 200 else { throw UpdateError.failed("GitHub answered \(http.statusCode).") }

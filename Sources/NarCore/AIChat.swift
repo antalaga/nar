@@ -49,7 +49,7 @@ public enum AIChat {
     /// What the stream gives to the chat.
     public enum Piece:Sendable,Equatable { case text(String),source(AISource),searching }
 
-    public static func stream(_ connection:AIConnection,system:String,messages:[AIChatMessage],session:URLSession = .shared) -> AsyncThrowingStream<Piece,Error> {
+    public static func stream(_ connection:AIConnection,system:String,messages:[AIChatMessage],session:URLSession = NetworkSession.ephemeral) -> AsyncThrowingStream<Piece,Error> {
         AsyncThrowingStream { continuation in
             let task=Task {
                 do {
