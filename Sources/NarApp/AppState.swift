@@ -52,7 +52,7 @@ import NarCore
         // Every conversion saves the same way, as chosen in Settings. By default the result takes
         // the original's place, the original goes to the Trash, and Undo brings it back.
         var replace=false
-        if case .convert=operation,!inputs.isEmpty { replace=ConversionOriginal.sendsToTrash }
+        if case .convert=operation,!inputs.isEmpty { replace=ConversionOriginal.sendsToTrash(for:inputs) }
         execute(operation,options:settings,replaceOriginals:replace)
     }
     /// With `replaceOriginals`, each result takes its original's place and the original goes to the Trash.
@@ -119,24 +119,6 @@ import NarCore
         } catch { self.error=error.localizedDescription }
     }
     /// Compress for folders: one ZIP next to them. The folders stay.
-    func compressFolders(_ urls:[URL]) {
-        guard !working,termination.allowsNewWork else { return }
-        beginJob(L10n.text("Compress"))
-        let cancel=token,reveal=UserDefaults.standard.bool(forKey:"reveal"),before=FolderInfoSize.bytes(urls)
-        Task { [self] in
-            defer { finishJob() }
-            do {
-                let zip=try await Task.detached(priority:.userInitiated) {
-                    try FolderArchive.compress(urls,token:cancel) { [weak self] value,label in Task { @MainActor in self?.receiveProgress(value,label:label,token:cancel) } }
-                }.value
-                stopProgressUpdates();outputs=[zip];progress=1
-                let after=Self.bytes([zip])
-                let detail=before>0 ? "\(ByteCountFormatter.string(fromByteCount:before,countStyle:.file)) → \(ByteCountFormatter.string(fromByteCount:after,countStyle:.file))":zip.lastPathComponent
-                onSuccess?(SuccessNotice(title:"Compressed into \(zip.lastPathComponent).",detail:detail,files:[zip],detailIsFileName:before<=0))
-                if reveal { NSWorkspace.shared.activateFileViewerSelecting([zip]) }
-            } catch { stopProgressUpdates();if !cancel.isCancelled { self.error=error.localizedDescription } }
-        }
-    }
     func beginJob(_ label:String) {
         token=CancellationToken();acceptsProgress=true
         error=nil;outputs=[];progress=0;progressIsDeterminate=false;progressLabel=label
@@ -164,8 +146,6 @@ import NarCore
             onChat?(urls)
         case .info:
             onInfo?(urls)
-        case .compress:
-            compressFolders(urls)
         case .copyPath:
             NSPasteboard.general.clearContents()
             if NSPasteboard.general.setString(urls.map(\.path).joined(separator:"\n"),forType:.string) { reportSuccess(.action("File paths copied.",files:urls)) }
@@ -243,10 +223,10 @@ extension AppState:NSSharingServiceDelegate {
 enum FileAction:String,CaseIterable {
     /// Open shows photos, videos and music in Nar's player.
     /// Chat opens a conversation with the AI about the chosen files and folders.
-    /// Info and Compress show when the selection has a folder.
-    case open,chat,info,compress,airDrop,float,move,copyPath,terminal
-    var title:String { switch self { case .info:return "Info";case .compress:return "Compress";case .open:return "Open";case .chat:return "Chat About This";case .airDrop:return "AirDrop";case .float:return "Float";case .move:return "Move";case .copyPath:return "Copy Path";case .terminal:return "Terminal" } }
-    var symbol:String { switch self { case .info:return "info.circle";case .compress:return "archivebox";case .open:return "play.rectangle";case .chat:return "bubble.left.and.text.bubble.right";case .airDrop:return "dot.radiowaves.left.and.right";case .float:return "rectangle.on.rectangle";case .move:return "folder";case .copyPath:return "link";case .terminal:return "terminal" } }
+    /// Metadata (size, counts, dates) shows when the selection has a folder.
+    case open,chat,info,airDrop,float,move,copyPath,terminal
+    var title:String { switch self { case .info:return "Metadata";case .open:return "Open";case .chat:return "Chat About This";case .airDrop:return "AirDrop";case .float:return "Float";case .move:return "Move";case .copyPath:return "Copy Path";case .terminal:return "Terminal" } }
+    var symbol:String { switch self { case .info:return "tag";case .open:return "play.rectangle";case .chat:return "bubble.left.and.text.bubble.right";case .airDrop:return "dot.radiowaves.left.and.right";case .float:return "rectangle.on.rectangle";case .move:return "folder";case .copyPath:return "link";case .terminal:return "terminal" } }
 }
 
 /// What a conversion does with the original: the Settings choice. Moving it to the Trash is the default.
@@ -254,9 +234,15 @@ enum ConversionOriginal {
     static let key="conversionOriginal"
     static let trash="trash",keep="keep"
     static var sendsToTrash:Bool { (UserDefaults.standard.string(forKey:key) ?? trash) != keep }
+    /// The choice covers photos, videos and music. Documents (PDF, Word, Pages, EPUB, spreadsheets,
+    /// slides, text) always keep their original: the result is saved next to it with the same name
+    /// and the new extension.
+    static func sendsToTrash(for inputs:[URL])->Bool {
+        sendsToTrash && !inputs.isEmpty && inputs.allSatisfy { [.image,.video,.audio].contains(FileCategory.detect($0)) }
+    }
 }
 
-/// Quick total size of files and folders, for the Compress notice.
+/// Folder checks for the wheel's actions.
 enum FolderInfoSize {
     static func bytes(_ urls:[URL])->Int64 { (try? FolderInfo.scan(urls).bytes) ?? 0 }
     static func containsFolder(_ urls:[URL])->Bool {

@@ -391,7 +391,7 @@ private struct FormatsSettingsPage:View {
         VStack(alignment:.leading,spacing:20) {
             GroupBox("Saving") {
                 VStack(alignment:.leading,spacing:14) {
-                    FormatRows.row("The original file") {
+                    FormatRows.row("Original photo, video or song") {
                         Picker("The original file",selection:$conversionOriginal) {
                             Text(L10n.text("Move to the Trash")).tag(ConversionOriginal.trash)
                             Text(L10n.text("Keep it")).tag(ConversionOriginal.keep)

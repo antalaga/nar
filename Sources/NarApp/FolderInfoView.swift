@@ -31,7 +31,7 @@ struct FolderInfoView:View {
     private func date(_ value:Date?)->String { value.map { $0.formatted(date:.abbreviated,time:.shortened) } ?? "—" }
     var body:some View {
         VStack(spacing:0) {
-        ToolWindowHeader(symbol:"info.circle",title:urls.count == 1 ? urls[0].lastPathComponent:"\(urls.count) "+L10n.text("items"),subtitle:(urls[0].deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath,verbatimTitle:true)
+        ToolWindowHeader(symbol:"tag",title:urls.count == 1 ? urls[0].lastPathComponent:"\(urls.count) "+L10n.text("items"),subtitle:(urls[0].deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath,verbatimTitle:true)
         Divider()
         ScrollView { VStack(alignment:.leading,spacing:18) {
             if let info=model.info {

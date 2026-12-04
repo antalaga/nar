@@ -361,7 +361,7 @@ struct SettingsRoot:View {
     func showInfo(_ urls:[URL]) {
         guard !urls.isEmpty else { return }
         let title=urls.count == 1 ? urls[0].lastPathComponent:"\(urls.count) items"
-        let window=makeToolWindow(title:"Info · \(title)",size:NSSize(width:480,height:640),view:FolderInfoView(urls:urls))
+        let window=makeToolWindow(title:"Metadata · \(title)",size:NSSize(width:480,height:640),view:FolderInfoView(urls:urls))
         window.minSize=NSSize(width:400,height:440)
         state.retainToolWindow(window);window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
     }
