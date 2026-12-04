@@ -1,6 +1,12 @@
 <p align="center"><img src="Resources/Brand/NarIcon.png" width="128" alt="Nar"></p>
 <h1 align="center">Nar</h1>
 <p align="center"><strong>Convert and edit files without uploading them.</strong></p>
+<p align="center">
+<a href="https://github.com/antalaga/nar/releases/latest"><img src="https://img.shields.io/github/v/release/antalaga/nar?label=download" alt="Latest release"></a>
+<img src="https://img.shields.io/badge/macOS-13%2B%20Apple%20Silicon-lightgrey" alt="macOS 13 or later, Apple Silicon">
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0 license"></a>
+</p>
+<p align="center"><a href="https://github.com/antalaga/nar/releases/latest"><strong>Download Nar</strong></a> · <a href="#install">Install</a> · <a href="#privacy">Privacy</a> · <a href="https://github.com/antalaga/nar/issues">Report an issue</a></p>
 
 Nar is a free, open-source Mac app. Most converters make you open an app, upload a file, wait, and download the result. Nar stays in Finder.
 
@@ -66,7 +72,7 @@ Chat is not private in the same way as conversion. Nar sends the text and pictur
 
 - **Convert HEIC photos to JPG** so every app and every client can open them.
 - **Merge several PDFs into one** file, then compress it for email.
-- **Make a video smaller** for a message or a upload limit.
+- **Make a video smaller** for a message or an upload limit.
 - **Trim a video or change its speed** without opening a timeline editor.
 - **Read a QR code** from a screenshot or a photo.
 - **Download a public video or audio link**, or save a web page as PDF.
@@ -90,7 +96,7 @@ Nar saves the result next to the original file.
 ## Install
 
 1. Open the [Releases](https://github.com/antalaga/nar/releases) page.
-2. Download `Nar-macOS-arm64-<version>.dmg` (or the matching `.zip`).
+2. Download `Nar-macOS-arm64-<version>.dmg` (or the matching `.zip`). Optional: compare its SHA-256 with `SHA256SUMS.txt` on the same page. In Terminal, run `shasum -a 256 <file>`.
 3. Open the DMG and drag **Nar.app** to **Applications**. If you used the zip, unzip it and move the app.
 4. Open Nar. **Settings** opens on the first launch.
 5. Install the optional tools if you need them. See [Extra tools](#extra-tools).
@@ -117,6 +123,8 @@ If macOS says Nar is damaged, make sure you unzipped it into Applications. Do no
 Nar works for most images and PDFs as soon as you install it. Some file types need extra tools. They are free, and Nar does not include them. You choose when to download them.
 
 Open **Settings › Tools** and click **Install**:
+
+<p align="center"><img src="docs/images/tools.png" width="520" alt="Settings, Tools page with Media tools, Office tools and Narplayer"></p>
 
 | Group | What it adds | Download size |
 |---|---|---|
@@ -168,6 +176,18 @@ Your settings stay the same when the app has the same bundle ID. Extra tools and
 - **Window arranging does not work.** Turn it on in **Settings › Wheel**, then allow Nar in **System Settings → Privacy & Security → Accessibility**.
 - **Something else.** In **Settings › About**, click **Report an issue**. **Copy Diagnostics** copies the app version, macOS version and tool state. It does not copy your files or keys.
 
+## Questions
+
+**Is Nar really free?** Yes. It is open source under Apache-2.0. There is no account, no subscription and no paid tier.
+
+**Why does macOS warn me?** Apple charges developers a yearly fee to notarize apps. Nar is a free project and does not pay it. The app is the same code you can read here. See [If macOS warns you](#if-macos-warns-you).
+
+**Does it work on an Intel Mac?** No. Nar needs Apple Silicon (M1 or later).
+
+**Does Nar send my files anywhere?** Not for conversion and editing. Only the optional Chat About This feature and web downloads use the network. See [Privacy](#privacy).
+
+**Does it update itself?** No. It tells you when a new version exists. You replace the app by hand. See [Updates](#updates).
+
 ## Build from source
 
 This section is for developers.
@@ -206,7 +226,9 @@ Nar is free and open source under the **Apache License, Version 2.0**.
 
 The same notices are in **Settings › About › Versions and licenses**. Narplayer is a separate app with its own license.
 
-## Help
+## Help and contributing
 
 - [Report an issue](https://github.com/antalaga/nar/issues)
-- [Source code](https://github.com/antalaga/nar)
+- [Contributing guide](CONTRIBUTING.md)
+- [Security policy](SECURITY.md): how to report a vulnerability in private
+- [Narplayer](https://github.com/antalaga/narplayer): the media player that Open uses
