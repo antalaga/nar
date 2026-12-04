@@ -24,7 +24,7 @@ struct LicensesView:View {
                     "pdf-lib, MIT License, copyright 2019 Andrew Dillon and contributors. Used for PDF pages.",
                     "Narplayer is a separate app and is not included. Its license is in its own repository."
                 ])
-                section("Downloaded by you",[
+                section("Optional downloads",[
                     "FFmpeg and ffprobe, GPL 2.0 or later, from the FFmpeg developers.",
                     "LibreOffice 26.8.1, MPL 2.0 and included third-party licenses, from The Document Foundation.",
                     "yt-dlp 2026.08.19, GPLv3 or later.",
