@@ -1,6 +1,6 @@
 # Runtime setup and third-party licenses
 
-The public Nar packages contain Nar, the platform runtime where needed, and the open-source libraries listed in their notices. Large media/Office executables are downloaded **directly from upstream**, after the user chooses setup. They are not relicensed under Nar’s MIT license. The pinned hashes in source are checked before a tool directory is published. A failed or cancelled setup keeps existing tools and removes its own staging files. No GitHub token or browser cookies are used.
+The public Nar packages contain Nar, the platform runtime where needed, and the open-source libraries listed in their notices. Large media/Office executables are downloaded **directly from upstream**, after the user chooses setup. They are not relicensed under Nar’s Apache-2.0 license. The pinned hashes in source are checked before a tool directory is published. A failed or cancelled setup keeps existing tools and removes its own staging files. No GitHub token or browser cookies are used.
 
 ## Nar and third-party licenses
 
@@ -22,4 +22,4 @@ Media tools enable video/audio conversion, media previews, less common image enc
 
 Exact URLs, limits and hashes: [`ExternalToolSetup.swift`](../Sources/NarCore/ExternalToolSetup.swift) and [`setup-exiftool.sh`](../scripts/setup-exiftool.sh).
 
-We do not change operating-system security settings or request administrator access for this setup. OS publisher trust and Nar’s pinned update-signature verification are separate: the first public builds are not Apple-notarized.
+We do not change operating-system security settings or request administrator access for this setup. Nar is not Apple-notarized, so macOS asks you to confirm the first launch (see the README, “If macOS warns you”). Nar has no update feed; the daily update check only reads the latest release number from GitHub.
