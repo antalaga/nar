@@ -51,4 +51,11 @@ final class NarplayerInstallerTests:XCTestCase {
         try Data(repeating:1,count:100).write(to:zip)
         XCTAssertThrowsError(try NarplayerInstaller.install(archive:zip,into:work.appendingPathComponent("Applications")))
     }
+    func testBothNarplayerIdentifiersCountAndOthersDoNot() {
+        XCTAssertEqual(NarplayerInstaller.bundleID,"com.antalaga.narplayer")
+        XCTAssertTrue(NarplayerInstaller.isNarplayer("com.antalaga.narplayer"))
+        XCTAssertTrue(NarplayerInstaller.isNarplayer("local.narplayer.app"),"A copy from before 1.1.0 still works.")
+        XCTAssertFalse(NarplayerInstaller.isNarplayer("com.example.other"))
+        XCTAssertFalse(NarplayerInstaller.isNarplayer(nil))
+    }
 }

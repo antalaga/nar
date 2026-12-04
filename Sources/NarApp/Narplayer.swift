@@ -5,17 +5,19 @@ import NarCore
 /// Narplayer is the player for photos, videos and music. It is a separate app (github.com/antalaga/narplayer).
 /// Nar does not include or install it. Without it, the wheel does not show Open.
 enum Narplayer {
-    static let bundleID=NarplayerInstaller.bundleID
     static let page=URL(string:"https://github.com/antalaga/narplayer")!
 
     /// The installed app: in Applications first, else wherever macOS knows it (not in the Trash).
+    /// Both the current identifier and the placeholder used before Narplayer 1.1.0 count.
     static var installedURL:URL? {
         let fm=FileManager.default
         let places=[URL(fileURLWithPath:"/Applications/Narplayer.app"),fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications/Narplayer.app")]
-        if let found=places.first(where:{ identifier(of:$0) == bundleID }) { return found }
-        guard let known=NSWorkspace.shared.urlForApplication(withBundleIdentifier:bundleID),
-              !known.path.contains("/.Trash/"),identifier(of:known) == bundleID else { return nil }
-        return known
+        if let found=places.first(where:{ NarplayerInstaller.isNarplayer(identifier(of:$0)) }) { return found }
+        for id in NarplayerInstaller.bundleIDs {
+            if let known=NSWorkspace.shared.urlForApplication(withBundleIdentifier:id),
+               !known.path.contains("/.Trash/"),NarplayerInstaller.isNarplayer(identifier(of:known)) { return known }
+        }
+        return nil
     }
     static var isInstalled:Bool { installedURL != nil }
 

@@ -2,7 +2,11 @@ import Foundation
 
 /// Reads Narplayer's identity and installs it for the QA fixtures. Nar no longer ships Narplayer.
 public enum NarplayerInstaller {
-    public static let bundleID="local.narplayer.app"
+    public static let bundleID="com.antalaga.narplayer"
+    /// The placeholder identifier used before Narplayer 1.1.0. Copies with it still count as Narplayer.
+    public static let legacyBundleID="local.narplayer.app"
+    public static let bundleIDs=[bundleID,legacyBundleID]
+    public static func isNarplayer(_ identifier:String?)->Bool { identifier.map { bundleIDs.contains($0) } ?? false }
 
     /// Applications, or ~/Applications when Applications cannot be written.
     public static func defaultFolder() throws -> URL {
@@ -27,10 +31,10 @@ public enum NarplayerInstaller {
         unzip.standardError=FileHandle.nullDevice
         try unzip.run();unzip.waitUntilExit()
         let app=stage.appendingPathComponent("Narplayer.app")
-        guard unzip.terminationStatus == 0,identifier(of:app) == bundleID else { throw NarError.failed("The Narplayer copy inside Nar is damaged. Build Nar again.") }
+        guard unzip.terminationStatus == 0,isNarplayer(identifier(of:app)) else { throw NarError.failed("The Narplayer copy inside Nar is damaged. Build Nar again.") }
         let target=folder.appendingPathComponent("Narplayer.app")
         if (try? target.checkResourceIsReachable()) == true {
-            guard identifier(of:target) == bundleID else { throw NarError.failed("Another app named Narplayer is in \(folder.path). Move it away and try again.") }
+            guard isNarplayer(identifier(of:target)) else { throw NarError.failed("Another app named Narplayer is in \(folder.path). Move it away and try again.") }
             _=try fm.replaceItemAt(target,withItemAt:app)
         } else {
             try fm.moveItem(at:app,to:target)
