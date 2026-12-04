@@ -64,7 +64,6 @@ struct TextActionView:View {
             }
             if model.action == .translate { languageBar }
             HStack(alignment:.top,spacing:12) {
-            if model.action == .simplify { SimplicitySlider(level:model.simplicity) { model.simplify(to:$0) } }
             ScrollView {
                 VStack(alignment:.leading,spacing:8) {
                     if let error=model.error { Text(verbatim:error).foregroundStyle(.red) }
@@ -74,6 +73,7 @@ struct TextActionView:View {
             }
             .background(NarPalette.surface,in:RoundedRectangle(cornerRadius:12,style:.continuous))
             .overlay(RoundedRectangle(cornerRadius:12,style:.continuous).strokeBorder(NarPalette.border,lineWidth:1))
+            if model.action == .simplify { SimplicitySlider(level:model.simplicity) { model.simplify(to:$0) } }
             }
             HStack {
                 Text(verbatim:model.text.replacingOccurrences(of:"\n",with:" ")).font(.system(size:11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
@@ -109,7 +109,7 @@ struct TextActionView:View {
     }
 }
 
-/// A vertical scale beside Explain Simpler. Down is simpler; even the top is simpler than the text.
+/// A vertical scale on the right of Explain Simpler. Down is simpler; even the top is much simpler than the text.
 struct SimplicitySlider:View {
     let level:Int
     let onChange:(Int)->Void
@@ -118,7 +118,7 @@ struct SimplicitySlider:View {
     var body:some View {
         let shown=dragged ?? level
         VStack(spacing:8) {
-            LText("Simpler").font(.system(size:10,weight:.medium)).foregroundStyle(.secondary)
+            LText("Simple").font(.system(size:10,weight:.medium)).foregroundStyle(.secondary)
             GeometryReader { geometry in
                 let step=geometry.size.height/CGFloat(range.count-1)
                 ZStack(alignment:.top) {
@@ -145,7 +145,7 @@ struct SimplicitySlider:View {
         .accessibilityAdjustableAction { direction in
             switch direction { case .increment:onChange(min(range.upperBound,level+1));case .decrement:onChange(max(range.lowerBound,level-1));default:break }
         }
-        .help(L10n.text("Drag down for a simpler explanation, up for more detail."))
+        .help(L10n.text(TextAction.simplicityNames[level-1]))
     }
 }
 

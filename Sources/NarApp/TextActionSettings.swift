@@ -16,10 +16,11 @@ import NarCore
     func isDefault(_ action:TextAction)->Bool { defaults.string(forKey:promptKey(action)) == nil }
     func restoreDefaults() { for action in TextAction.allCases { defaults.removeObject(forKey:promptKey(action)) };revision += 1 }
 
-    /// How simple Explain Simpler writes, from 1 (a little simpler) to 5 (as simple as possible).
+    /// How simple Explain Simpler writes, from 1 (simple) to 5 (as simple as possible). The levels were
+    /// rewritten, so the key is new: an older choice does not carry over.
     var simplicity:Int {
-        get { let value=defaults.integer(forKey:"textActionSimplicity");return TextAction.simplicityLevels.contains(value) ? value:TextAction.defaultSimplicity }
-        set { defaults.set(newValue,forKey:"textActionSimplicity");revision += 1 }
+        get { let value=defaults.integer(forKey:"textActionSimplicityLevel");return TextAction.simplicityLevels.contains(value) ? value:TextAction.defaultSimplicity }
+        set { defaults.set(newValue,forKey:"textActionSimplicityLevel");revision += 1 }
     }
     /// The language Translate uses first.
     var preferredLanguage:String {

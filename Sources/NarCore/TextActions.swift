@@ -24,12 +24,14 @@ public enum TextAction:String,CaseIterable,Sendable,Identifiable {
             """
         case .simplify:
             return """
-            Explain what the text means so that it is really easy to understand.
-            - First find the main point, then say it in plain, everyday words.
+            Explain what the text means to someone who knows nothing about the subject. Do not rewrite the text: explain it again from the start, in your own way.
+            - First find the one main idea. Start with it.
+            - Talk like a kind friend who explains something over coffee. Use the most common, everyday words.
             - Use short sentences, with one idea in each.
-            - Replace jargon, technical terms and abstract words with common words. If a term must stay, explain it in a few words.
-            - When it helps, use a concrete example or a comparison from daily life.
-            - Keep the important facts correct. Do not add facts that are not in the text.
+            - Leave out every technical term, abbreviation and number that is not needed. If a term must stay, say what it means in a few plain words.
+            - Use a comparison with something everyone knows from daily life: home, food, shopping, family, traffic, games.
+            - Leave out details that do not help to understand the main idea.
+            - The facts you keep must stay correct. Do not add facts that are not in the text.
             Write in the same language as the text.
             """
         case .correct:
@@ -52,16 +54,17 @@ public enum TextAction:String,CaseIterable,Sendable,Identifiable {
             """
         }
     }
-    /// How simple Explain Simpler writes: 1 is a little simpler than the text, 5 is as simple as possible.
+    /// How simple Explain Simpler writes: 1 is already simple, 5 is as simple as it can be.
     public static let simplicityLevels=1...5
-    public static let defaultSimplicity=3
+    public static let defaultSimplicity=1
+    public static let simplicityNames=["Simple","Simpler","Very simple","Tiny","Simplest"]
     public static func simplicityInstruction(_ level:Int)->String {
         switch min(max(level,simplicityLevels.lowerBound),simplicityLevels.upperBound) {
-        case 1:return "Level: a little simpler. Keep most of the detail and the order of the text, but use plainer words and shorter sentences. The result must still be clearly easier to read than the original."
-        case 2:return "Level: simpler. Write for an adult who knows nothing about the subject. Keep the main details."
-        case 3:return "Level: simple. Write for a 12-year-old. Use only common words, and make it shorter than the original."
-        case 4:return "Level: very simple. Write for an 8-year-old. Use very short sentences, the most common words, and one comparison from daily life."
-        default:return "Level: as simple as possible. Write for a 5-year-old, in two to four very short sentences, with one comparison from daily life. Keep only the main idea."
+        case 1:return "Level 1 of 5: simple. Write for a 12-year-old. Make it much shorter and much easier than the original: plain words, short sentences, one comparison from daily life."
+        case 2:return "Level 2 of 5: simpler. Write for a 9-year-old. Keep only the main idea and the one or two facts that matter most. Use one comparison from daily life. At most six short sentences."
+        case 3:return "Level 3 of 5: very simple. Write for a 6-year-old. Use only words a small child knows. Explain with one picture from daily life, like a toy, food or the home. At most four very short sentences."
+        case 4:return "Level 4 of 5: tiny. Explain it in two or three tiny sentences, with words of one or two syllables where you can. Use one comparison that anyone can picture. No numbers, no names of things the reader may not know."
+        default:return "Level 5 of 5: as simple as possible. Imagine the reader understands nothing at all and gets lost easily. Say only the single main idea, very slowly, in two or three tiny sentences of five to eight words each. Use the simplest words there are and one comparison with something everyone has seen, such as a cup, a door or a dog. Say nothing else. No numbers, no names, no terms."
         }
     }
     /// The full request: the prompt, any extra instruction, then the text.

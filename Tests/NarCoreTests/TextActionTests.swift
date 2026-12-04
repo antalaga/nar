@@ -21,7 +21,9 @@ final class TextActionTests:XCTestCase {
     }
     func testSimplicityLevelGoesIntoTheExplainRequest() {
         let simple=TextAction.message(prompt:TextAction.simplify.defaultPrompt,language:"English",text:"Quantum entanglement",extra:TextAction.simplicityInstruction(5))
-        XCTAssertTrue(simple.contains("5-year-old"))
+        XCTAssertTrue(simple.contains("Level 5 of 5"))
+        XCTAssertEqual(TextAction.defaultSimplicity,1)
+        XCTAssertEqual(TextAction.simplicityNames.count,TextAction.simplicityLevels.count)
         XCTAssertNotEqual(TextAction.simplicityInstruction(1),TextAction.simplicityInstruction(5))
         XCTAssertEqual(TextAction.simplicityInstruction(99),TextAction.simplicityInstruction(5))
         XCTAssertEqual(TextAction.simplicityInstruction(-3),TextAction.simplicityInstruction(1))
