@@ -54,6 +54,13 @@ struct SettingsView:View {
             .frame(maxWidth:.infinity,maxHeight:.infinity).id(section).transition(.opacity)
         }.id(accent).background(NarPalette.canvas).tint(.nar)
         .buttonStyle(NarButtonStyle()).toggleStyle(.switch).groupBoxStyle(NarGroupBoxStyle()).narAnimation(value:section)
+        .confirmationDialog(removeTitle,isPresented:Binding(get:{confirmRemove != nil},set:{ if !$0 { confirmRemove=nil } })) {
+            Button(L10n.text("Remove"),role:.destructive) {
+                if let group=confirmRemove { toolSetup.remove(group) }
+                confirmRemove=nil
+            }
+            Button(L10n.text("Cancel"),role:.cancel) { confirmRemove=nil }
+        }
         .onAppear { readLaunchStatus();toolSetup.refresh();if terminalApplication == "com.termius-dmg.mac" { terminalApplication="com.apple.Terminal" } }
         .onReceive(NotificationCenter.default.publisher(for:.toolSetupChanged)) { _ in toolSetup.refresh() }
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in toolSetup.refresh() }
@@ -270,13 +277,6 @@ struct SettingsView:View {
             Button("Quit Nar") { NarQuit.quit() }.buttonStyle(NarButtonStyle(.secondary))
         }.padding(26).frame(maxWidth:680) }.frame(maxWidth:.infinity)
         .sheet(isPresented:$showsLicenses) { LicensesView() }
-        .confirmationDialog(removeTitle,isPresented:Binding(get:{confirmRemove != nil},set:{ if !$0 { confirmRemove=nil } })) {
-            Button(L10n.text("Remove"),role:.destructive) {
-                if let group=confirmRemove { toolSetup.remove(group) }
-                confirmRemove=nil
-            }
-            Button(L10n.text("Cancel"),role:.cancel) { confirmRemove=nil }
-        }
     }
     private var removeTitle:String {
         switch confirmRemove {
