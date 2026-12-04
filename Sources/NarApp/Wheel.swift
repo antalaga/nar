@@ -56,6 +56,9 @@ struct WheelItem {
     var inputs:[URL]=[]
     /// Selected text being dragged. While it is set, the wheel shows the text actions.
     var text:String?
+    /// One text drag. The drop and the end of the drag can arrive in either order; the action runs once.
+    private var textSession=0
+    private var textApplied=false
     var keyMonitor:Any?
     private var keyboardMode=false
     private var focusObserver:NSObjectProtocol?
@@ -86,7 +89,7 @@ struct WheelItem {
             switch action {
             case .open:return Narplayer.isInstalled && MediaPlaylist.containsMedia(inputs)
             case .chat:return AIConnectionStore.shared.hasActiveService
-            case .info,.compress:return FolderInfoSize.containsFolder(inputs)
+            case .info:return FolderInfoSize.containsFolder(inputs)
             default:return true
             }
         }.map{WheelItem(title:$0.title,symbol:$0.symbol,action:$0)}
@@ -105,7 +108,7 @@ struct WheelItem {
     func showText(_ text:String,at point:NSPoint) {
         guard !text.isEmpty,!state.working,AIConnectionStore.shared.hasActiveService else { return }
         WheelFeedback.shared.prepare()
-        inputs=[];mode = .actions;keyboardMode=false;self.text=text
+        inputs=[];mode = .actions;keyboardMode=false;self.text=text;textSession += 1;textApplied=false
         _=present(items:TextAction.allCases.map { WheelItem(title:$0.title,symbol:$0.symbol,textAction:$0) },centerTitle:"Text",at:point,keyboard:false)
     }
     /// Shows the items in the wheel panel and returns true when the panel was already on screen.
@@ -131,7 +134,7 @@ struct WheelItem {
     func apply(_ item:WheelItem) {
         let text=self.text
         hide()
-        if let action=item.textAction { if let text { state.onTextAction?(action,text) };return }
+        if let action=item.textAction { runText(action,text);return }
         if let action=item.webAction,let media=WebMediaDragPayload.parse(urls:inputs.map(\.absoluteString)) {
             switch action {
             case .download:state.onWebDownload?(media.primaryURL,media.isInstagramPhotoPost || (media.videoURL == nil && media.imageURL != nil) ? .original:.video)
@@ -144,8 +147,25 @@ struct WheelItem {
         guard !state.working else { return }
         state.inputs=inputs;if let action=item.action { state.perform(action) };if let op=item.operation { state.select(op) }
     }
-    func hide() { keyboardMode=false;text=nil;panel?.orderOut(nil);if let monitor=keyMonitor { NSEvent.removeMonitor(monitor);keyMonitor=nil } }
-    func endDrag() { if !keyboardMode { hide() } }
+    private func runText(_ action:TextAction,_ text:String?) {
+        guard let text,!textApplied else { return }
+        textApplied=true;state.onTextAction?(action,text)
+    }
+    // The text stays after hide(): a drop that arrives just after the drag ended still needs it.
+    func hide() { keyboardMode=false;panel?.orderOut(nil);if let monitor=keyMonitor { NSEvent.removeMonitor(monitor);keyMonitor=nil } }
+    func endDrag() {
+        guard !keyboardMode else { return }
+        // Text drags: the drag watcher can see the mouse go up before the drop reaches the wheel.
+        // If the pointer was on an action, run it unless the drop does so first.
+        if let text,!textApplied,let wheel,let index=wheel.selected,wheel.items.indices.contains(index),let action=wheel.items[index].textAction {
+            let session=textSession
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.25) { [weak self] in
+                guard let self,self.textSession == session else { return }
+                self.runText(action,text)
+            }
+        }
+        hide()
+    }
     deinit { if let focusObserver { NotificationCenter.default.removeObserver(focusObserver) };if let keyWindowObserver { NotificationCenter.default.removeObserver(keyWindowObserver) } }
 }
 
@@ -300,6 +320,9 @@ final class WheelAccessibilityItem:NSAccessibilityElement {
     private var lastFlagMode:WheelMode?
     /// The dragged items once a drag is under way (moved and fresh), so scrolling can open the wheel.
     private var dragURLs:[URL]?
+    /// Selected text being dragged, when text actions are available. A wheel key or a scroll opens its wheel.
+    private var dragText:String?
+    private var textWanted=false
     private var stepper=ScrollStepper()
     /// The sign of the first scroll step of this drag.
     private var forward=0
@@ -324,7 +347,14 @@ final class WheelAccessibilityItem:NSAccessibilityElement {
     /// Scrolling during a drag opens the wheel, then moves through the menus as a cycle.
     /// Returns true when the scroll was used.
     private func scrolled(_ event:NSEvent)->Bool {
-        guard let urls=dragURLs,UserDefaults.standard.bool(forKey:"enabled") else { return false }
+        guard UserDefaults.standard.bool(forKey:"enabled") else { return false }
+        // Text has one menu: the first scroll step opens it, as for files and web media.
+        if dragText != nil {
+            let step=stepper.step(deltaY:Double(event.scrollingDeltaY),precise:event.hasPreciseScrollingDeltas,momentum:!event.momentumPhase.isEmpty,time:event.timestamp)
+            if step != 0,!shown { textWanted=true;tick() }
+            return true
+        }
+        guard let urls=dragURLs else { return false }
         let step=stepper.step(deltaY:Double(event.scrollingDeltaY),precise:event.hasPreciseScrollingDeltas,momentum:!event.momentumPhase.isEmpty,time:event.timestamp)
         guard step != 0 else { return true }
         if urls.first?.isFileURL == false { chosenMode = .tools }
@@ -378,13 +408,15 @@ final class WheelAccessibilityItem:NSAccessibilityElement {
         guard down,UserDefaults.standard.bool(forKey:"enabled") else {
             if shown { onEnd() }
             shown=false;lastMode=nil;downOrigin=NSEvent.mouseLocation
-            chosenMode=nil;lastFlagMode=nil;dragURLs=nil;forward=0;stepper.reset();return
+            chosenMode=nil;lastFlagMode=nil;dragURLs=nil;dragText=nil;textWanted=false;forward=0;stepper.reset();return
         }
         let point=NSEvent.mouseLocation
         guard hypot(point.x-downOrigin.x,point.y-downOrigin.y)>4,fresh else { return }
-        // Selected text with a wheel key held opens the text actions, when an AI service is in use.
+        // Selected text opens the text actions, when an AI service is in use: with a wheel key held,
+        // or with a scroll, the same two ways as files.
         if onText != nil,AIConnectionStore.shared.hasActiveService,let text=WebLinkPayload.selectedText(from:board) {
-            guard !shown,Self.mode(for:flags) != nil else { return }
+            dragText=text
+            guard !shown,Self.mode(for:flags) != nil || textWanted else { return }
             shown=true;lastMode = .actions;onText?(text,point);return
         }
         let urls=WebLinkPayload.urls(from:board)

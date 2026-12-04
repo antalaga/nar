@@ -23,7 +23,7 @@ import NarCore
         connection.webSearch=false
         let settings=TextActionSettings.shared
         if action == .translate { settings.used(language) }
-        let message=TextAction.message(prompt:settings.prompt(action),language:language,text:text,extra:action == .simplify ? TextAction.simplicityInstruction(simplicity):"")
+        let message=TextAction.message(prompt:settings.prompt(action),language:language,text:text,extra:action == .simplify ? TextAction.simplicityInstruction(simplicity,words:text.split(whereSeparator:\.isWhitespace).count):"")
         working=true
         task=Task { [weak self] in
             do {
@@ -37,11 +37,13 @@ import NarCore
         }
     }
     func choose(_ next:TextAction) { guard next != action || error != nil else { return };action=next;run() }
-    /// A new level writes the explanation again. The choice is kept for next time.
-    func simplify(to level:Int) { guard level != simplicity || error != nil else { return };simplicity=level;TextActionSettings.shared.simplicity=level;action = .simplify;run() }
+    /// A new level writes the explanation again. It is for this window only: the next window starts
+    /// again at the level chosen in Settings › Text (Simple unless changed there).
+    func simplify(to level:Int) { guard level != simplicity || error != nil else { return };simplicity=level;action = .simplify;run() }
     func translate(to next:String) { language=next;action = .translate;run() }
     func copy() {
-        NSPasteboard.general.clearContents();NSPasteboard.general.setString(result,forType:.string)
+        // The bold marks are for the window only; the copied text is plain.
+        NSPasteboard.general.clearContents();NSPasteboard.general.setString(result.replacingOccurrences(of:"**",with:""),forType:.string)
         copied=true
         Task { try? await Task.sleep(nanoseconds:1_200_000_000);copied=false }
     }
@@ -66,17 +68,20 @@ struct TextActionView:View {
             HStack(alignment:.top,spacing:12) {
             ScrollView {
                 VStack(alignment:.leading,spacing:8) {
-                    if let error=model.error { Text(verbatim:error).foregroundStyle(.red) }
-                    else if model.result.isEmpty && model.working { HStack(spacing:8) { ProgressView().controlSize(.small);LText("Writing…").foregroundStyle(.secondary) } }
-                    else { Text(verbatim:model.result).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading) }
-                }.font(.system(size:14)).padding(12).frame(maxWidth:.infinity,alignment:.leading)
+                    if let error=model.error { Text(verbatim:error).font(.system(size:15)).foregroundStyle(.red) }
+                    else if model.result.isEmpty && model.working { HStack(spacing:8) { ProgressView().controlSize(.small);LText("Writing…").font(.system(size:15)).foregroundStyle(.secondary) } }
+                    else { TextActionResult(text:model.result) }
+                }.padding(.horizontal,22).padding(.vertical,20).frame(maxWidth:.infinity,alignment:.leading)
             }
             .background(NarPalette.surface,in:RoundedRectangle(cornerRadius:12,style:.continuous))
             .overlay(RoundedRectangle(cornerRadius:12,style:.continuous).strokeBorder(NarPalette.border,lineWidth:1))
             if model.action == .simplify { SimplicitySlider(level:model.simplicity) { model.simplify(to:$0) } }
             }
             HStack {
-                Text(verbatim:model.text.replacingOccurrences(of:"\n",with:" ")).font(.system(size:11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                HStack(spacing:6) {
+                    Image(systemName:"text.quote").foregroundStyle(.tertiary)
+                    Text(verbatim:model.text.replacingOccurrences(of:"\n",with:" ")).lineLimit(1).truncationMode(.tail)
+                }.font(.system(size:12)).foregroundStyle(.secondary).help(model.text)
                 Spacer(minLength:12)
                 if model.working { ProgressView().controlSize(.small) }
                 Button { model.copy() } label:{ Label { LText(model.copied ? "Copied":"Copy") } icon:{ Image(systemName:model.copied ? "checkmark":"doc.on.doc") } }
@@ -109,7 +114,37 @@ struct TextActionView:View {
     }
 }
 
-/// A vertical scale on the right of Explain Simpler. Down is simpler; even the top is much simpler than the text.
+/// The result, set for easy reading: larger type, open line spacing, paragraphs and bullets apart.
+/// All in the regular weight: no bold.
+struct TextActionResult:View {
+    let text:String
+    private var blocks:[String] {
+        text.components(separatedBy:"\n").map { Substring($0.trimmingCharacters(in:.whitespaces)) }.split(whereSeparator:\.isEmpty).flatMap { lines -> [String] in
+            // A run of bullets becomes one block per bullet; other lines of a paragraph stay together.
+            lines.allSatisfy(Self.isBullet) ? lines.map { String($0) }:[lines.map { String($0) }.joined(separator:"\n")]
+        }
+    }
+    static func isBullet(_ line:Substring)->Bool { line.hasPrefix("- ") || line.hasPrefix("• ") || line.hasPrefix("* ") }
+    /// Plain text: any ** marks the AI still writes are dropped.
+    private func styled(_ value:String)->String { value.replacingOccurrences(of:"**",with:"") }
+    var body:some View {
+        VStack(alignment:.leading,spacing:14) {
+            ForEach(Array(blocks.enumerated()),id:\.offset) { _,block in
+                if Self.isBullet(Substring(block)) {
+                    HStack(alignment:.firstTextBaseline,spacing:10) {
+                        Circle().fill(Color.nar).frame(width:6,height:6).alignmentGuide(.firstTextBaseline) { $0[.bottom]-1 }
+                        Text(verbatim:styled(String(block.dropFirst(2)))).font(.system(size:16)).lineSpacing(5)
+                    }
+                } else {
+                    Text(verbatim:styled(block)).font(.system(size:16)).lineSpacing(6)
+                }
+            }
+        }
+        .foregroundStyle(.primary).textSelection(.enabled).frame(maxWidth:720,alignment:.leading).frame(maxWidth:.infinity,alignment:.leading)
+    }
+}
+
+/// A vertical scale on the right of Explain Simpler. Down is simpler; every level writes for adults.
 struct SimplicitySlider:View {
     let level:Int
     let onChange:(Int)->Void

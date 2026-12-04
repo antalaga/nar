@@ -32,7 +32,7 @@ struct TextActionSettingsView:View {
                         Spacer()
                         Picker("Explain Simpler",selection:Binding(get:{settings.simplicity},set:{settings.simplicity=$0})) {
                             ForEach(Array(TextAction.simplicityLevels),id:\.self) { level in LText(TextAction.simplicityNames[level-1]).tag(level) }
-                        }.labelsHidden().pickerStyle(.segmented).frame(width:420)
+                        }.labelsHidden().pickerStyle(.segmented).frame(width:300)
                     }
                 }
             }

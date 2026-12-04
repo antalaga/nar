@@ -20,12 +20,18 @@ final class TextActionTests:XCTestCase {
         XCTAssertTrue(TextAction.languages.contains(TextAction.systemLanguage))
     }
     func testSimplicityLevelGoesIntoTheExplainRequest() {
-        let simple=TextAction.message(prompt:TextAction.simplify.defaultPrompt,language:"English",text:"Quantum entanglement",extra:TextAction.simplicityInstruction(5))
-        XCTAssertTrue(simple.contains("Level 5 of 5"))
+        let simple=TextAction.message(prompt:TextAction.simplify.defaultPrompt,language:"English",text:"Quantum entanglement",extra:TextAction.simplicityInstruction(3))
+        XCTAssertTrue(simple.contains("Level 3 of 3"))
+        XCTAssertTrue(simple.contains("adult"))
+        XCTAssertTrue(TextAction.simplicityInstruction(2,words:100).contains("at most 110 words"))
+        XCTAssertEqual(TextAction.simplicityWordLimit(1,words:100),80)
+        XCTAssertEqual(TextAction.simplicityWordLimit(3,words:100),160)
+        XCTAssertEqual(TextAction.simplicityWordLimit(1,words:5),40)
+        XCTAssertEqual(TextAction.simplicityWordLimit(3,words:5000),320)
         XCTAssertEqual(TextAction.defaultSimplicity,1)
         XCTAssertEqual(TextAction.simplicityNames.count,TextAction.simplicityLevels.count)
-        XCTAssertNotEqual(TextAction.simplicityInstruction(1),TextAction.simplicityInstruction(5))
-        XCTAssertEqual(TextAction.simplicityInstruction(99),TextAction.simplicityInstruction(5))
+        XCTAssertNotEqual(TextAction.simplicityInstruction(1),TextAction.simplicityInstruction(3))
+        XCTAssertEqual(TextAction.simplicityInstruction(99),TextAction.simplicityInstruction(3))
         XCTAssertEqual(TextAction.simplicityInstruction(-3),TextAction.simplicityInstruction(1))
         XCTAssertTrue(TextAction.simplicityLevels.contains(TextAction.defaultSimplicity))
     }

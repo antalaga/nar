@@ -16,11 +16,12 @@ import NarCore
     func isDefault(_ action:TextAction)->Bool { defaults.string(forKey:promptKey(action)) == nil }
     func restoreDefaults() { for action in TextAction.allCases { defaults.removeObject(forKey:promptKey(action)) };revision += 1 }
 
-    /// How simple Explain Simpler writes, from 1 (simple) to 5 (as simple as possible). The levels were
-    /// rewritten, so the key is new: an older choice does not carry over.
+    /// The level Explain Simpler starts at, from 1 (simple) to 3 (simplest), as set in Settings › Text.
+    /// The scale in the result window does not change it. (Earlier builds saved the scale here under
+    /// other keys; the new key drops that.)
     var simplicity:Int {
-        get { let value=defaults.integer(forKey:"textActionSimplicityLevel");return TextAction.simplicityLevels.contains(value) ? value:TextAction.defaultSimplicity }
-        set { defaults.set(newValue,forKey:"textActionSimplicityLevel");revision += 1 }
+        get { let value=defaults.integer(forKey:"textActionExplainStart");return TextAction.simplicityLevels.contains(value) ? value:TextAction.defaultSimplicity }
+        set { defaults.set(newValue,forKey:"textActionExplainStart");revision += 1 }
     }
     /// The language Translate uses first.
     var preferredLanguage:String {
