@@ -95,7 +95,7 @@ Nar saves the result next to the original file.
 4. Open Nar. **Settings** opens on the first launch.
 5. Install the optional tools if you need them. See [Extra tools](#extra-tools).
 
-Nar is a menu-bar app. The pomegranate icon at the top of the screen opens **Settings**, **Check for Updates** and **Quit Nar**. A Dock icon appears only while one of Nar's windows is open.
+Nar runs in the background. It has no Dock icon. The menu-bar icon is **off by default**; turn it on in **Settings › General › Startup**. When it is on, it opens **Settings**, **Check for Updates** and **Quit Nar**.
 
 ### If macOS warns you
 
@@ -151,8 +151,8 @@ If Nar installed `yt-dlp` itself, **Update yt-dlp…** in **Settings › Tools**
 
 Nar does not update itself. It only tells you that a new version exists.
 
-- **Automatic:** once a day Nar asks GitHub for the latest release. If it is newer, the menu-bar icon shows a dot and Nar tells you once. Turn this off in **Settings › General › Updates**.
-- **Manual:** choose **Check for Updates…** in the menu bar, or the button in **Settings › General › Updates**. Nar checks now and tells you the result.
+- **Automatic:** once a day Nar asks GitHub for the latest release. If it is newer, Nar tells you once. If the menu-bar icon is on, it also shows a dot. Turn this off in **Settings › General › Updates**.
+- **Manual:** open **Settings › General › Updates** and click **Check for Updates…**. When the menu-bar icon is on, the icon's menu has the same command. Nar checks now and tells you the result.
 - **Install:** download the new zip from the Releases page, quit Nar, replace the old **Nar.app** in Applications, and open Nar again.
 
 Your settings stay the same when the app has the same bundle ID. Extra tools and Narplayer update separately.
@@ -162,7 +162,7 @@ Your settings stay the same when the app has the same bundle ID. Extra tools and
 - **Open is missing from the wheel.** Install Narplayer in **Settings › Tools › Player**.
 - **A conversion fails.** Install the Media or Office tools in **Settings › Tools**.
 - **Chat is missing or does not answer.** Connect a service and choose a model in **Settings › AI**.
-- **The menu-bar icon is missing.** Open Nar again from Applications.
+- **The menu-bar icon is missing.** Turn on **Show the menu bar icon** in **Settings › General › Startup**.
 - **Window arranging does not work.** Turn it on in **Settings › Wheel**, then allow Nar in **System Settings → Privacy & Security → Accessibility**.
 - **Something else.** In **Settings › About**, click **Report an issue**. **Copy Diagnostics** copies the app version, macOS version and tool state. It does not copy your files or keys.
 

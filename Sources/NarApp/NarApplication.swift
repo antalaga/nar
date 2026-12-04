@@ -6,7 +6,10 @@ import Carbon
 import Combine
 import ApplicationServices
 
-extension Notification.Name { static let checkForUpdates=Notification.Name("NarCheckForUpdates") }
+extension Notification.Name {
+    static let checkForUpdates=Notification.Name("NarCheckForUpdates")
+    static let menuBarIconChanged=Notification.Name("NarMenuBarIconChanged")
+}
 
 @main
 enum NarApplication {
@@ -136,7 +139,7 @@ struct SettingsRoot:View {
 
     func applicationDidFinishLaunching(_ notification:Notification) {
         NarAppearance.apply()
-        UserDefaults.standard.register(defaults:["enabled":true,"reveal":true,"sound":true,"convertKey":"shift","toolsKey":"command","actionsKey":"control","wheelScale":1.0,"windowManagementEnabled":false,"automaticUpdateCheck":true])
+        UserDefaults.standard.register(defaults:["enabled":true,"reveal":true,"sound":true,"convertKey":"shift","toolsKey":"command","actionsKey":"control","wheelScale":1.0,"windowManagementEnabled":false,"automaticUpdateCheck":true,"showMenuBarIcon":false])
         // Settings left behind by removed switches would otherwise apply with no way to change them.
         for key in ["reduceAnimations","hiddenStatusMenuItems","history","hasCompletedWelcome"] { UserDefaults.standard.removeObject(forKey:key) }
         // The wheel color setting became the app color. Keep a color picked before.
@@ -154,15 +157,9 @@ struct SettingsRoot:View {
         let editItem=NSMenuItem(title:"Edit",action:nil,keyEquivalent:"");editItem.submenu=edit;mainMenu.addItem(editItem);NSApp.mainMenu=mainMenu
         let windowMenu=NSMenu(title:"Window");windowMenu.addItem(withTitle:"Close Window",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w");let windowItem=NSMenuItem(title:"Window",action:nil,keyEquivalent:"");windowItem.submenu=windowMenu;mainMenu.addItem(windowItem);NSApp.windowsMenu=windowMenu
         L10n.localize(mainMenu)
-        let status=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
-        status.button?.image=NarArtwork.menuIcon()
-        let statusMenu=NSMenu()
-        let settingsItem=NSMenuItem(title:L10n.text("Settings…"),action:#selector(showSettings),keyEquivalent:"");settingsItem.target=self;statusMenu.addItem(settingsItem)
-        let checkItem=NSMenuItem(title:L10n.text("Check for Updates…"),action:#selector(checkForUpdates),keyEquivalent:"");checkItem.target=self;statusMenu.addItem(checkItem);updateMenuItem=checkItem
-        statusMenu.addItem(.separator())
-        let quitItem=NSMenuItem(title:L10n.text("Quit Nar"),action:#selector(quit),keyEquivalent:"");quitItem.target=self;statusMenu.addItem(quitItem)
-        status.menu=statusMenu;statusItem=status
         updateChecker.$available.receive(on:RunLoop.main).sink { [weak self] _ in self?.updateStatusItem() }.store(in:&updateObservations)
+        NotificationCenter.default.publisher(for:.menuBarIconChanged).sink { [weak self] _ in self?.applyMenuBarIconSetting() }.store(in:&updateObservations)
+        applyMenuBarIconSetting()
         NotificationCenter.default.publisher(for:.narLanguageChanged).sink { _ in L10n.localize(NSApp.mainMenu);L10n.updateWindowTitles() }.store(in:&updateObservations)
         // The value is published before it is stored, so look again once the job has really stopped.
         state.$working.filter { !$0 }.receive(on:DispatchQueue.main).sink { [weak self] _ in self?.terminateIfWorkStopped() }.store(in:&updateObservations)
@@ -301,6 +298,27 @@ struct SettingsRoot:View {
         if let downloadHotKey { UnregisterEventHotKey(downloadHotKey) }
         if let downloadHotKeyHandler { RemoveEventHandler(downloadHotKeyHandler) }
     }
+    /// The menu-bar icon is optional and off by default.
+    private func applyMenuBarIconSetting() {
+        let show=UserDefaults.standard.object(forKey:"showMenuBarIcon") as? Bool ?? false
+        if show { installStatusItem() } else { removeStatusItem() }
+    }
+    private func installStatusItem() {
+        guard statusItem == nil else { updateStatusItem();return }
+        let status=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
+        status.button?.image=NarArtwork.menuIcon()
+        let statusMenu=NSMenu()
+        let settingsItem=NSMenuItem(title:L10n.text("Settings…"),action:#selector(showSettings),keyEquivalent:"");settingsItem.target=self;statusMenu.addItem(settingsItem)
+        let checkItem=NSMenuItem(title:L10n.text("Check for Updates…"),action:#selector(checkForUpdates),keyEquivalent:"");checkItem.target=self;statusMenu.addItem(checkItem);updateMenuItem=checkItem
+        statusMenu.addItem(.separator())
+        let quitItem=NSMenuItem(title:L10n.text("Quit Nar"),action:#selector(quit),keyEquivalent:"");quitItem.target=self;statusMenu.addItem(quitItem)
+        status.menu=statusMenu;statusItem=status
+        updateStatusItem()
+    }
+    private func removeStatusItem() {
+        if let statusItem { NSStatusBar.system.removeStatusItem(statusItem);self.statusItem=nil }
+        updateMenuItem=nil
+    }
     @objc func checkForUpdates() {
         guard !updateChecker.checking else { return }
         Task {
@@ -325,7 +343,8 @@ struct SettingsRoot:View {
         else { UserDefaults.standard.set(release.version,forKey:updateChecker.skippedKey) }
     }
     private func updateStatusItem() {
-        statusItem?.button?.image=NarArtwork.menuIcon(updateAvailable:updateChecker.available != nil)
+        guard let statusItem else { updateMenuItem=nil;return }
+        statusItem.button?.image=NarArtwork.menuIcon(updateAvailable:updateChecker.available != nil)
         if let release=updateChecker.available { updateMenuItem?.title=L10n.text("Update to")+" "+release.version+"…" }
         else { updateMenuItem?.title=L10n.text("Check for Updates…") }
     }

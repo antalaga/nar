@@ -18,6 +18,7 @@ struct SettingsView:View {
     @AppStorage("wheelScale") private var wheelScale=1.0
     @AppStorage("conversionFanTheme") private var fanTheme="glass"
     @AppStorage(UpdateChecker.automaticKey) private var automaticUpdates=true
+    @AppStorage("showMenuBarIcon") private var showMenuBarIcon=false
     @AppStorage(NarAccent.key) private var accent=NarAccent.presets[0].hex
     @AppStorage("soundsAndHapticsEnabled") private var feedback=true
     @AppStorage("floatWheelBehavior") private var floatBehavior="addToExisting"
@@ -58,6 +59,7 @@ struct SettingsView:View {
         .onChange(of:section) { if $0 == .tools { toolSetup.refresh() } }
         .onChange(of:feedback) { UserDefaults.standard.set($0,forKey:"sound") }
         .onChange(of:automaticUpdates) { if $0 { UpdateChecker.shared.start() } }
+        .onChange(of:showMenuBarIcon) { _ in NotificationCenter.default.post(name:.menuBarIconChanged,object:nil) }
         .onChange(of:appAppearance) { NarAppearance.apply($0) }
     }
     /// Settings is one screen of the main window; its parts are tabs, not a second sidebar.
@@ -99,6 +101,7 @@ struct SettingsView:View {
             GroupBox("Startup") {
                 VStack(alignment:.leading,spacing:14) {
                     switchRow("Open Nar when I log in",Binding(get:{launch},set:updateLaunch))
+                    switchRow("Show the menu bar icon",$showMenuBarIcon)
                     if launchNeedsApproval { HStack { LText("Allow Nar in macOS Login Items.").font(.caption).foregroundStyle(.secondary);Spacer();Button("Open Login Items") { SMAppService.openSystemSettingsLoginItems() }.buttonStyle(NarButtonStyle(.quiet,compact:true)) } }
                     if let launchError { LText(launchError).font(.caption).foregroundStyle(.orange).fixedSize(horizontal:false,vertical:true) }
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
