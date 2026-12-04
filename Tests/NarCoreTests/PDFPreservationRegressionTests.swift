@@ -140,23 +140,33 @@ final class PDFPreservationRegressionTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: input), before)
     }
 
-    func testCustomPageLabelsRefuseMergeFromEitherSourceButIdentityKeepsLabels() throws {
+    func testCustomPageLabelsFollowPagesWhenMergingAndReordering() throws {
         let plain = try fixture("Plain labels merge", prefix: "PLAIN", fields: false, attachment: false)
         let labelled = try fixture("Annex labels", prefix: "LABELLED", fields: false, attachment: false, pageLabels: true)
-        for inputs in [[plain, labelled], [labelled, plain]] {
-            try assertRefused(.mergePDF, inputs: inputs, options: .init(), reason: "custom page labels while merging documents")
+        func labels(_ url: URL) throws -> [String] {
+            let document = try XCTUnwrap(PDFDocument(url: url))
+            return (0..<document.pageCount).map { document.page(at: $0)?.label ?? "" }
         }
-        let output = try export(.organizePDF, inputs: [labelled])
-        let document = try XCTUnwrap(CGPDFDocument(output as CFURL))
-        let catalog = try XCTUnwrap(document.catalog)
-        var labels: CGPDFDictionaryRef?, numbers: CGPDFArrayRef?, first: CGPDFDictionaryRef?, prefix: CGPDFStringRef?
-        XCTAssertTrue(CGPDFDictionaryGetDictionary(catalog, "PageLabels", &labels))
-        let dictionary = try XCTUnwrap(labels)
-        XCTAssertTrue(CGPDFDictionaryGetArray(dictionary, "Nums", &numbers))
-        let array = try XCTUnwrap(numbers)
-        XCTAssertTrue(CGPDFArrayGetDictionary(array, 1, &first))
-        XCTAssertTrue(CGPDFDictionaryGetString(try XCTUnwrap(first), "P", &prefix))
-        XCTAssertEqual(try XCTUnwrap(CGPDFStringCopyTextString(try XCTUnwrap(prefix))) as String, "ANNEX-")
+        XCTAssertEqual(try labels(export(.organizePDF, inputs: [labelled])), ["ANNEX-i", "ANNEX-ii"])
+        XCTAssertEqual(try labels(export(.mergePDF, inputs: [plain, labelled])), ["1", "2", "ANNEX-i", "ANNEX-ii"])
+        XCTAssertEqual(try labels(export(.mergePDF, inputs: [labelled, plain])), ["ANNEX-i", "ANNEX-ii", "1", "2"])
+        var options = OperationOptions()
+        options.pdfPageOrder = [1, 0]
+        XCTAssertEqual(try labels(export(.organizePDF, inputs: [labelled], options: options)), ["ANNEX-ii", "ANNEX-i"])
+    }
+
+    func testSignedPDFReordersWithoutTheSignatureAndKeepsItsVisibleStamp() throws {
+        let signed = try fixture("Signed certificate", prefix: "SIGNED", attachment: false, signed: true)
+        var options = OperationOptions()
+        options.pdfPageOrder = [1, 0]
+        let output = try export(.organizePDF, inputs: [signed], options: options)
+        let document = try XCTUnwrap(PDFDocument(url: output))
+        XCTAssertEqual(document.pageCount, 2)
+        XCTAssertTrue(document.page(at: 0)?.string?.contains("SECOND_SECRET_PAGE") == true)
+        XCTAssertEqual(document.page(at: 1)?.annotations.map(\.type), ["Stamp"])
+        let text = String(decoding: try Data(contentsOf: output), as: UTF8.self)
+        XCTAssertFalse(text.contains("/ByteRange"))
+        XCTAssertFalse(text.contains("/DocMDP"))
     }
 
     func testOrdinaryPasswordPDFKeepsOrganizeSplitAndMergeWithSuppliedPassword() throws {
@@ -233,18 +243,18 @@ final class PDFPreservationRegressionTests: XCTestCase {
 
     /// A hand-written, unencrypted ordinary AcroForm fixture avoids depending on
     /// the writer under test or any build-directory / third-party test assets.
-    private func fixture(_ name: String, prefix: String, fields: Bool = true, attachment: Bool = true, tagged: Bool = false, crossPageReply: Bool = false, pageLabels: Bool = false) throws -> URL {
+    private func fixture(_ name: String, prefix: String, fields: Bool = true, attachment: Bool = true, tagged: Bool = false, crossPageReply: Bool = false, pageLabels: Bool = false, signed: Bool = false) throws -> URL {
         func stream(_ content: String, _ attributes: String = "") -> String { "<< /Length \(content.utf8.count) \(attributes) >>\nstream\n\(content)\nendstream" }
         func appearance(_ value: String) -> String { stream("BT /F1 11 Tf 4 8 Td (\(value)) Tj ET", "/Type /XObject /Subtype /Form /BBox [0 0 180 24] /Resources << /Font << /F1 5 0 R >> >>") }
         let objects = [
-            "<< /Type /Catalog /Pages 2 0 R \(fields ? "/AcroForm 12 0 R" : "") \(attachment ? "/Names << /EmbeddedFiles << /Names [(Essential.txt) 13 0 R] >> >>" : "") \(tagged ? "/StructTreeRoot 17 0 R /MarkInfo << /Marked true >>" : "") \(pageLabels ? "/PageLabels << /Nums [0 << /S /r /P (ANNEX-) >>] >>" : "") >>",
+            "<< /Type /Catalog /Pages 2 0 R \(fields ? "/AcroForm 12 0 R" : "") \(attachment ? "/Names << /EmbeddedFiles << /Names [(Essential.txt) 13 0 R] >> >>" : "") \(tagged ? "/StructTreeRoot 17 0 R /MarkInfo << /Marked true >>" : "") \(pageLabels ? "/PageLabels << /Nums [0 << /S /r /P (ANNEX-) >>] >>" : "") \(signed ? "/Perms << /DocMDP 18 0 R >>" : "") >>",
             "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 360 240] /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R /Annots [\(fields ? "8 0 R" : "") \(crossPageReply ? "15 0 R" : "")] >>",
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 480 240] /Resources << /Font << /F1 5 0 R >> >> /Contents 7 0 R /Annots [\(fields ? "9 0 R" : "") \(crossPageReply ? "16 0 R" : "")] >>",
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
             stream("BT /F1 14 Tf 20 190 Td (FIRST_PUBLIC_PAGE) Tj ET"),
             stream("BT /F1 14 Tf 20 190 Td (SECOND_SECRET_PAGE) Tj ET"),
-            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Account) /V (\(prefix)_FIRST_VALUE) /P 3 0 R /Rect [20 100 200 124] /DA (/F1 11 Tf 0 g) /AP << /N 10 0 R >> >>",
+            signed ? "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Signature) /V 18 0 R /F 4 /P 3 0 R /Rect [20 100 200 124] /AP << /N 10 0 R >> >>" : "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Account) /V (\(prefix)_FIRST_VALUE) /P 3 0 R /Rect [20 100 200 124] /DA (/F1 11 Tf 0 g) /AP << /N 10 0 R >> >>",
             "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Private) /V (\(prefix)_SECOND_PRIVATE_VALUE) /P 4 0 R /Rect [20 100 200 124] /DA (/F1 11 Tf 0 g) /AP << /N 11 0 R >> >>",
             appearance(prefix + "_FIRST_VALUE"),
             appearance(prefix + "_SECOND_PRIVATE_VALUE"),
@@ -253,7 +263,8 @@ final class PDFPreservationRegressionTests: XCTestCase {
             stream(prefix + "_ATTACHMENT_PAYLOAD", "/Type /EmbeddedFile"),
             "<< /Type /Annot /Subtype /Text /P 3 0 R /Rect [4 4 20 20] /Contents (PUBLIC_REPLY) /IRT 16 0 R >>",
             "<< /Type /Annot /Subtype /Text /P 4 0 R /Rect [4 4 20 20] /Contents (SECRET_REMOVED_NOTE) >>",
-            "<< /Type /StructTreeRoot /K [] >>"
+            "<< /Type /StructTreeRoot /K [] >>",
+            "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /ByteRange [0 10 20 30] /Contents <00> >>"
         ]
         var bytes = Data("%PDF-1.7\n".utf8), offsets: [Int] = []
         for (index, object) in objects.enumerated() {

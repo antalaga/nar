@@ -48,6 +48,16 @@ enum WebLinkPayload {
         }
         group.notify(queue:.main) { if load==providerLoad { completion(result.resolved()) } }
     }
+    /// Selected text that is being dragged: plain text with no file, link or picture on the board.
+    /// A single web address is a link, not text.
+    static func selectedText(from board:NSPasteboard)->String? {
+        let types=Set(board.types ?? [])
+        guard types.contains(.string),!types.contains(.fileURL),!types.contains(.URL),!types.contains(.tiff),!types.contains(.png),
+              !types.contains(NSPasteboard.PasteboardType("public.jpeg")),!types.contains(listTypes[0]) else { return nil }
+        guard let text=board.string(forType:.string)?.trimmingCharacters(in:.whitespacesAndNewlines),!text.isEmpty else { return nil }
+        if !text.contains(where:\.isWhitespace),let url=URL(string:text),url.scheme != nil,url.host != nil { return nil }
+        return text
+    }
     static func clipboardLink()->URL? { urls(from:.general).first(where:{!$0.isFileURL}) }
 
     private final class Representations:@unchecked Sendable {

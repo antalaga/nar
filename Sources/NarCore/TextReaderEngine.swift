@@ -121,7 +121,7 @@ public enum TextReaderEngine {
                         progress((Double(index)+Double(pageIndex+1)/Double(max(1,document.pageCount)))/Double(max(1,inputs.count)),"\(input.lastPathComponent), page \(pageIndex+1)")
                     }
                 } else {
-                    report.pages.append(try readImage(ImageEngine.load(input),name:input.lastPathComponent,page:nil,accurate:accurate,token:token))
+                    report.pages.append(try readImage(readable(ImageEngine.load(input)),name:input.lastPathComponent,page:nil,accurate:accurate,token:token))
                 }
             } catch {
                 try token.check()
@@ -189,6 +189,18 @@ public enum TextReaderEngine {
         case .code39: return "Code 39"
         default: return "Barcode"
         }
+    }
+
+    /// Text reading slows down a lot on very large photos and gains nothing past about 4096 pixels.
+    static func readable(_ image:CGImage,longest:Int=4096)->CGImage {
+        let side=max(image.width,image.height)
+        guard side>longest else { return image }
+        let scale=Double(longest)/Double(side),w=max(1,Int(Double(image.width)*scale)),h=max(1,Int(Double(image.height)*scale))
+        guard let context=CGContext(data:nil,width:w,height:h,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpace(name:CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else { return image }
+        context.interpolationQuality = .high
+        context.setFillColor(CGColor(red:1,green:1,blue:1,alpha:1));context.fill(CGRect(x:0,y:0,width:w,height:h))
+        context.draw(image,in:CGRect(x:0,y:0,width:w,height:h))
+        return context.makeImage() ?? image
     }
 
     static func onWhite(_ image:CGImage)->CGImage {

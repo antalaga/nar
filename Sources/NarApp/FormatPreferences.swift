@@ -53,6 +53,10 @@ struct GeneralFormatSettings:Equatable {
     var renamePattern=NamePattern.standard
     var audioBitrate=256
     var videoMaxHeight=0
+    /// How Word and Pages files are made from a PDF: editable text, or the pages as they look.
+    var documentLayout="editable"
+    /// How an EPUB is made from a PDF: text that flows, or the pages as they look.
+    var epubLayout="reflowable"
 }
 
 @MainActor final class FormatPreferences:ObservableObject {
@@ -75,7 +79,7 @@ struct GeneralFormatSettings:Equatable {
     }
     func restoreDefaults(for format:String) { defaults.removeObject(forKey:key(format));revision += 1 }
 
-    private enum GeneralKey { static let quality="generalQuality",metadata="generalPreserveMetadata",rename="renameConverted",pattern="renamePattern",bitrate="generalAudioBitrate",height="generalVideoMaxHeight" }
+    private enum GeneralKey { static let quality="generalQuality",metadata="generalPreserveMetadata",rename="renameConverted",pattern="renamePattern",bitrate="generalAudioBitrate",height="generalVideoMaxHeight",document="generalDocumentLayout",epub="generalEPUBLayout" }
     var general:GeneralFormatSettings {
         var value=GeneralFormatSettings()
         if let raw=defaults.string(forKey:GeneralKey.quality),let quality=OutputQuality(rawValue:raw) { value.quality=quality }
@@ -84,6 +88,8 @@ struct GeneralFormatSettings:Equatable {
         if let pattern=defaults.string(forKey:GeneralKey.pattern) { value.renamePattern=pattern }
         if defaults.object(forKey:GeneralKey.bitrate) != nil { value.audioBitrate=defaults.integer(forKey:GeneralKey.bitrate) }
         if defaults.object(forKey:GeneralKey.height) != nil { value.videoMaxHeight=defaults.integer(forKey:GeneralKey.height) }
+        if let layout=defaults.string(forKey:GeneralKey.document) { value.documentLayout=layout }
+        if let layout=defaults.string(forKey:GeneralKey.epub) { value.epubLayout=layout }
         return value
     }
     func saveGeneral(_ value:GeneralFormatSettings) {
@@ -93,16 +99,21 @@ struct GeneralFormatSettings:Equatable {
         defaults.set(value.renamePattern,forKey:GeneralKey.pattern)
         defaults.set(value.audioBitrate,forKey:GeneralKey.bitrate)
         defaults.set(value.videoMaxHeight,forKey:GeneralKey.height)
+        defaults.set(value.documentLayout,forKey:GeneralKey.document)
+        defaults.set(value.epubLayout,forKey:GeneralKey.epub)
         revision += 1
     }
     func restoreGeneralDefaults() {
-        for key in [GeneralKey.quality,GeneralKey.metadata,GeneralKey.rename,GeneralKey.pattern,GeneralKey.bitrate,GeneralKey.height,"defaultImageCompressionStrength","defaultImageCompressionSize","defaultVideoCompressionStrength"] { defaults.removeObject(forKey:key) }
+        for key in [GeneralKey.quality,GeneralKey.metadata,GeneralKey.rename,GeneralKey.pattern,GeneralKey.bitrate,GeneralKey.height,GeneralKey.document,GeneralKey.epub,"defaultImageCompressionStrength","defaultImageCompressionSize","defaultVideoCompressionStrength","conversionOriginal"] { defaults.removeObject(forKey:key) }
+        // Older versions kept choices per format. Those are gone, so clear what is left of them.
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("conversionProfile.") { defaults.removeObject(forKey:key) }
         revision += 1
     }
 
-    /// The options a conversion to `format` uses: the format's own choices, and General for the rest.
+    /// The options a conversion to `format` uses. One set of choices serves every format; the
+    /// rarely changed details (GIF size, archive compression) keep their good defaults.
     func options(for format:String)->OperationOptions {
-        let profile=profile(for:format),general=general
+        let profile=OutputFormatProfile(),general=general
         let id=Self.normalize(format)
         var options=OperationOptions()
         options.quality=(profile.quality ?? general.quality).value
@@ -114,8 +125,8 @@ struct GeneralFormatSettings:Equatable {
         options.gifFrameRate=profile.gifFrameRate
         options.gifMaxWidth=profile.gifMaxWidth
         options.compressionPreset=profile.compressionPreset
-        options.epubLayout=profile.epubLayout
-        options.pdfOfficeLayout=profile.pdfOfficeLayout
+        options.epubLayout=general.epubLayout
+        options.pdfOfficeLayout=general.documentLayout
         return options
     }
     /// The pattern a format renames by, or nil when it keeps the original's name. Only photos and videos are renamed.

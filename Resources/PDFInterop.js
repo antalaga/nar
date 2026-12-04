@@ -24,7 +24,6 @@ function preflight(doc,selection,willNamespace) {
  for(const feature of ["StructTreeRoot","OCProperties","Collection","Perms"])if(doc.catalog.has(name(feature)))unsupported({StructTreeRoot:"accessibility tags",OCProperties:"optional content layers",Collection:"a portfolio collection",Perms:"document signatures"}[feature]);
  if(doc.isEncrypted)unsupported("encryption");
  if(doc.catalog.lookupMaybe(name("MarkInfo"),PDFDict)?.lookupMaybe(name("Marked"),PDFBool)?.asBoolean())unsupported("accessibility tags");
- if(doc.catalog.has(name("PageLabels"))&&(selection.length!==doc.getPageCount()||selection.some((value,index)=>value!==index)))unsupported("custom page labels while changing page order");
  const form=doc.catalog.lookupMaybe(name("AcroForm"),PDFDict);
  if(form) {
   if(form.has(name("XFA")))unsupported("XFA forms");
@@ -203,7 +202,43 @@ function sortAttachmentNames(doc) {
  const values=[];for(const [key,value]of pairs){values.push(PDFHexString.fromText(key.decodeText()));values.push(value);}
  dictionary.set(name("EmbeddedFiles"),doc.context.obj({Names:values}));
 }
-async function load(base64) {check();let d;try{d=await PDFDocument.load(base64,{parseSpeed:Infinity,updateMetadata:false,throwOnInvalidObject:true});}catch(error){if(error instanceof PDFLib.EncryptedPDFError||String(error.message||error).startsWith('Input document to `PDFDocument.load` is encrypted.'))unsupported("encryption");throw error;}check();return d;}
+// The owner decides: a page change on a signed PDF goes ahead. Any change breaks a digital
+// signature, so the copy has no signature. A visible signature stays on its page as a plain stamp.
+function stripSignatures(doc) {
+ const context=doc.context,catalog=doc.catalog;
+ let signed=catalog.has(name("Perms"))||catalog.has(name("DSS"));
+ for(const [,obj]of context.enumerateIndirectObjects())if(obj instanceof PDFDict&&(obj.has(name("ByteRange"))||obj.get(name("FT"))===name("Sig")||obj.get(name("Type"))===name("Sig"))){signed=true;break;}
+ if(!signed)return false;
+ catalog.delete(name("Perms"));catalog.delete(name("DSS"));
+ const widgets=new Set();
+ function stamp(dict){
+  if(!(dict instanceof PDFDict)||widgets.has(dict))return;widgets.add(dict);
+  if(dict.get(name("Subtype"))!==name("Widget"))return;
+  dict.set(name("Subtype"),name("Stamp"));
+  for(const key of ["FT","V","Parent","Kids","T","TU","TM","Ff","Lock","SV","DV","MK","DA","A","AA"])dict.delete(name(key));
+ }
+ function prune(array,depth){
+  if(!array||depth>128)return;
+  for(let i=array.size()-1;i>=0;i--){
+   const field=array.lookup(i);if(!(field instanceof PDFDict))continue;
+   if(field.get(name("FT"))===name("Sig")){
+    const kids=field.lookupMaybe(name("Kids"),PDFArray);
+    if(kids)for(let k=0;k<kids.size();k++)stamp(kids.lookup(k));
+    array.remove(i);stamp(field);
+   } else prune(field.lookupMaybe(name("Kids"),PDFArray),depth+1);
+  }
+ }
+ const form=catalog.lookupMaybe(name("AcroForm"),PDFDict);
+ if(form){form.delete(name("SigFlags"));prune(form.lookupMaybe(name("Fields"),PDFArray),0);}
+ // A signature widget that is not in the form registry is still a signature on the page.
+ for(const page of doc.getPages()){
+  const annots=page.node.lookupMaybe(name("Annots"),PDFArray);if(!annots)continue;
+  for(let i=0;i<annots.size();i++){const a=annots.lookup(i);if(a instanceof PDFDict&&a.get(name("FT"))===name("Sig"))stamp(a);}
+ }
+ for(const [ref,obj]of context.enumerateIndirectObjects())if(obj instanceof PDFDict&&(obj.has(name("ByteRange"))||obj.get(name("Type"))===name("Sig")))context.delete(ref);
+ gc(doc);return true;
+}
+async function load(base64) {check();let d;try{d=await PDFDocument.load(base64,{parseSpeed:Infinity,updateMetadata:false,throwOnInvalidObject:true});}catch(error){if(error instanceof PDFLib.EncryptedPDFError||String(error.message||error).startsWith('Input document to `PDFDocument.load` is encrypted.'))unsupported("encryption");throw error;}check();stripSignatures(d);return d;}
 function setPageOrder(doc,pages) {
  // Re-added pages hang off the root page-tree node, and emptied intermediate
  // nodes are pruned. Keep what each page inherited from them, as pdf-lib's copier does.
@@ -230,20 +265,73 @@ async function selectDocument(bytes,selection) {
  for(const index of selection) {if(!emitted.has(index)){emitted.add(index);final.push(byIndex.get(index));}else final.push(copies.shift());}
  setPageOrder(doc,final);validate(doc);gc(doc);validateNoRemovedPages(doc);return doc;
 }
+// Page labels: read the source number tree as ranges, then write one label per
+// output page, so reordering, removing, duplicating and merging keep each page's label.
+function pageLabelRanges(doc) {
+ const root=doc.catalog.lookupMaybe(name("PageLabels"),PDFDict);if(!root)return null;
+ const ranges=[],visiting=new Set();
+ function visit(node,depth) {
+  if(depth>64||visiting.has(node))unsupported("an invalid page label tree");visiting.add(node);
+  const nums=node.lookupMaybe(name("Nums"),PDFArray);
+  if(nums) {
+   if(nums.size()%2!==0)unsupported("an invalid page label tree");
+   for(let i=0;i<nums.size();i+=2) {
+    const key=nums.lookup(i),value=nums.lookup(i+1);
+    if(!key||typeof key.asNumber!=="function"||!(value instanceof PDFDict))unsupported("an invalid page label tree");
+    const start=key.asNumber();if(!Number.isSafeInteger(start)||start<0)unsupported("an invalid page label tree");
+    const style=value.lookupMaybe(name("S"),PDFName),prefix=value.lookup(name("P")),st=value.lookup(name("St"));
+    if(prefix&&!(prefix instanceof PDFString||prefix instanceof PDFHexString))unsupported("an invalid page label tree");
+    const first=st&&typeof st.asNumber==="function"?st.asNumber():1;
+    if(!Number.isSafeInteger(first)||first<1)unsupported("an invalid page label tree");
+    ranges.push({start,style:style||null,prefix:prefix?prefix.decodeText():null,first});
+   }
+  }
+  const kids=node.lookupMaybe(name("Kids"),PDFArray);
+  if(kids)for(let i=0;i<kids.size();i++){const kid=kids.lookup(i);if(!(kid instanceof PDFDict))unsupported("an invalid page label tree");visit(kid,depth+1);}
+  visiting.delete(node);
+ }
+ visit(root,0);ranges.sort((a,b)=>a.start-b.start);
+ if(!ranges.length||ranges[0].start!==0)ranges.unshift({start:0,style:null,prefix:null,first:1});
+ return ranges;
+}
+function labelFor(ranges,index) {
+ if(!ranges)return {style:"D",prefix:null,number:index+1};
+ let range=ranges[0];for(const r of ranges){if(r.start<=index)range=r;else break;}
+ return {style:range.style?range.style.decodeText():null,prefix:range.prefix,number:range.first+index-range.start};
+}
+function applyPageLabels(doc,sources) {
+ check();
+ if(!sources.some(s=>s.ranges)){doc.catalog.delete(name("PageLabels"));return;}
+ const labels=[];for(const s of sources)for(const index of s.selection)labels.push(labelFor(s.ranges,index));
+ const nums=doc.context.obj([]);let previous=null;
+ labels.forEach((label,i)=>{
+  const continues=previous&&previous.style===label.style&&previous.prefix===label.prefix&&label.number===previous.number+1;
+  if(!continues) {
+   const dict=doc.context.obj({Type:"PageLabel"});
+   if(label.style)dict.set(name("S"),name(label.style));
+   if(label.prefix!==null)dict.set(name("P"),PDFHexString.fromText(label.prefix));
+   if(label.number!==1)dict.set(name("St"),doc.context.obj(label.number));
+   nums.push(doc.context.obj(i));nums.push(dict);
+  }
+  previous=label;
+ });
+ doc.catalog.set(name("PageLabels"),doc.context.obj({Nums:nums}));
+}
 async function transform(request) {
  if(!request||!Array.isArray(request.sources)||!request.sources.length||!Array.isArray(request.selections)||request.sources.length!==request.selections.length)throw new Error("Choose PDF sources and a page selection for each source.");
  if(request.sources.length>1000)throw new Error("Choose no more than 1,000 PDF files at once.");
- const documents=[];let total=0;
+ const documents=[],labelSources=[];let total=0;
  for(let i=0;i<request.sources.length;i++) {
   const first=await load(request.sources[i]),selection=request.selections[i];
   if(!Array.isArray(selection)||!selection.length||selection.length>10000||!selection.every(x=>Number.isSafeInteger(x)&&x>=0&&x<first.getPageCount()))throw new Error("A selected PDF page is outside the document.");
   total+=selection.length;if(total>10000)throw new Error("Choose no more than 10,000 output pages at once.");
-  if(request.sources.length>1&&first.catalog.has(name('PageLabels')))unsupported('custom page labels while merging documents');
+  labelSources.push({ranges:pageLabelRanges(first),selection});
   preflight(first,selection,i>0);
   documents.push(await selectDocument(request.sources[i],selection));
  }
  const result=documents[0];
  for(let i=1;i<documents.length;i++){check();importRich(result,documents[i],freshPrefix(result,"Nar document "+(i+1)));}
+ applyPageLabels(result,labelSources);
  for(const [key,value]of Object.entries(request.rotations||{})) {
   const index=Number(key);if(!Number.isSafeInteger(index)||index<0||index>=result.getPageCount()||!Number.isSafeInteger(value)||value%90!==0)throw new Error("PDF rotations must be whole quarter turns on valid pages.");
   result.getPage(index).setRotation(degrees(((value%360)+360)%360));

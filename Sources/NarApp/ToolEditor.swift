@@ -90,6 +90,10 @@ struct ToolEditor:View {
     @State var annotationColor=Color(cgColor:ImageEngine.color("#FF3B30"))
     @State var annotationStroke=3.0
     @State var annotationFont=24.0
+    /// The photo text mark being typed on the picture.
+    @State var editingMarkText:Int?=nil
+    /// The video text being typed on the video.
+    @State var editingVideoText:Int?=nil
     @State var annotationFontFamily="system"
     @State var previewZoom:CGFloat=1
     /// Changes to zoom the preview in on the crop, or back out.
@@ -556,7 +560,9 @@ struct ToolEditor:View {
             zoom:$previewZoom,onStroke:marking ? addAnnotation:nil,onMoveAnnotation:{i,r,points in guard options.imageAnnotations.indices.contains(i) else { return };options.imageAnnotations[i].rect=r;options.imageAnnotations[i].points=points},
             onMoveRedaction:redacting ? {i,r in options.redactions[i]=r}:nil,onMoveCrop:cropping ? {r in setCrop(r)}:nil,cropEnabled:cropping && !showOriginal,cropAspectRatio:cropAspectRatio,onCropInteraction:cropInteraction,zoomsToCrop:cropping,cropZoomRequest:cropZoomRequest,
             annotationStyle:marking && !showOriginal ? annotationStyle:nil,annotationSource:previewImage ?? baseImage,liveAnnotations:photoEditor,selection:$canvasSelection,
-            dimOutside:editing && part != .crop && !fullCrop ? options.crop:nil,panByDrag:!editing && !(tool == .cropImage || tool == .redactImage || tool == .annotateImage),onPlace:marking ? placeMark:nil) { rect in
+            dimOutside:editing && part != .crop && !fullCrop ? options.crop:nil,panByDrag:!editing && !(tool == .cropImage || tool == .redactImage || tool == .annotateImage),onPlace:marking ? placeMark:nil,
+            editingText:marking && !showOriginal ? editingMarkText:nil,onBeginText:marking ? { i in canvasSelection = .annotation(i);editingMarkText=i }:nil,
+            onTextChange:{ i,text in setMarkText(i,text) },onEndText:{ endMarkText() }) { rect in
             if cropping { setCrop(rect) } else if redacting { options.redactions.append(rect);canvasSelection = .redaction(options.redactions.count-1) }
         }.frame(minHeight:200,maxHeight:.infinity).background(Color.black.opacity(0.94)).clipShape(RoundedRectangle(cornerRadius:18,style:.continuous))
         .overlay(alignment:.bottomTrailing) {
@@ -773,7 +779,7 @@ struct ToolEditor:View {
         } catch { /* A later edit cancels an obsolete preview; Apply reports export errors. */ }
     }
     var annotationStyle:ImageAnnotation {
-        var a=ImageAnnotation(kind:annotationKind,rect:.init(x:0,y:0,width:0,height:0));a.text=annotationText;a.color=hex(annotationColor);a.number=options.imageAnnotations.count+1;a.strokeWidth=annotationStroke;a.fontSize=annotationFont;a.fontFamily=annotationFontFamily
+        var a=ImageAnnotation(kind:annotationKind,rect:.init(x:0,y:0,width:0,height:0));a.text=annotationText;a.color=hex(annotationColor);a.number=options.imageAnnotations.count+1;a.strokeWidth=annotationStroke*markScale;a.fontSize=annotationFont*markScale;a.fontFamily=annotationFontFamily
         return a
     }
     func addAnnotation(_ rect:EditRect,_ points:[ImagePoint]) {

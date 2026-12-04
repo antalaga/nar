@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import CoreImage
 import Vision
@@ -49,8 +50,51 @@ extension ImageEngine {
             if abs(exposure)>0.08 { result.exposure=(max(-1,min(1,exposure))*100).rounded()/100 }
         }
         result.contrast=1.06
+        // Color cast: find the Warmth and Tint that bring the photo's average color closest to neutral
+        // gray, through the same filter the editor uses. Only a clear cast is fixed, and only partly,
+        // so a sunset or a candle-lit room keeps its mood.
+        let mean=CIImage(color:CIColor(red:CGFloat(pixel[0])/255,green:CGFloat(pixel[1])/255,blue:CGFloat(pixel[2])/255)).cropped(to:CGRect(x:0,y:0,width:1,height:1))
+        func cast(_ temperature:Double,_ tint:Double)->Double {
+            var image=mean
+            if temperature != 0 || tint != 0 {
+                image=image.applyingFilter("CITemperatureAndTint",parameters:["inputNeutral":CIVector(x:6500,y:0),"inputTargetNeutral":CIVector(x:6500-temperature*3000,y:-tint*100)]).cropped(to:mean.extent)
+            }
+            var out=[UInt8](repeating:0,count:4)
+            imageContext.render(image,toBitmap:&out,rowBytes:4,bounds:mean.extent,format:.RGBA8,colorSpace:nil)
+            let r=Double(out[0]),g=Double(out[1]),b=Double(out[2])
+            return abs(r-b)+abs(g-(r+b)/2)
+        }
+        let before=cast(0,0)
+        if before>12 {
+            var best=(temperature:0.0,tint:0.0,score:before)
+            for t in stride(from:-0.6,through:0.6,by:0.05) {
+                for n in stride(from:-0.6,through:0.6,by:0.05) {
+                    let score=cast(t,n);if score<best.score { best=(t,n,score) }
+                }
+            }
+            result.temperature=(best.temperature*0.7*100).rounded()/100
+            result.tint=(best.tint*0.7*100).rounded()/100
+        }
         for key in [\ImageAdjustments.highlights,\.shadows,\.vibrance] { result[keyPath:key]=(result[keyPath:key]*100).rounded()/100 }
         return result
+    }
+
+    /// Auto for a video: the photo Auto on a few frames across the video, averaged, as a video look.
+    public static func autoVideoLook(_ url:URL,duration:Double) -> VideoLook {
+        let generator=AVAssetImageGenerator(asset:AVURLAsset(url:url))
+        generator.appliesPreferredTrackTransform=true;generator.maximumSize=CGSize(width:640,height:640)
+        let times=(1...5).map { CMTime(seconds:max(0,duration)*Double($0)/6,preferredTimescale:600) }
+        let frames=times.compactMap { try? generator.copyCGImage(at:$0,actualTime:nil) }
+        var look=VideoLook()
+        guard !frames.isEmpty else { return look }
+        let all=frames.map(autoAdjustments),n=Double(all.count)
+        func mean(_ key:KeyPath<ImageAdjustments,Double>)->Double { all.map { $0[keyPath:key] }.reduce(0,+)/n }
+        func round(_ value:Double)->Double { (value*100).rounded()/100 }
+        look.exposure=round(max(-1,min(1,mean(\.exposure))))
+        look.contrast=round(mean(\.contrast))
+        look.saturation=round(1+max(0,mean(\.vibrance))*0.4)
+        look.warmth=round(max(-1,min(1,mean(\.temperature))))
+        return look
     }
 
     /// Areas to hide: faces, all text, private details in text, or codes.

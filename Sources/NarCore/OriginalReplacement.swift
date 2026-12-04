@@ -9,6 +9,8 @@ public struct Replacement:Sendable,Equatable {
     public let trashed:URL
     /// Where the result is now. It is the original's path when the format did not change.
     public let output:URL
+    /// More results from the same original, such as the other pages of a PDF made into images.
+    public var others:[URL]=[]
 }
 
 /// The files a job made, and the originals it sent to the Trash.
@@ -29,6 +31,15 @@ public struct CaptureTime:Equatable,Sendable {
 /// Tokens: {year} {month} {day} {hour} {minute} {second} {name}. The strftime codes %Y %m %d %H %M %S work too.
 public enum NamePattern {
     public static let standard="{year}{month}{day}_{hour}{minute}{second}"
+    /// Ready-made patterns for Settings, by title. The first is the standard one.
+    public static let presets:[(title:String,pattern:String)]=[
+        ("Date taken",standard),
+        ("Date and time","{year}-{month}-{day} {hour}.{minute}.{second}"),
+        ("Date only","{year}-{month}-{day}"),
+        ("Date, then name","{year}-{month}-{day} {name}"),
+        ("Name, then date","{name} {year}-{month}-{day}"),
+        ("Year and month, then name","{year}-{month} {name}"),
+    ]
     /// Token, then the strftime code that means the same, if any.
     static let dateTokens:[(String,String)]=[("{year}","%Y"),("{month}","%m"),("{day}","%d"),("{hour}","%H"),("{minute}","%M"),("{second}","%S")]
     public static func usesDate(_ pattern:String)->Bool {
@@ -163,7 +174,7 @@ public enum OriginalReplacement {
     /// Puts the original back where it was and sends the result to the Trash.
     public static func undo(_ replacement:Replacement,trash:(URL) throws -> URL = moveToTrash) throws {
         let manager=FileManager.default
-        if (try? manager.attributesOfItem(atPath:replacement.output.path)) != nil { _=try trash(replacement.output) }
+        for output in [replacement.output]+replacement.others where (try? manager.attributesOfItem(atPath:output.path)) != nil { _=try trash(output) }
         guard (try? manager.attributesOfItem(atPath:replacement.original.path)) == nil else {
             throw NarError.failed("A file named \(replacement.original.lastPathComponent) is already there. The original is still in the Trash.")
         }

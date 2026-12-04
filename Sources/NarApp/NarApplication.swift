@@ -185,6 +185,8 @@ struct SettingsRoot:View {
         }.store(in:&updateObservations)
         wheel=WheelController(state:state)
         monitor=DragMonitor(onEnd:{ [weak self] in self?.wheel.endDrag() }) { [weak self] urls,mode,point in self?.wheel.show(inputs:urls,mode:mode,at:point) }
+        monitor.onText = { [weak self] text,point in self?.wheel.showText(text,at:point) }
+        state.onTextAction = { action,text in TextActionWindow.show(text:text,action:action) }
         windowManagement=WindowManagementController(fileWheelIsVisible:{ [weak self] in self?.wheel.panel?.isVisible == true })
         windowManagement.onNotice = { message in
             let alert=NSAlert();alert.messageText=L10n.text("Window arrangement");alert.informativeText=L10n.text(message)
@@ -198,7 +200,8 @@ struct SettingsRoot:View {
         state.onShowTool = { [weak self] tool in self?.showTool(tool) }
         state.onPlay = { [weak self] urls in Narplayer.open(urls) { self?.state.error=$0 } }
         state.onChat = { [weak self] urls in self?.showChat(urls) }
-        state.onEPUBOptions = { [weak self] in guard let self else { return };let window=self.makeWindow(title:"Convert to EPUB",size:NSSize(width:530,height:390),view:EPUBOptionsView(state:self.state,inputs:self.state.inputs));self.state.retainToolWindow(window);window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true) }
+        state.onInfo = { [weak self] urls in self?.showInfo(urls) }
+        state.onEPUBOptions = { [weak self] in guard let self else { return };let window=self.makeToolWindow(title:"Convert to EPUB",size:NSSize(width:540,height:470),view:EPUBOptionsView(state:self.state,inputs:self.state.inputs));self.state.retainToolWindow(window);window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true) }
         state.onJobStarted = { [weak self] in self?.successToast.dismiss();self?.showProgress() }
         state.onSuccess = { [weak self] notice in self?.progressToast.dismiss();self?.successToast.show(notice) }
         // macOS does not always flag a Login Item launch, so a start within minutes of boot counts as one too.
@@ -355,11 +358,18 @@ struct SettingsRoot:View {
         progressToast.show(state:state)
     }
     /// Each Chat About This conversation has its own window. Closing it ends the chat.
+    func showInfo(_ urls:[URL]) {
+        guard !urls.isEmpty else { return }
+        let title=urls.count == 1 ? urls[0].lastPathComponent:"\(urls.count) items"
+        let window=makeToolWindow(title:"Info · \(title)",size:NSSize(width:480,height:640),view:FolderInfoView(urls:urls))
+        window.minSize=NSSize(width:400,height:440)
+        state.retainToolWindow(window);window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
+    }
     func showChat(_ urls:[URL]) {
         guard !urls.isEmpty else { return }
         let model=ChatAboutModel(inputs:urls,state:state,openSettings:{ [weak self] in self?.showSettings();self?.state.settingsSection = .ai })
-        let window=makeWindow(title:"Chat about \(model.title)",size:NSSize(width:620,height:720),view:ChatAboutView(model:model))
-        window.contentMinSize=NSSize(width:460,height:460)
+        let window=makeToolWindow(title:"Chat about \(model.title)",size:NSSize(width:640,height:740),view:ChatAboutView(model:model))
+        window.minSize=NSSize(width:480,height:480)
         state.retainToolWindow(window);window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
     }
     func showTool(_ kind:ToolKind) {

@@ -127,7 +127,9 @@ struct AdjustmentRow:View {
             let percent=Int(((value-neutral)*100).rounded())
             return percent>0 ? "+\(percent)":"\(percent)"
         }
-        return "\(value.formatted(.number.precision(.fractionLength(0...2))))\(unit.isEmpty ? "":" "+unit)"
+        // Wide controls such as Size show whole numbers: 49, not 48,74.
+        let digits=range.upperBound-range.lowerBound > 10 ? 0...0:0...2
+        return "\(value.formatted(.number.precision(.fractionLength(digits))))\(unit.isEmpty ? "":" "+unit)"
     }
     var body:some View {
         VStack(alignment:.leading,spacing:3) {

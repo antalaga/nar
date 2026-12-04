@@ -11,6 +11,7 @@ struct WheelItem {
     var action:FileAction? = nil
     var webAction:WebWheelAction? = nil
     var windowPlacement:WindowPlacement? = nil
+    var textAction:TextAction? = nil
 }
 
 /// The one look for every Nar wheel (files, web media, windows): a round glass panel above
@@ -53,6 +54,8 @@ struct WheelItem {
     var wheel:WheelView?
     var mode:WheelMode = .convert
     var inputs:[URL]=[]
+    /// Selected text being dragged. While it is set, the wheel shows the text actions.
+    var text:String?
     var keyMonitor:Any?
     private var keyboardMode=false
     private var focusObserver:NSObjectProtocol?
@@ -64,7 +67,7 @@ struct WheelItem {
     func show(inputs:[URL],mode:WheelMode,at point:NSPoint,keyboard:Bool=false) {
         guard !inputs.isEmpty,!state.working else { return }
         WheelFeedback.shared.prepare()
-        self.inputs=inputs;self.mode=mode;keyboardMode=keyboard
+        self.inputs=inputs;self.mode=mode;keyboardMode=keyboard;text=nil
         var items:[WheelItem]=[]
         if inputs.first?.isFileURL == false {
             let media=WebMediaDragPayload.parse(urls:inputs.map(\.absoluteString))
@@ -83,10 +86,30 @@ struct WheelItem {
             switch action {
             case .open:return Narplayer.isInstalled && MediaPlaylist.containsMedia(inputs)
             case .chat:return AIConnectionStore.shared.hasActiveService
+            case .info,.compress:return FolderInfoSize.containsFolder(inputs)
             default:return true
             }
         }.map{WheelItem(title:$0.title,symbol:$0.symbol,action:$0)}
         } }
+        _=present(items:items,centerTitle:inputs.first?.isFileURL == false ? "Web media":nil,at:point,keyboard:keyboard)
+        if keyMonitor == nil {
+            keyMonitor=NSEvent.addLocalMonitorForEvents(matching:[.keyDown,.flagsChanged]) { [weak self] event in
+                guard let self,self.panel?.isVisible == true else { return event }
+                if self.text == nil,self.inputs.first?.isFileURL != false,event.type == .flagsChanged,let next=DragMonitor.mode(for:event.modifierFlags),next != self.mode { self.show(inputs:self.inputs,mode:next,at:NSEvent.mouseLocation,keyboard:keyboard);return nil }
+                if self.text == nil,self.inputs.first?.isFileURL != false,event.type == .keyDown,let next=DragMonitor.mode(for:event.modifierFlags),next != self.mode { self.show(inputs:self.inputs,mode:next,at:NSEvent.mouseLocation,keyboard:keyboard);return nil }
+                if event.type == .keyDown { self.wheel?.keyDown(with:event);return nil };return event
+            }
+        }
+    }
+    /// The text actions for dragged text: Translate, Explain Simpler, Correct and Summarize.
+    func showText(_ text:String,at point:NSPoint) {
+        guard !text.isEmpty,!state.working,AIConnectionStore.shared.hasActiveService else { return }
+        WheelFeedback.shared.prepare()
+        inputs=[];mode = .actions;keyboardMode=false;self.text=text
+        _=present(items:TextAction.allCases.map { WheelItem(title:$0.title,symbol:$0.symbol,textAction:$0) },centerTitle:"Text",at:point,keyboard:false)
+    }
+    /// Shows the items in the wheel panel and returns true when the panel was already on screen.
+    private func present(items:[WheelItem],centerTitle:String?,at point:NSPoint,keyboard:Bool)->Bool {
         let exists=panel?.isVisible ?? false
         if panel == nil {
             let p=WheelPanel(contentRect:WheelPanelStyle.frame,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
@@ -96,24 +119,19 @@ struct WheelItem {
             self.panel=p;self.wheel=view
             keyWindowObserver=NotificationCenter.default.addObserver(forName:NSWindow.didResignKeyNotification,object:p,queue:.main) { [weak self] _ in Task { @MainActor in if self?.keyboardMode == true { self?.hide() } } }
         }
-        wheel?.centerTitle=inputs.first?.isFileURL == false ? "Web media":nil;wheel?.items=items;wheel?.inputs=inputs;wheel?.mode=mode;wheel?.selected=keyboard ? (items.isEmpty ? nil:0):nil
+        wheel?.centerTitle=centerTitle;wheel?.items=items;wheel?.inputs=inputs;wheel?.text=text;wheel?.mode=mode;wheel?.selected=keyboard ? (items.isEmpty ? nil:0):nil
         if let p=panel {
             if !exists { WheelPanelStyle.place(p,at:point) }
             WheelPanelStyle.reveal(p,fadeIn:!exists)
         }
         wheel?.needsDisplay=true;wheel?.updateAccessibility()
         if keyboard { panel?.makeKey();panel?.makeFirstResponder(wheel) }
-        if keyMonitor == nil {
-            keyMonitor=NSEvent.addLocalMonitorForEvents(matching:[.keyDown,.flagsChanged]) { [weak self] event in
-                guard let self,self.panel?.isVisible == true else { return event }
-                if self.inputs.first?.isFileURL != false,event.type == .flagsChanged,let next=DragMonitor.mode(for:event.modifierFlags),next != self.mode { self.show(inputs:self.inputs,mode:next,at:NSEvent.mouseLocation,keyboard:keyboard);return nil }
-                if self.inputs.first?.isFileURL != false,event.type == .keyDown,let next=DragMonitor.mode(for:event.modifierFlags),next != self.mode { self.show(inputs:self.inputs,mode:next,at:NSEvent.mouseLocation,keyboard:keyboard);return nil }
-                if event.type == .keyDown { self.wheel?.keyDown(with:event);return nil };return event
-            }
-        }
+        return exists
     }
     func apply(_ item:WheelItem) {
+        let text=self.text
         hide()
+        if let action=item.textAction { if let text { state.onTextAction?(action,text) };return }
         if let action=item.webAction,let media=WebMediaDragPayload.parse(urls:inputs.map(\.absoluteString)) {
             switch action {
             case .download:state.onWebDownload?(media.primaryURL,media.isInstagramPhotoPost || (media.videoURL == nil && media.imageURL != nil) ? .original:.video)
@@ -126,7 +144,7 @@ struct WheelItem {
         guard !state.working else { return }
         state.inputs=inputs;if let action=item.action { state.perform(action) };if let op=item.operation { state.select(op) }
     }
-    func hide() { keyboardMode=false;panel?.orderOut(nil);if let monitor=keyMonitor { NSEvent.removeMonitor(monitor);keyMonitor=nil } }
+    func hide() { keyboardMode=false;text=nil;panel?.orderOut(nil);if let monitor=keyMonitor { NSEvent.removeMonitor(monitor);keyMonitor=nil } }
     func endDrag() { if !keyboardMode { hide() } }
     deinit { if let focusObserver { NotificationCenter.default.removeObserver(focusObserver) };if let keyWindowObserver { NotificationCenter.default.removeObserver(keyWindowObserver) } }
 }
@@ -148,6 +166,8 @@ final class WheelView:NSView {
     var onSelect:((WheelItem)->Void)?
     var onCancel:(()->Void)?
     var onDragInputs:(([URL])->Void)?
+    /// Set while the wheel shows the text actions for dragged text.
+    var text:String?
     private var tracking:NSTrackingArea?
     override var acceptsFirstResponder:Bool { true }
     override init(frame:NSRect) { super.init(frame:frame);registerForDraggedTypes(WebLinkPayload.pasteboardTypes);setAccessibilityRole(.group);setAccessibilityLabel("Nar \(mode.rawValue) wheel") }
@@ -241,6 +261,10 @@ final class WheelView:NSView {
     /// During a drag, DragMonitor takes the scroll first to change the menu; any other scroll closes the wheel.
     override func scrollWheel(with event:NSEvent) { onCancel?() }
     private func incoming(_ sender:NSDraggingInfo)->Bool {
+        if text != nil {
+            guard sender.draggingPasteboard.string(forType:.string) != nil else { return false }
+            updateSelection(convert(sender.draggingLocation,from:nil));return true
+        }
         let urls=WebLinkPayload.urls(from:sender.draggingPasteboard)
         guard !urls.isEmpty else { return false }
         // Many dragged files cover the petals. Over the wheel, macOS gathers them into one small stack at the
@@ -282,6 +306,8 @@ final class WheelAccessibilityItem:NSAccessibilityElement {
     private var scrollMonitors:[Any]=[]
     let onActivate:([URL],WheelMode,NSPoint)->Void
     let onEnd:()->Void
+    /// Called when selected text is dragged with a wheel key held and an AI service is in use.
+    var onText:((String,NSPoint)->Void)?
     init(onEnd:@escaping()->Void,onActivate:@escaping([URL],WheelMode,NSPoint)->Void) {
         self.onEnd=onEnd
         self.onActivate=onActivate
@@ -356,6 +382,11 @@ final class WheelAccessibilityItem:NSAccessibilityElement {
         }
         let point=NSEvent.mouseLocation
         guard hypot(point.x-downOrigin.x,point.y-downOrigin.y)>4,fresh else { return }
+        // Selected text with a wheel key held opens the text actions, when an AI service is in use.
+        if onText != nil,AIConnectionStore.shared.hasActiveService,let text=WebLinkPayload.selectedText(from:board) {
+            guard !shown,Self.mode(for:flags) != nil else { return }
+            shown=true;lastMode = .actions;onText?(text,point);return
+        }
         let urls=WebLinkPayload.urls(from:board)
         guard !urls.isEmpty else { return }
         dragURLs=urls

@@ -43,6 +43,11 @@ struct ImageEditPreview:View {
     var onPlace:((CGPoint)->Void)? = nil
     /// Off for offscreen renders, which cannot draw a native view.
     var catchesEvents=true
+    /// The text mark being typed on the picture, and what happens as it changes and ends.
+    var editingText:Int?=nil
+    var onBeginText:((Int)->Void)?=nil
+    var onTextChange:((Int,String)->Void)?=nil
+    var onEndText:(()->Void)?=nil
     let onRect:(EditRect)->Void
 
     enum Grip:Equatable { case move,box(Handle),endpoint(Int) }
@@ -106,7 +111,12 @@ struct ImageEditPreview:View {
                 }
                 if liveAnnotations,let source=annotationSource {
                     ForEach(Array(annotations.enumerated()),id:\.offset) { index,mark in
-                        if visibleAnnotations?.contains(index) ?? true { AnnotationDraftOverlay(draft:mark,source:source,imageSize:imageSize,origin:origin,ratio:ratio) }
+                        if visibleAnnotations?.contains(index) ?? true {
+                            if editingText == index {
+                                // The typed text is drawn by the editor; a speech bubble keeps its shape.
+                                if mark.kind == .callout { AnnotationDraftOverlay(draft:{ var m=mark;m.text=" ";return m }(),source:source,imageSize:imageSize,origin:origin,ratio:ratio) }
+                            } else { AnnotationDraftOverlay(draft:mark,source:source,imageSize:imageSize,origin:origin,ratio:ratio) }
+                        }
                     }
                 }
                 if markingUp,case .annotation(let index)=selection.wrappedValue,annotations.indices.contains(index) { selectionOutline(annotations[index],ratio:ratio,origin:origin) }
@@ -125,6 +135,9 @@ struct ImageEditPreview:View {
                     .accessibilityLabel(cropEnabled ? "Crop selection canvas":annotationStyle != nil ? "Annotation canvas":"Image editing canvas")
                     .accessibilityValue(cropEnabled ? AppLocalization.text(crop.map{ "X \(Int($0.x)), Y \(Int($0.y)), width \(Int($0.width)), height \(Int($0.height))" } ?? "No crop selected",language:language):annotationCanvasValue)
                     .help(cropEnabled ? "Drag to select. Drag an edge or corner to resize. Drag inside to move. Double-click inside to zoom. Hold Shift to lock aspect ratio.":"")
+                if let index=editingText,annotations.indices.contains(index),[.text,.callout].contains(annotations[index].kind) {
+                    inlineEditor(index,ratio:ratio,origin:origin)
+                }
             }.clipped()
             .background(catchesEvents ? CanvasEventCatcher(onScroll:{ delta,command,location in scrolled(delta,command:command,at:location) },onMagnify:{ factor,location in zoom(by:factor,at:location) },onSpace:{ spaceHeld=$0 }):nil)
             .onAppear { viewSize=geo.size;lastZoom=zoom.wrappedValue }
@@ -292,6 +305,9 @@ struct ImageEditPreview:View {
     }
     func finishDrag(_ value:DragGesture.Value,origin:CGPoint,ratio:CGFloat) {
         let clicked=hypot(value.translation.width,value.translation.height)<3
+        // Double-click a text or speech bubble to type in it.
+        if clicked,let onBeginText,case .annotation(let index,_)=target,annotations.indices.contains(index),
+           [.text,.callout].contains(annotations[index].kind),NSApp.currentEvent?.clickCount == 2 { onBeginText(index) }
         if cropEnabled,clicked,case .crop(nil)=target,NSApp.currentEvent?.clickCount == 2 { toggleCropZoom() }
         if case .new=target {
             if clicked {
@@ -384,6 +400,17 @@ struct ImageEditPreview:View {
 
     // MARK: Drawing
 
+    @ViewBuilder func inlineEditor(_ index:Int,ratio:CGFloat,origin:CGPoint)->some View {
+        let mark=annotations[index],r=mark.rect
+        let callout=mark.kind == .callout
+        // A speech bubble's text sits in its body, the top four fifths; a text mark starts at its corner.
+        let box=callout ? CGRect(x:r.x+6,y:r.y+2,width:r.width-12,height:r.height*0.8-4):CGRect(x:r.x,y:r.y,width:max(r.width,mark.fontSize*2),height:r.height)
+        InlineTextEditor(text:Binding(get:{ annotations.indices.contains(index) ? annotations[index].text:"" },set:{ onTextChange?(index,$0) }),
+                         font:callout ? .system(size:max(4,mark.fontSize*ratio),weight:.bold):InlineTextEditor.markFont(mark.fontFamily,size:mark.fontSize*ratio),
+                         color:callout ? .white:Color(cgColor:ImageEngine.color(mark.color)),centered:callout) { onEndText?() }
+            .frame(width:max(20,box.width*ratio),height:max(12,box.height*ratio),alignment:callout ? .center:.topLeading)
+            .offset(x:origin.x+box.minX*ratio,y:origin.y+box.minY*ratio)
+    }
     @ViewBuilder func selectionOutline(_ mark:ImageAnnotation,ratio:CGFloat,origin:CGPoint)->some View {
         if Self.isLinear(mark) {
             ForEach(Array([mark.points[0],mark.points[mark.points.count-1]].enumerated()),id:\.offset) { _,p in

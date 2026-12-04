@@ -662,6 +662,7 @@ struct ChatAboutView:View {
 
     private var header:some View {
         HStack(spacing:12) {
+            WindowCloseButton().frame(width:34,height:34)
             FileIcon(url:model.inputs.count == 1 ? model.inputs[0]:nil,size:36)
             VStack(alignment:.leading,spacing:2) {
                 Text(model.title).font(.system(size:15,weight:.bold,design:.rounded)).lineLimit(1).truncationMode(.middle)
@@ -689,7 +690,8 @@ struct ChatAboutView:View {
                     .buttonStyle(.plain).foregroundStyle(.secondary).help(L10n.text("New Chat")).accessibilityLabel(L10n.text("New Chat"))
             }
         }
-        .padding(.horizontal,20).padding(.top,30).padding(.bottom,12)
+        .padding(.horizontal,20).padding(.vertical,17).frame(minHeight:82)
+        .background(WindowDragRegion())
     }
     private var modes:[ChatMode] { ChatMode.available(thinking:store.activeConnection()?.model.supportsThinking == true,search:store.canSearch) }
     /// A choice the model in use cannot do becomes the nearest one it can.

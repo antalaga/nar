@@ -136,6 +136,27 @@ extension ToolEditor {
         Binding(get:{ selectedMark.map { options.imageAnnotations[$0][keyPath:key] } ?? value.wrappedValue },
                 set:{ value.wrappedValue=$0;if let i=selectedMark { options.imageAnnotations[i][keyPath:key]=$0 } })
     }
+    /// Mark sizes follow the photo: the Size slider means the same on a small screenshot and on a 48 MP photo.
+    var markScale:Double { max(0.25,min(workSize.width,workSize.height)/400) }
+    /// The Size control: a size relative to the photo. On the selected mark it changes that mark,
+    /// and a text or speech bubble box grows or shrinks with its text.
+    func scaledMarkSize(_ key:WritableKeyPath<ImageAnnotation,Double>,default value:Binding<Double>)->Binding<Double> {
+        Binding(get:{ selectedMark.map { options.imageAnnotations[$0][keyPath:key]/markScale } ?? value.wrappedValue },
+                set:{ newValue in
+                    value.wrappedValue=newValue
+                    guard let i=selectedMark else { return }
+                    var mark=options.imageAnnotations[i]
+                    let old=mark[keyPath:key],new=newValue*markScale
+                    mark[keyPath:key]=new
+                    if key == \ImageAnnotation.fontSize,[.text,.callout].contains(mark.kind),old>0 {
+                        let ratio=new/old,size=workSize,r=mark.rect
+                        let w=min(size.width,r.width*ratio),h=min(size.height,r.height*ratio)
+                        let x=max(0,min(size.width-w,r.x+r.width/2-w/2)),y=max(0,min(size.height-h,r.y+r.height/2-h/2))
+                        mark.rect=EditRect(x:x,y:y,width:w,height:h)
+                    }
+                    options.imageAnnotations[i]=mark
+                })
+    }
     var markColor:Binding<Color> {
         Binding(get:{ selectedMark.map { Color(cgColor:ImageEngine.color(options.imageAnnotations[$0].color)) } ?? annotationColor },
                 set:{ annotationColor=$0;if let i=selectedMark { options.imageAnnotations[i].color=hex($0) } })
@@ -158,10 +179,35 @@ extension ToolEditor {
         case .callout: box=CGSize(width:max(120,mark.fontSize*CGFloat(max(4,mark.text.count))*0.62+40),height:mark.fontSize*2.6)
         default: box=CGSize(width:mark.fontSize*CGFloat(max(2,mark.text.count))*0.62+16,height:mark.fontSize*1.5)
         }
-        guard mark.kind != .text || !mark.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { return }
+        let typed=mark.kind != .number
+        if mark.kind != .number { mark.text="" }
         let x=max(0,min(size.width-box.width,point.x-box.width/2)),y=max(0,min(size.height-box.height,point.y-box.height/2))
         mark.rect=EditRect(x:x,y:y,width:min(box.width,size.width),height:min(box.height,size.height));mark.points=[]
         options.imageAnnotations.append(mark);canvasSelection = .annotation(options.imageAnnotations.count-1)
+        // A new text or speech bubble opens for typing right on the picture.
+        if typed { editingMarkText=options.imageAnnotations.count-1 }
+    }
+    /// Typing on the picture: the box grows with the text.
+    func setMarkText(_ index:Int,_ text:String) {
+        guard options.imageAnnotations.indices.contains(index) else { return }
+        var mark=options.imageAnnotations[index];mark.text=text
+        let lines=text.components(separatedBy:"\n"),longest=CGFloat(lines.map(\.count).max() ?? 0),rows=CGFloat(max(1,lines.count))
+        let size=workSize,box:CGSize
+        if mark.kind == .callout { box=CGSize(width:max(120,mark.fontSize*max(4,longest)*0.62+40),height:mark.fontSize*(1.3*rows+1.3)) }
+        else { box=CGSize(width:mark.fontSize*max(2,longest)*0.62+16,height:mark.fontSize*1.5*rows) }
+        let w=min(size.width,box.width),h=min(size.height,box.height)
+        mark.rect=EditRect(x:max(0,min(size.width-w,mark.rect.x)),y:max(0,min(size.height-h,mark.rect.y)),width:w,height:h)
+        options.imageAnnotations[index]=mark
+    }
+    /// Typing ends. A text mark left empty is removed.
+    func endMarkText() {
+        guard let index=editingMarkText else { return }
+        editingMarkText=nil
+        guard options.imageAnnotations.indices.contains(index) else { return }
+        let mark=options.imageAnnotations[index]
+        if mark.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty {
+            if mark.kind == .text { options.imageAnnotations.remove(at:index);canvasSelection=nil }
+        } else { annotationText=mark.text }
     }
 
     // MARK: Panel

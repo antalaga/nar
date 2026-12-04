@@ -27,8 +27,8 @@ public enum PDFEngine {
     }
     public static func render(_ input: URL, to format:String, options:OperationOptions, token:CancellationToken, progress: ProgressHandler = {_,_ in}) throws -> [URL] {
         let pdf=try open(input,password:options.password)
-        let folder=OutputFiles.unique(for:input,extension:"",suffix:" - Pages",directory:options.outputDirectory)
-        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        // Pages go next to the PDF, as any other conversion result: one page keeps the PDF's name,
+        // more pages get "name - Page 001" and so on.
         var outputs:[URL]=[]
         do {
             for index in 0..<pdf.pageCount {
@@ -44,10 +44,10 @@ public enum PDFEngine {
                 page.draw(with:.cropBox,to:ctx)
                 try token.check()
                 guard let image=ctx.makeImage() else { throw NarError.failed("A PDF page could not be rendered.") }
-                let output=folder.appendingPathComponent(String(format:"Page %03d.%@",index+1,format));try ImageEngine.write(image,to:output,quality:options.quality,metadata:[kCGImagePropertyDPIWidth:dpi,kCGImagePropertyDPIHeight:dpi] as CFDictionary);outputs.append(output)
+                let output=pdf.pageCount == 1 ? OutputFiles.unique(for:input,extension:format,directory:options.outputDirectory):OutputFiles.unique(for:input,extension:format,suffix:String(format:" - Page %03d",index+1),directory:options.outputDirectory);try ImageEngine.write(image,to:output,quality:options.quality,metadata:[kCGImagePropertyDPIWidth:dpi,kCGImagePropertyDPIHeight:dpi] as CFDictionary);outputs.append(output)
                 progress(Double(index+1)/Double(pdf.pageCount),"Rendered page \(index+1) of \(pdf.pageCount)")
             }
-        } catch { try? FileManager.default.removeItem(at:folder);throw error }
+        } catch { for output in outputs { try? FileManager.default.removeItem(at:output) };throw error }
         return outputs
     }
     public static func pageOrder(_ ranges:String, count:Int) throws -> [Int] {

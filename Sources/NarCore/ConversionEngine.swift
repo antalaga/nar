@@ -48,7 +48,14 @@ public enum ConversionEngine {
         var result=ConversionResult(outputs:[]),offset=0
         for (inputs,count) in zip(groups,counts) {
             let made=Array(outputs[offset..<offset+count]);offset += count
-            guard inputs.count == 1,count == 1 else { result.outputs += made;continue }
+            guard inputs.count == 1,count >= 1 else { result.outputs += made;continue }
+            if count > 1 {
+                // Many results from one original, such as one image per PDF page: they stay next to
+                // where the original was, and the original goes to the Trash like any other conversion.
+                let trashed=try trash(inputs[0])
+                result.replacements.append(Replacement(original:inputs[0],trashed:trashed,output:made[0],others:Array(made.dropFirst())))
+                result.outputs += made;continue
+            }
             if let replacement=try OriginalReplacement.replace(inputs[0],with:made[0],renamePattern:renamePattern,trash:trash) { result.replacements.append(replacement);result.outputs.append(replacement.output) }
             else { result.unchanged.append(inputs[0]) }
         }

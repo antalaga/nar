@@ -151,6 +151,7 @@ extension ToolEditor {
             guard generation==editorGeneration else { return }
             var a=options.imageAdjustments
             a.exposure=auto.exposure;a.contrast=auto.contrast;a.highlights=auto.highlights;a.shadows=auto.shadows;a.vibrance=auto.vibrance
+            a.temperature=auto.temperature;a.tint=auto.tint
             options.imageAdjustments=a
         }
     }
@@ -166,6 +167,9 @@ extension ToolEditor {
     }
     var adjustControls:some View {
         VStack(alignment:.leading,spacing:24) {
+            Button { autoEnhance() } label:{ Label { LText("Auto") } icon:{ Image(systemName:"wand.and.stars") } }
+                .buttonStyle(NarButtonStyle(.secondary)).help(L10n.text("Let Nar fix the light and color"))
+                .accessibilityIdentifier("PhotoAdjustAuto")
             PanelSection(title:"Light") {
                 slider("Exposure",value:$options.imageAdjustments.exposure,range:-3...3,unit:"EV")
                 slider("Contrast",value:relative($options.imageAdjustments.contrast),range:-1...1)
@@ -234,13 +238,13 @@ extension ToolEditor {
             }
             if markKind != .number {
                 PanelSection(title:"Size") {
-                    if annotationUsesText { slider("Size",value:markValue(\.fontSize,default:$annotationFont),range:8...160,unit:"px",reset:24) }
-                    else { slider("Size",value:markValue(\.strokeWidth,default:$annotationStroke),range:1...40,unit:"px",reset:3) }
+                    if annotationUsesText { slider("Size",value:scaledMarkSize(\.fontSize,default:$annotationFont),range:4...160,reset:24) }
+                    else { slider("Size",value:scaledMarkSize(\.strokeWidth,default:$annotationStroke),range:1...40,reset:3) }
                 }
             }
             if annotationUsesText {
-                PanelSection(title:"Text") {
-                    TextField("Text",text:markValue(\.text,default:$annotationText))
+                PanelSection(title:"Font") {
+                    LText("Click the photo to add text, then type. Double-click a text to change it.").font(.system(size:11)).foregroundStyle(.secondary)
                     Picker("Font",selection:markValue(\.fontFamily,default:$annotationFontFamily)) { LText("System").tag("system");LText("Rounded").tag("rounded");LText("Serif").tag("serif");LText("Monospaced").tag("monospaced") }.labelsHidden()
                 }
             }

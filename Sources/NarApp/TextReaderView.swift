@@ -52,6 +52,15 @@ final class ResumeOnce:@unchecked Sendable {
             do {
                 let quick=try await Task.detached(priority:.userInitiated) { try TextReaderEngine.read(source,password:password,accurate:false,token:cancel) }.value
                 try cancel.check()
+                if quick.foundNothing,quick.errors.isEmpty {
+                    // The quick reader misses small, slanted or handwritten text. Do not report "nothing"
+                    // while the careful reader is still working: wait for it, but not forever.
+                    label=L10n.text("Reading more carefully…")
+                    if let better=await Self.first(accurate,within:90) { present(better,cancel:cancel);busy=false;return }
+                    present(quick,cancel:cancel);busy=false
+                    if !cancel.isCancelled { self.error=L10n.text("No text was found yet. macOS may still be preparing text recognition. Try again in a minute.") }
+                    return
+                }
                 present(quick,cancel:cancel);busy=false
                 guard !needsPassword,!quick.foundNothing else { return }
                 refining=true

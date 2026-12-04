@@ -29,7 +29,7 @@ public enum VideoPreviewComposer {
         let marks:[(VideoMark,CIImage)]=settings.marks.compactMap { mark in (try? VideoMarkRenderer.image(mark,videoSize:settings.videoSize)).flatMap { $0 }.map { (mark,CIImage(cgImage:$0)) } }
         let look=settings.look.flatMap { $0.isNeutral ? nil:$0 }
         let solid=CIColor(cgColor:ImageEngine.color(settings.color).copy(alpha:CGFloat(RedactionStrength.opacity(settings.strength))) ?? CGColor(gray:0,alpha:1))
-        return try await AVMutableVideoComposition.videoComposition(with:asset) { request in
+        let composition=try await AVMutableVideoComposition.videoComposition(with:asset) { request in
             let source=request.sourceImage,extent=source.extent,time=request.compositionTime.seconds
             let sx=extent.width/max(1,settings.videoSize.width),sy=extent.height/max(1,settings.videoSize.height)
             var output=source
@@ -69,5 +69,15 @@ public enum VideoPreviewComposer {
             }
             request.finish(with:output.cropped(to:extent),context:nil)
         }
+        // iPhone videos are often HDR (HLG or Dolby Vision). The player shows a filtered HDR frame far
+        // brighter than the plain video. Standard video color makes AVFoundation tone-map each frame
+        // first, so the preview never jumps to a glaring picture. Other videos keep their own color.
+        if !(try await asset.loadTracks(withMediaCharacteristic:.containsHDRVideo)).isEmpty { applyStandardColor(to:composition) }
+        return composition
+    }
+    static func applyStandardColor(to composition:AVMutableVideoComposition) {
+        composition.colorPrimaries=AVVideoColorPrimaries_ITU_R_709_2
+        composition.colorTransferFunction=AVVideoTransferFunction_ITU_R_709_2
+        composition.colorYCbCrMatrix=AVVideoYCbCrMatrix_ITU_R_709_2
     }
 }

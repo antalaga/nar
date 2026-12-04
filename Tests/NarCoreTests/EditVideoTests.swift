@@ -13,6 +13,14 @@ final class EditVideoTests:XCTestCase {
         try ProcessRunner.run(Dependencies.executable("ffmpeg"),["-loglevel","error","-f","lavfi","-i","testsrc2=size=640x360:rate=25:duration=4","-f","lavfi","-i","sine=frequency=440:duration=4","-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac","-shortest",video.path])
     }
     override func tearDownWithError() throws { try? FileManager.default.removeItem(at:folder) }
+    func testAutoLookBrightensADarkBlueVideo() throws {
+        let dark=folder.appendingPathComponent("dark.mp4")
+        try ProcessRunner.run(Dependencies.executable("ffmpeg"),["-loglevel","error","-f","lavfi","-i","color=c=0x1a2240:size=320x180:rate=25:duration=2","-pix_fmt","yuv420p",dark.path])
+        let look=ImageEngine.autoVideoLook(dark,duration:2)
+        XCTAssertGreaterThan(look.exposure,0)
+        XCTAssertNotEqual(look.warmth,0)
+    }
+
     /// Spread of the gray levels in an area: low when the area is pixelated, blurred or covered.
     func detail(_ image:CGImage,_ rect:CGRect)->Double {
         let crop=image.cropping(to:rect)!

@@ -79,7 +79,8 @@ import Foundation
     }
 
     @discardableResult func selectionChanged() -> Attempt {
-        guard enabled else {
+        let sound = soundEnabled, haptic = hapticEnabled
+        guard sound || haptic else {
             for index in players.indices { players[index].stop(); prepared[index] = false }
             lastRequest = nil
             return Attempt(outcome: .disabled, soundStarted: false, hapticRequested: false)
@@ -90,7 +91,9 @@ import Foundation
         }
         lastRequest = now
         let started: Bool
-        if let injectedSound {
+        if !sound {
+            started = false
+        } else if let injectedSound {
             started = injectedSound()
         } else if !players.isEmpty {
             let index = playerIndex
@@ -105,8 +108,8 @@ import Foundation
         } else {
             started = false
         }
-        performHaptic()
-        return Attempt(outcome: .requested, soundStarted: started, hapticRequested: true)
+        if haptic { performHaptic() }
+        return Attempt(outcome: .requested, soundStarted: started, hapticRequested: haptic)
     }
 
     /// A Settings test uses the same preference and rate limit as the wheel.
@@ -120,11 +123,17 @@ import Foundation
               minimumInterval: minimumInterval, audioError: audioError)
     }
 
-    private var enabled: Bool {
+    private var enabled: Bool { soundEnabled || hapticEnabled }
+    static let soundKey = "wheelSound", hapticKey = "wheelHaptics"
+    /// Sound is on by default. An older shared setting that was turned off keeps it off.
+    private var soundEnabled: Bool {
+        if let value = defaults.object(forKey: Self.soundKey) as? Bool { return value }
         if let value = defaults.object(forKey: "soundsAndHapticsEnabled") as? Bool { return value }
         if defaults.object(forKey: "sound") != nil { return defaults.bool(forKey: "sound") }
         return true
     }
+    /// Trackpad taps are off by default.
+    private var hapticEnabled: Bool { defaults.object(forKey: Self.hapticKey) as? Bool ?? false }
 
     /// The supplied WAV is bundled verbatim, including its short natural decay.
     private static var soundURL: URL? {

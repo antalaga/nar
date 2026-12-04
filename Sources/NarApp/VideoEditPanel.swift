@@ -32,9 +32,10 @@ extension ToolEditor {
     }
     var previewSettings:VideoPreviewSettings {
         VideoPreviewSettings(redactions:videoEditor || tool == .redactVideo ? options.videoRedactions:[],mode:options.redactionMode == "black" ? "solid":options.redactionMode,
-                             strength:options.redactionStrength,color:options.backgroundColor,texts:videoEditor ? options.videoTexts:[],
+                             strength:options.redactionStrength,color:options.backgroundColor,texts:videoEditor && videoSection != .text ? options.videoTexts:[],
                              videoSize:CGSize(width:imageSize.width,height:imageSize.height),look:videoEditor ? options.videoLook:nil,
-                             // While marking up, the marks are drawn over the video, so the preview leaves them out.
+                             // While marking up or writing text, the marks or texts are drawn over the video,
+                             // so the preview leaves them out and the video itself does not change.
                              marks:videoEditor && videoSection != .markup ? options.videoMarks:[])
     }
     /// Shows hidden areas and text on the playing video, with their real look.
@@ -53,6 +54,7 @@ extension ToolEditor {
 
     func openVideoSection(_ next:VideoSection?) {
         if videoSection == .crop,next != .crop,fullCrop { options.crop=nil }
+        endVideoText()
         canvasSelection=nil;selectedText=nil
         videoSection=next
         if next == .crop,options.crop == nil { aspect="Free";setCrop(EditRect(x:0,y:0,width:imageSize.width,height:imageSize.height)) }
@@ -141,8 +143,23 @@ extension ToolEditor {
     func look<T>(_ key:WritableKeyPath<VideoLook,T>)->Binding<T> {
         Binding(get:{ (options.videoLook ?? VideoLook())[keyPath:key] },set:{ var value=options.videoLook ?? VideoLook();value[keyPath:key]=$0;options.videoLook=value.isNeutral ? nil:value })
     }
+    /// Auto: Nar looks at a few frames and sets the light and color.
+    func autoVideoLook() {
+        guard let url=input else { return }
+        let generation=editorGeneration,length=duration
+        Task {
+            let auto=await Task.detached { ImageEngine.autoVideoLook(url,duration:length) }.value
+            guard generation==editorGeneration else { return }
+            var value=options.videoLook ?? VideoLook()
+            value.exposure=auto.exposure;value.contrast=auto.contrast;value.saturation=auto.saturation;value.warmth=auto.warmth
+            options.videoLook=value.isNeutral ? nil:value
+        }
+    }
     var videoAdjustControls:some View {
         VStack(alignment:.leading,spacing:20) {
+            Button { autoVideoLook() } label:{ Label { LText("Auto") } icon:{ Image(systemName:"wand.and.stars") } }
+                .buttonStyle(NarButtonStyle(.secondary)).help(L10n.text("Let Nar fix the light and color"))
+                .accessibilityIdentifier("VideoAdjustAuto")
             PanelSection(title:"Light") {
                 slider("Exposure",value:look(\.exposure),range:-2...2,unit:"EV")
                 slider("Contrast",value:relative(look(\.contrast)),range:-0.8...0.8)
@@ -168,7 +185,7 @@ extension ToolEditor {
     var videoMarkStyle:ImageAnnotation {
         var a=ImageAnnotation(kind:annotationKind,rect:.init(x:0,y:0,width:0,height:0));a.color=hex(annotationColor);a.number=options.videoMarks.count+1
         // Lines scale with the video, so a mark looks the same on a phone video and on 4K.
-        a.strokeWidth=annotationStroke*max(1,min(imageSize.width,imageSize.height)/400);return a
+        a.strokeWidth=annotationStroke*videoMarkScale;return a
     }
     var visibleMarks:Set<Int> { Set(options.videoMarks.indices.filter { i in let m=options.videoMarks[i];return (playhead >= m.start && playhead < (m.end ?? duration)) || selectedVideoMark == i }) }
     func addVideoMark(_ rect:EditRect,_ points:[ImagePoint]) {
@@ -178,7 +195,7 @@ extension ToolEditor {
     }
     func placeVideoMark(at point:CGPoint) {
         guard annotationKind == .number else { return }
-        var mark=videoMarkStyle;let side=max(24,min(imageSize.width,imageSize.height)*0.06)
+        var mark=videoMarkStyle;let side=min(min(imageSize.width,imageSize.height),videoNumberSide*annotationStroke/3)
         mark.rect=EditRect(x:max(0,min(imageSize.width-side,point.x-side/2)),y:max(0,min(imageSize.height-side,point.y-side/2)),width:side,height:side)
         options.videoMarks.append(VideoMark(mark:mark,start:max(0,min(playhead,duration-0.5)),end:min(duration,playhead+4)))
         canvasSelection = .annotation(options.videoMarks.count-1)
@@ -201,6 +218,27 @@ extension ToolEditor {
         Binding(get:{ selectedVideoMark.map { Color(cgColor:ImageEngine.color(options.videoMarks[$0].mark.color)) } ?? annotationColor },
                 set:{ annotationColor=$0;if let i=selectedVideoMark { options.videoMarks[i].mark.color=hex($0) } })
     }
+    /// Line width relative to the video, as the next mark uses it.
+    var videoMarkScale:Double { max(1,min(imageSize.width,imageSize.height)/400) }
+    var videoNumberSide:Double { max(24,min(imageSize.width,imageSize.height)*0.06) }
+    /// The Size control: it changes the selected mark at once, and the size of the next mark.
+    /// A step number has no line, so its circle grows or shrinks around its center.
+    var videoMarkSize:Binding<Double> {
+        Binding(get:{
+            guard let i=selectedVideoMark else { return annotationStroke }
+            let mark=options.videoMarks[i].mark
+            return mark.kind == .number ? min(mark.rect.width,mark.rect.height)/videoNumberSide*3:mark.strokeWidth/videoMarkScale
+        },set:{ value in
+            annotationStroke=value
+            guard let i=selectedVideoMark else { return }
+            var mark=options.videoMarks[i].mark
+            if mark.kind == .number {
+                let side=min(min(imageSize.width,imageSize.height),videoNumberSide*value/3),r=mark.rect
+                mark.rect=EditRect(x:max(0,min(imageSize.width-side,r.x+r.width/2-side/2)),y:max(0,min(imageSize.height-side,r.y+r.height/2-side/2)),width:side,height:side)
+            } else { mark.strokeWidth=value*videoMarkScale }
+            options.videoMarks[i].mark=mark
+        })
+    }
     var videoMarkControls:some View {
         VStack(alignment:.leading,spacing:20) {
             PanelSection(title:"Tool") {
@@ -218,7 +256,7 @@ extension ToolEditor {
                 }
             }
             if annotationKind != .number || selectedVideoMark != nil {
-                PanelSection(title:"Size") { slider("Size",value:$annotationStroke,range:1...20,unit:"px",reset:3) }
+                PanelSection(title:"Size") { slider("Size",value:videoMarkSize,range:1...20,reset:3) }
             }
             if !options.videoMarks.isEmpty {
                 PanelSection(title:"Marks",trailing:"\(options.videoMarks.count)") {
@@ -246,9 +284,18 @@ extension ToolEditor {
     static let textColors=["#FFFFFF","#1C1C1E","#FFCC00","#FF3B30","#0A84FF","#34C759"]
     var selectedTextIndex:Int? { selectedText.flatMap { options.videoTexts.indices.contains($0) ? $0:nil } }
     func addText() {
-        var text=VideoText(text:"Your text",start:max(0,min(playhead,duration-0.5)),end:min(duration,max(playhead,0)+4))
+        var text=VideoText(text:"",start:max(0,min(playhead,duration-0.5)),end:min(duration,max(playhead,0)+4))
         if let last=options.videoTexts.last { text.color=last.color;text.box=last.box;text.size=last.size;text.font=last.font }
         options.videoTexts.append(text);selectedText=options.videoTexts.count-1
+        // Type the new text right on the video.
+        editingVideoText=options.videoTexts.count-1
+    }
+    /// Typing ends. A text left empty is removed.
+    func endVideoText() {
+        guard let index=editingVideoText else { return }
+        editingVideoText=nil
+        guard options.videoTexts.indices.contains(index),options.videoTexts[index].text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { return }
+        options.videoTexts.remove(at:index);selectedText=nil
     }
     func textValue<T>(_ key:WritableKeyPath<VideoText,T>,_ index:Int)->Binding<T> {
         Binding(get:{ options.videoTexts.indices.contains(index) ? options.videoTexts[index][keyPath:key]:VideoText(text:"")[keyPath:key] },
@@ -275,7 +322,7 @@ extension ToolEditor {
             }
             if let index=selectedTextIndex {
                 PanelSection(title:"Selected text") {
-                    TextField("Text",text:textValue(\.text,index))
+                    LText("Double-click the text on the video to change it.").font(.system(size:11)).foregroundStyle(.secondary)
                     Picker("Font",selection:textValue(\.font,index)) { ForEach(VideoTextRenderer.fonts,id:\.id) { font in Text(verbatim:font.name).tag(font.id) } }.labelsHidden()
                     slider("Size",value:Binding(get:{ textValue(\.size,index).wrappedValue*100 },set:{ textValue(\.size,index).wrappedValue=$0/100 }),range:2...20,unit:"%",reset:6)
                     HStack(spacing:2) {
@@ -304,6 +351,23 @@ extension ToolEditor {
                     let size=VideoTextRenderer.size(text,videoHeight:imageSize.height)
                     let corner=VideoTextRenderer.origin(text,imageSize:size,videoSize:imageSize)
                     let selected=selectedTextIndex == index
+                    if editingVideoText == index {
+                        let fontSize=VideoTextRenderer.fontSize(text,videoHeight:imageSize.height)
+                        let width=max(size.width,fontSize*5),height=max(size.height,fontSize*1.6)
+                        let x=max(0,min(imageSize.width-width,text.x*imageSize.width-width/2)),y=max(0,min(imageSize.height-height,text.y*imageSize.height-height/2))
+                        InlineTextEditor(text:textValue(\.text,index),font:Font(VideoTextRenderer.font(text,size:fontSize*fit) as CTFont),
+                                         color:Color(cgColor:ImageEngine.color(text.color)),centered:true) { endVideoText() }
+                            .padding(.horizontal,4)
+                            .frame(width:width*fit,height:height*fit)
+                            .background(text.box ? Color.black.opacity(0.55):Color.black.opacity(0.001),in:RoundedRectangle(cornerRadius:fontSize*0.3*fit))
+                            .overlay(RoundedRectangle(cornerRadius:fontSize*0.3*fit).strokeBorder(Color.nar,lineWidth:2))
+                            .offset(x:origin.x+x*fit,y:origin.y+y*fit)
+                    } else {
+                    if let picture=VideoTextRenderer.image(text,videoHeight:imageSize.height) {
+                        Image(decorative:picture,scale:1).resizable()
+                            .frame(width:max(8,size.width*fit),height:max(8,size.height*fit))
+                            .offset(x:origin.x+corner.x*fit,y:origin.y+corner.y*fit).allowsHitTesting(false)
+                    }
                     Rectangle().strokeBorder(selected ? Color.nar:Color.white.opacity(0.7),style:StrokeStyle(lineWidth:selected ? 2:1,dash:selected ? []:[4,3]))
                         .background(Color.white.opacity(0.001))
                         .frame(width:max(8,size.width*fit),height:max(8,size.height*fit))
@@ -315,7 +379,9 @@ extension ToolEditor {
                             options.videoTexts[index].x=min(1,max(0,start.x+value.translation.width/fit/max(1,imageSize.width)))
                             options.videoTexts[index].y=min(1,max(0,start.y+value.translation.height/fit/max(1,imageSize.height)))
                         }.onEnded { _ in textDragStart=nil })
-                        .help(L10n.text("Drag to move the text"))
+                        .simultaneousGesture(TapGesture(count:2).onEnded { selectedText=index;editingVideoText=index })
+                        .help(L10n.text("Drag to move the text. Double-click to type."))
+                    }
                 }
             }
         }

@@ -1,4 +1,6 @@
 import XCTest
+import PDFKit
+import AppKit
 import ImageIO
 import UniformTypeIdentifiers
 @testable import NarCore
@@ -35,6 +37,21 @@ final class OriginalReplacementTests:XCTestCase {
         let other=try datedPhoto("IMG_0004.jpg","2024:05:12 14:30:06")
         let result=try ConversionEngine.runWithResult(.init(inputs:[other],operation:.convert("png"),options:options),trash:fakeTrash)
         XCTAssertEqual(result.outputs.map(\.lastPathComponent),["IMG_0004.png"])
+    }
+
+    func testPDFPagesTakeTheOriginalsPlaceWithoutAFolderAndUndoRestoresIt() throws {
+        let original=folder.appendingPathComponent("Report.pdf")
+        let pdf=PDFDocument()
+        for _ in 0..<2 { pdf.insert(PDFPage(image:NSImage(size:NSSize(width:20,height:20),flipped:false) { NSColor.white.setFill();$0.fill();return true })!,at:pdf.pageCount) }
+        XCTAssertTrue(pdf.write(to:original))
+        var options=OperationOptions();options.replaceOriginals=true;options.dpi=36
+        let result=try ConversionEngine.runWithResult(.init(inputs:[original],operation:.convert("png"),options:options),trash:fakeTrash)
+        XCTAssertEqual(result.outputs.map(\.lastPathComponent),["Report - Page 001.png","Report - Page 002.png"])
+        XCTAssertEqual(Set(result.outputs.map{$0.deletingLastPathComponent().standardizedFileURL.path}),[folder.standardizedFileURL.path])
+        XCTAssertFalse(FileManager.default.fileExists(atPath:original.path))
+        try OriginalReplacement.undo(try XCTUnwrap(result.replacements.first),trash:fakeTrash)
+        XCTAssertTrue(FileManager.default.fileExists(atPath:original.path))
+        XCTAssertFalse(result.outputs.contains { FileManager.default.fileExists(atPath:$0.path) })
     }
 
     func testDatedNameWithoutReplacingKeepsTheOriginal() throws {

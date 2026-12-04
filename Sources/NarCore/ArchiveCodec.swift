@@ -296,6 +296,67 @@ enum ArchiveCodec {
         try a.check(a.writeClose(writer), handle: writer)
     }
 
+    /// A ZIP of the given files and folders, each under its own name. Links are stored as links.
+    static func create(items: [URL], at output: URL, compressionLevel: Int = 6, token: CancellationToken, progress: ProgressHandler = {_,_ in}) throws {
+        let a = try api.get()
+        guard let writer = a.writeNew() else { throw NarError.failed("Could not initialize the archive writer.") }
+        defer { _ = a.writeFree(writer) }
+        try a.check(a.writeZIP(writer), handle: writer)
+        try a.check(a.writeOptions(writer, "zip:hdrcharset=UTF-8"), handle: writer)
+        try a.check("zip:compression-level=\(max(0,min(9,compressionLevel)))".withCString { a.writeOptions(writer,$0) }, handle: writer)
+        try a.check(output.path.withCString { a.writeOpen(writer, $0) }, handle: writer)
+        let fm = FileManager.default
+        var entries: [(name: String, url: URL)] = []
+        for item in items {
+            entries.append((item.lastPathComponent, item))
+            var isDirectory: ObjCBool = false
+            if fm.fileExists(atPath: item.path, isDirectory: &isDirectory), isDirectory.boolValue, let walker = fm.enumerator(atPath: item.path) {
+                for case let name as String in walker { entries.append((item.lastPathComponent + "/" + name, item.appendingPathComponent(name))) }
+            }
+        }
+        let bufferSize = 128 * 1024
+        for (index, entryInfo) in entries.enumerated() {
+            try token.check()
+            if index % 50 == 0 { progress(Double(index) / Double(max(1, entries.count)), entryInfo.name) }
+            let attributes = try fm.attributesOfItem(atPath: entryInfo.url.path)
+            let type = attributes[.type] as? FileAttributeType
+            guard [.typeDirectory, .typeSymbolicLink, .typeRegular].contains(type) else { continue }
+            guard let entry = a.entryNew() else { throw NarError.failed("Could not create an archive entry.") }
+            defer { a.entryFree(entry) }
+            portableName(entryInfo.name).withCString { a.entrySetPath(entry, $0) }
+            a.entrySetPerm(entry, (attributes[.posixPermissions] as? NSNumber)?.uint32Value ?? 0o644)
+            a.entrySetMtime(entry, Int64((attributes[.modificationDate] as? Date ?? Date()).timeIntervalSince1970), 0)
+            switch type {
+            case .typeDirectory: a.entrySetType(entry, 0o040000); a.entrySetSize(entry, 0)
+            case .typeSymbolicLink:
+                let target = try fm.destinationOfSymbolicLink(atPath: entryInfo.url.path)
+                a.entrySetType(entry, 0o120000); a.entrySetSize(entry, 0)
+                portableName(target).withCString { a.entrySetSymlink(entry, $0) }
+            default:
+                a.entrySetType(entry, 0o100000)
+                a.entrySetSize(entry, (attributes[.size] as? NSNumber)?.int64Value ?? 0)
+            }
+            try a.check(a.writeHeader(writer, entry), handle: writer)
+            if type == .typeRegular {
+                let file = try FileHandle(forReadingFrom: entryInfo.url)
+                defer { try? file.close() }
+                while let data = try file.read(upToCount: bufferSize), !data.isEmpty {
+                    try token.check()
+                    try data.withUnsafeBytes { bytes in
+                        var offset = 0
+                        while offset < bytes.count {
+                            let written = a.writeData(writer, bytes.baseAddress?.advanced(by: offset), bytes.count - offset)
+                            guard written > 0 else { throw a.failure(writer) }
+                            offset += written
+                        }
+                    }
+                }
+            }
+            try a.check(a.writeFinish(writer), handle: writer)
+        }
+        try a.check(a.writeClose(writer), handle: writer)
+    }
+
     /// macOS hands names back decomposed ("e" + U+0301, Hangul as jamo), which Windows and
     /// Linux treat as different names. Store the precomposed spelling of each path component
     /// that still names the same file, so a component the file system leaves alone (CJK
