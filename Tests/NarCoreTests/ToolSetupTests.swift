@@ -69,8 +69,33 @@ final class ToolSetupTests:XCTestCase {
         }
     }
     func testOfficeDownloadPrefersPermanentArchiveThenStable() {
-        XCTAssertEqual(ExternalToolSetup.officeSources.map{$0.host},["downloadarchive.documentfoundation.org","download.documentfoundation.org"])
-        XCTAssertTrue(ExternalToolSetup.officeSources.allSatisfy{$0.scheme == "https" && $0.pathExtension == "dmg" && $0.path.contains("/mac/aarch64/")})
+        for (architecture,folder) in [(ToolArchitecture.appleSilicon,"/mac/aarch64/"),(.intel,"/mac/x86_64/")] {
+            let sources=ExternalToolSetup.officeSources(architecture)
+            XCTAssertEqual(sources.map{$0.host},["downloadarchive.documentfoundation.org","download.documentfoundation.org"])
+            XCTAssertTrue(sources.allSatisfy{$0.scheme == "https" && $0.pathExtension == "dmg" && $0.path.contains(folder)})
+            XCTAssertEqual(ExternalToolSetup.officeDigest(architecture).count,64)
+        }
+        XCTAssertNotEqual(ExternalToolSetup.officeDigest(.appleSilicon),ExternalToolSetup.officeDigest(.intel))
+    }
+    func testMediaPackagesMatchEachProcessor() {
+        for architecture in [ToolArchitecture.appleSilicon,.intel] {
+            let packages=ExternalToolSetup.mediaPackages(architecture)
+            XCTAssertEqual(packages.map(\.name),["ffmpeg","ffprobe","yt-dlp","deno"])
+            for package in packages {
+                XCTAssertTrue(package.url.hasPrefix("https://"),package.name)
+                XCTAssertNotNil(package.digest.range(of:"^[0-9a-f]{64}$",options:.regularExpression),package.name)
+            }
+        }
+        let arm=ExternalToolSetup.mediaPackages(.appleSilicon),intel=ExternalToolSetup.mediaPackages(.intel)
+        XCTAssertTrue(arm[0].url.hasSuffix("arm.zip") && arm[3].url.contains("aarch64"))
+        XCTAssertTrue(intel[0].url.hasSuffix("intel.zip") && intel[3].url.contains("x86_64"))
+        XCTAssertEqual(arm[2],intel[2],"yt-dlp is one universal file")
+    }
+    func testIntelToolsLiveInTheirOwnFolders() {
+        XCTAssertEqual(ExternalToolSetup.mediaFolderName(.appleSilicon),"media-v1")
+        XCTAssertEqual(ExternalToolSetup.officeFolderName(.appleSilicon),"office-26.8.1")
+        XCTAssertNotEqual(ExternalToolSetup.mediaFolderName(.intel),ExternalToolSetup.mediaFolderName(.appleSilicon))
+        XCTAssertNotEqual(ExternalToolSetup.officeFolderName(.intel),ExternalToolSetup.officeFolderName(.appleSilicon))
     }
     func testDownloadSourcesFallBackInOrderAndStopAtFirstSuccess() async throws {
         var tried:[Int]=[]

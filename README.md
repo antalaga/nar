@@ -3,7 +3,7 @@
 <p align="center"><strong>Convert and edit files without uploading them.</strong></p>
 <p align="center">
 <a href="https://github.com/antalaga/nar/releases/latest"><img src="https://img.shields.io/github/v/release/antalaga/nar?label=download" alt="Latest release"></a>
-<img src="https://img.shields.io/badge/macOS-13%2B%20Apple%20Silicon-lightgrey" alt="macOS 13 or later, Apple Silicon">
+<img src="https://img.shields.io/badge/macOS-13%2B%20Apple%20Silicon%20%26%20Intel-lightgrey" alt="macOS 13 or later, Apple Silicon and Intel">
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0 license"></a>
 </p>
 <p align="center"><a href="https://github.com/antalaga/nar/releases/latest"><strong>Download Nar</strong></a> · <a href="#install">Install</a> · <a href="#privacy">Privacy</a> · <a href="https://github.com/antalaga/nar/issues">Report an issue</a></p>
@@ -16,7 +16,7 @@ Drag files. Hold one key. A wheel opens. Click a slice. The file changes next to
 
 <p align="center"><img src="docs/images/wheel.png" width="360" alt="The Nar wheel with PDF actions"></p>
 
-Nar needs no account. Conversion and editing run on your Mac. It works on Apple Silicon Macs (M1 or later) with macOS 13 or later. It does not run on Intel Macs.
+Nar needs no account. Conversion and editing run on your Mac. It runs on macOS 13 or later, on Apple Silicon and Intel Macs. The Intel build has had less testing; please [report problems](https://github.com/antalaga/nar/issues).
 
 ## Why Nar
 
@@ -96,7 +96,7 @@ Nar saves the result next to the original file.
 ## Install
 
 1. Open the [Releases](https://github.com/antalaga/nar/releases) page.
-2. Download `Nar-macOS-arm64-<version>.dmg` (or the matching `.zip`). Optional: compare its SHA-256 with `SHA256SUMS.txt` on the same page. In Terminal, run `shasum -a 256 <file>`.
+2. Download `Nar-macOS-universal-<version>.dmg` (or the matching `.zip`). Optional: compare its SHA-256 with `SHA256SUMS.txt` on the same page. In Terminal, run `shasum -a 256 <file>`.
 3. Open the DMG and drag **Nar.app** to **Applications**. If you used the zip, unzip it and move the app.
 4. Open Nar. **Settings** opens on the first launch.
 5. Install the optional tools if you need them. See [Extra tools](#extra-tools).
@@ -129,7 +129,7 @@ Open **Settings › Tools** and click **Install**:
 | Group | What it adds | Download size |
 |---|---|---|
 | **Media tools** | Video and audio conversion, media previews, web downloads and some image formats. | About 180 MB |
-| **Office tools** | Word, Excel, PowerPoint and Pages conversions. | About 285 MB to download, about 1 GB installed |
+| **Office tools** | Word, Excel, PowerPoint and Pages conversions. | About 285 MB (Apple Silicon) or 310 MB (Intel) to download, about 1 GB installed |
 
 Nar downloads each group from its own official source. It checks the file before it uses it. Nar does not change the license of these tools. The licenses are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) and in **Settings › About › Versions and licenses**.
 
@@ -182,7 +182,7 @@ Your settings stay the same when the app has the same bundle ID. Extra tools and
 
 **Why does macOS warn me?** Apple charges developers a yearly fee to notarize apps. Nar is a free project and does not pay it. The app is the same code you can read here. See [If macOS warns you](#if-macos-warns-you).
 
-**Does it work on an Intel Mac?** No. Nar needs Apple Silicon (M1 or later).
+**Does it work on an Intel Mac?** Yes. One download runs on Apple Silicon and Intel Macs. Apple's last macOS for Intel Macs is macOS 26. The Intel build is newer and has had less testing. Its Media tools use FFmpeg 8.0, because no newer Intel build exists.
 
 **Does Nar send my files anywhere?** Not for conversion and editing. Only the optional Chat About This feature and web downloads use the network. See [Privacy](#privacy).
 
@@ -192,7 +192,7 @@ Your settings stay the same when the app has the same bundle ID. Extra tools and
 
 This section is for developers.
 
-You need Apple Silicon, macOS 13 or later, Xcode and Swift 6.
+You need a Mac with macOS 13 or later, Xcode and Swift 6. The release build is universal (Apple Silicon and Intel) and takes about two minutes longer. For a faster build for your own Mac, run `NAR_ARCHS=arm64 scripts/build-app.sh release`.
 
 ```sh
 scripts/setup-exiftool.sh
@@ -201,7 +201,7 @@ swift test --filter AppLocalizationTests
 scripts/build-app.sh release
 ```
 
-The app is written to `build/Nar.app`. `scripts/make-dmg.sh build/Nar.app build/Nar-macOS-arm64-<version>.dmg` makes a disk image. The build signs the app locally. For a Developer ID release, set:
+The app is written to `build/Nar.app`. `scripts/make-dmg.sh build/Nar.app build/Nar-macOS-universal-<version>.dmg` makes a disk image. The build signs the app locally. For a Developer ID release, set:
 
 ```sh
 NAR_SIGNING_MODE=developer-id

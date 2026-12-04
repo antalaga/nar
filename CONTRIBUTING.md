@@ -4,7 +4,7 @@ Please open an issue describing the problem, platform, app version and expected
 behavior before proposing a large change. Small fixes can go directly to a PR.
 Use synthetic, redistributable fixtures; never attach private documents or keys.
 
-macOS: Xcode with Swift 6, macOS 13+, Apple Silicon. Run `swift test`.
+macOS: Xcode with Swift 6, macOS 13+, Apple Silicon or Intel. Run `swift test`.
 
 For native UI changes, use the [isolated UI audit](docs/testing/UI-AUDIT.md) to
 check light/dark and English/Turkish scenes without dragging personal files.

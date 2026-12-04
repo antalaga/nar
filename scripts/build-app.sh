@@ -10,8 +10,16 @@ nar_load_signing_configuration
 nar_public_build=true
 if [[ "$nar_signing_mode" != ad-hoc && "$nar_public_build" == false ]]; then python3 scripts/build-credential-broker.py; fi
 # Release binaries do not embed the builder's home-directory/source paths.
-swift build -c "$configuration" --product Nar -Xswiftc -file-prefix-map -Xswiftc "$PWD=/nar" -Xswiftc -file-compilation-dir -Xswiftc /nar
-binary_dir=$(swift build -c "$configuration" --show-bin-path)
+# The app is universal (Apple Silicon and Intel) unless NAR_ARCHS says otherwise,
+# for example NAR_ARCHS=arm64 for a faster local build.
+architectures=(${=NAR_ARCHS:-arm64 x86_64})
+architecture_flags=()
+for architecture in $architectures; do
+  [[ "$architecture" == arm64 || "$architecture" == x86_64 ]] || { print -u2 "NAR_ARCHS accepts only arm64 and x86_64"; exit 1; }
+  architecture_flags+=(--arch "$architecture")
+done
+swift build -c "$configuration" --product Nar $architecture_flags -Xswiftc -file-prefix-map -Xswiftc "$PWD=/nar" -Xswiftc -file-compilation-dir -Xswiftc /nar
+binary_dir=$(swift build -c "$configuration" --product Nar $architecture_flags --show-bin-path)
 application=${NAR_APP_OUTPUT:-"$PWD/build/Nar.app"}
 if [[ -f "$application/Contents/Info.plist" ]]; then
   existing_identifier=$(plutil -extract CFBundleIdentifier raw -o - "$application/Contents/Info.plist")
@@ -52,8 +60,8 @@ for component in ffmpeg ffprobe yt-dlp deno; do
   # Same pins as scripts/setup-tools.sh and scripts/setup-web-download-tools.py. Deno is
   # pinned there only by its release archive digest, so its binary cannot be rechecked here.
   case "$component" in
-    ffmpeg) expected=591260c945d0eef150e3bf82b0ef988bd36a9cecc18ff05d6679617159f0a95e ;;
-    ffprobe) expected=e11c17e8200b3ee4c4c186d245e2b4053f01d56957336c1817fca0b997469106 ;;
+    ffmpeg) expected=f3cc9de031a39020b7285a62667b951949a0377483b7cbf708c7126234fda34f ;;
+    ffprobe) expected=a663dbfafcd144f441834bc4af50077ccb969b635775612e5eddb6574f2caed0 ;;
     yt-dlp) expected=0f192b7ec147ab6288885d6351d9ab67367640029b4377576ef46dd79cf7b202 ;;
     *) expected="" ;;
   esac

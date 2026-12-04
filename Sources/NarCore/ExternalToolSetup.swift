@@ -1,6 +1,27 @@
 import Foundation
 import CryptoKit
 
+/// The processor family a downloaded tool must be built for. Apple Silicon keeps
+/// the original folder names; Intel gets its own folders so tools copied between
+/// Macs (for example by Migration Assistant) are never used on the wrong processor.
+public enum ToolArchitecture:Sendable {
+    case appleSilicon,intel
+    public static var current:ToolArchitecture {
+        #if arch(arm64)
+        return .appleSilicon
+        #else
+        return .intel
+        #endif
+    }
+    var folderSuffix:String { self == .appleSilicon ? "":"-intel" }
+}
+
+/// One upstream download. `kind` is "binary" (a zip holding one executable whose
+/// hash is checked), "archive" (a zip whose own hash is checked) or nil (a bare file).
+struct ToolPackage:Equatable {
+    let name:String,url:String,digest:String,kind:String?
+}
+
 /// Public packages keep large upstream runtimes outside the signed app bundle.
 /// Setup acquires exact upstream versions, verifies hashes, stages them and only
 /// then publishes a complete tool directory. No credential store is involved.
@@ -11,16 +32,18 @@ public enum ExternalToolSetup {
     public static func executable(_ name:String)->URL? {
         let relative:String
         switch name {
-        case "ffmpeg","ffprobe","yt-dlp","deno": relative="media-v1/\(name)"
-        case "soffice": relative="office-26.8.1/LibreOffice.app/Contents/MacOS/soffice"
+        case "ffmpeg","ffprobe","yt-dlp","deno": relative="\(mediaFolderName())/\(name)"
+        case "soffice": relative="\(officeFolderName())/LibreOffice.app/Contents/MacOS/soffice"
         default:return nil
         }
         let url=root.appendingPathComponent(relative)
         return usable(url) ? url:nil
     }
     private static func folder(_ group:ToolGroup)->URL {
-        group == .media ? root.appendingPathComponent("media-v1",isDirectory:true):root.appendingPathComponent("office-26.8.1",isDirectory:true)
+        root.appendingPathComponent(group == .media ? mediaFolderName():officeFolderName(),isDirectory:true)
     }
+    static func mediaFolderName(_ architecture:ToolArchitecture = .current)->String { "media-v1"+architecture.folderSuffix }
+    static func officeFolderName(_ architecture:ToolArchitecture = .current)->String { "office-26.8.1"+architecture.folderSuffix }
     /// True when Nar has its own copy of the group. A system copy is not Nar's to remove.
     public static func manages(_ group:ToolGroup)->Bool { FileManager.default.fileExists(atPath:folder(group).path) }
     /// Removes only Nar's copy. A system copy in Applications or Homebrew stays.
@@ -37,7 +60,7 @@ public enum ExternalToolSetup {
     /// published SHA2-256SUMS is checked before the old file is replaced.
     public static func updateYtDlp(token:CancellationToken,progress:@escaping @Sendable (Double?,String)->Void) async throws {
         try token.check();try Task.checkCancellation()
-        let fm=FileManager.default,folder=root.appendingPathComponent("media-v1",isDirectory:true)
+        let fm=FileManager.default,folder=root.appendingPathComponent(mediaFolderName(),isDirectory:true)
         let target=folder.appendingPathComponent("yt-dlp")
         guard usable(target) else { throw NarError.missingDependency("Media tools; install them in Settings › Tools.") }
         guard let sums=URL(string:"https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS"),
@@ -80,34 +103,29 @@ public enum ExternalToolSetup {
         let stage=root.appendingPathComponent(".media-\(UUID().uuidString)",isDirectory:true)
         try fm.createDirectory(at:stage,withIntermediateDirectories:false)
         defer { try? fm.removeItem(at:stage) }
-        let packages:[(String,String,String,String?)] = [
-            ("ffmpeg","https://www.osxexperts.net/ffmpeg9arm.zip","591260c945d0eef150e3bf82b0ef988bd36a9cecc18ff05d6679617159f0a95e","binary"),
-            ("ffprobe","https://www.osxexperts.net/ffprobe9arm.zip","e11c17e8200b3ee4c4c186d245e2b4053f01d56957336c1817fca0b997469106","binary"),
-            ("yt-dlp","https://github.com/yt-dlp/yt-dlp/releases/download/2026.08.19/yt-dlp_macos","0f192b7ec147ab6288885d6351d9ab67367640029b4377576ef46dd79cf7b202",nil),
-            ("deno","https://github.com/denoland/deno/releases/download/v2.9.7/deno-aarch64-apple-darwin.zip","5cd46d6268f6f78f5d88bdc7159d20bd44cdaa4b3303474839f87ec6fe7ae25c","archive")
-        ]
+        let packages=mediaPackages()
         for (index,package) in packages.enumerated() {
             try token.check();try Task.checkCancellation()
             let archive=stage.appendingPathComponent("download-\(index)")
-            try await CheckedToolDownload.fetch(URL(string:package.1)!,to:archive,maximum:400*1024*1024) { fraction in
-                progress(fraction.map{(Double(index)+$0)/Double(packages.count)},"Downloading \(package.0)…")
+            try await CheckedToolDownload.fetch(URL(string:package.url)!,to:archive,maximum:400*1024*1024) { fraction in
+                progress(fraction.map{(Double(index)+$0)/Double(packages.count)},"Downloading \(package.name)…")
             }
-            if package.3 != "binary" { try verify(archive,digest:package.2) }
-            let output=stage.appendingPathComponent(package.0)
-            if package.3 != nil {
+            if package.kind != "binary" { try verify(archive,digest:package.digest) }
+            let output=stage.appendingPathComponent(package.name)
+            if package.kind != nil {
                 let unpack=stage.appendingPathComponent("unpack-\(index)",isDirectory:true)
                 try ArchiveCodec.extract(archive,into:unpack,token:token)
-                let candidate=unpack.appendingPathComponent(package.0)
+                let candidate=unpack.appendingPathComponent(package.name)
                 let values=try candidate.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey])
-                guard values.isRegularFile == true,values.isSymbolicLink != true else { throw NarError.failed("Upstream package has no regular \(package.0) executable.") }
-                if package.3 == "binary" { try verify(candidate,digest:package.2) }
+                guard values.isRegularFile == true,values.isSymbolicLink != true else { throw NarError.failed("Upstream package has no regular \(package.name) executable.") }
+                if package.kind == "binary" { try verify(candidate,digest:package.digest) }
                 try fm.moveItem(at:candidate,to:output);try fm.removeItem(at:unpack)
             } else { try fm.moveItem(at:archive,to:output) }
             try fm.setAttributes([.posixPermissions:0o755],ofItemAtPath:output.path)
             if fm.fileExists(atPath:archive.path) { try fm.removeItem(at:archive) }
         }
         try token.check();try Task.checkCancellation()
-        let target=root.appendingPathComponent("media-v1",isDirectory:true)
+        let target=root.appendingPathComponent(mediaFolderName(),isDirectory:true)
         try ToolInstallation.publish(stage,to:target) { directory in ["ffmpeg","ffprobe","yt-dlp","deno"].allSatisfy { usable(directory.appendingPathComponent($0)) } }
         progress(1,"Media tools are ready.")
     }
@@ -118,10 +136,10 @@ public enum ExternalToolSetup {
         let stage=root.appendingPathComponent(".office-\(UUID().uuidString)",isDirectory:true)
         try fm.createDirectory(at:stage,withIntermediateDirectories:false);defer { try? fm.removeItem(at:stage) }
         let image=stage.appendingPathComponent("LibreOffice.dmg")
-        try await firstAvailable(officeSources,token:token) { source in
+        try await firstAvailable(officeSources(),token:token) { source in
             try? fm.removeItem(at:image)
             try await CheckedToolDownload.fetch(source,to:image,maximum:400*1024*1024) { progress($0.map{$0*0.8},"Downloading LibreOffice 26.8.1…") }
-            try verify(image,digest:"ca074e0b13571efb30a31fc531c5f95e997030637325e5d5de92d67aefdf0dfc")
+            try verify(image,digest:officeDigest())
         }
         try token.check();try Task.checkCancellation();progress(nil,"Verifying and preparing office tools…")
         let mount=stage.appendingPathComponent("mount",isDirectory:true);try fm.createDirectory(at:mount,withIntermediateDirectories:false)
@@ -130,16 +148,45 @@ public enum ExternalToolSetup {
         let content=stage.appendingPathComponent("content",isDirectory:true);try fm.createDirectory(at:content,withIntermediateDirectories:false)
         try ProcessRunner.run(URL(fileURLWithPath:"/usr/bin/ditto"),[mount.appendingPathComponent("LibreOffice.app").path,content.appendingPathComponent("LibreOffice.app").path],token:token)
         try token.check();try Task.checkCancellation()
-        let target=root.appendingPathComponent("office-26.8.1",isDirectory:true)
+        let target=root.appendingPathComponent(officeFolderName(),isDirectory:true)
         try ToolInstallation.publish(content,to:target) { usable($0.appendingPathComponent("LibreOffice.app/Contents/MacOS/soffice")) }
         progress(1,"Office tools are ready.")
     }
+    /// Exact upstream downloads for each processor. Every digest comes from the
+    /// publisher: the OSXExperts download page, the Deno and yt-dlp release assets,
+    /// and the `.sha256` file beside each LibreOffice DMG.
+    /// Intel FFmpeg is 8.0 because OSXExperts publishes no newer Intel build.
+    static func mediaPackages(_ architecture:ToolArchitecture = .current)->[ToolPackage] {
+        let ytDlp=ToolPackage(name:"yt-dlp",url:"https://github.com/yt-dlp/yt-dlp/releases/download/2026.08.19/yt-dlp_macos",digest:"0f192b7ec147ab6288885d6351d9ab67367640029b4377576ef46dd79cf7b202",kind:nil)
+        switch architecture {
+        case .appleSilicon:
+            return [
+                ToolPackage(name:"ffmpeg",url:"https://www.osxexperts.net/ffmpeg91arm.zip",digest:"f3cc9de031a39020b7285a62667b951949a0377483b7cbf708c7126234fda34f",kind:"binary"),
+                ToolPackage(name:"ffprobe",url:"https://www.osxexperts.net/ffprobe91arm.zip",digest:"a663dbfafcd144f441834bc4af50077ccb969b635775612e5eddb6574f2caed0",kind:"binary"),
+                ytDlp,
+                ToolPackage(name:"deno",url:"https://github.com/denoland/deno/releases/download/v2.9.7/deno-aarch64-apple-darwin.zip",digest:"5cd46d6268f6f78f5d88bdc7159d20bd44cdaa4b3303474839f87ec6fe7ae25c",kind:"archive")
+            ]
+        case .intel:
+            return [
+                ToolPackage(name:"ffmpeg",url:"https://www.osxexperts.net/ffmpeg80intel.zip",digest:"df3f1e3facdc1ae0ad0bd898cdfb072fbc9641bf47b11f172844525a05db8d11",kind:"binary"),
+                ToolPackage(name:"ffprobe",url:"https://www.osxexperts.net/ffprobe80intel.zip",digest:"5228e651e2bd67bb55819b27f6138351587b16d2b87446007bf35b7cf930d891",kind:"binary"),
+                ytDlp,
+                ToolPackage(name:"deno",url:"https://github.com/denoland/deno/releases/download/v2.9.7/deno-x86_64-apple-darwin.zip",digest:"95daaff11c116a52ad54785e7914c8e9c9cdcaba793c5ed929c74ca2d8e6259a",kind:"archive")
+            ]
+        }
+    }
     /// The Document Foundation removes a release from `stable/` once newer ones
     /// ship; its archive keeps the same DMG permanently. Both must match the pinned hash.
-    static let officeSources=[
-        URL(string:"https://downloadarchive.documentfoundation.org/libreoffice/old/26.8.1.1/mac/aarch64/LibreOffice_26.8.1.1_MacOS_aarch64.dmg")!,
-        URL(string:"https://download.documentfoundation.org/libreoffice/stable/26.8.1/mac/aarch64/LibreOffice_26.8.1_MacOS_aarch64.dmg")!
-    ]
+    static func officeSources(_ architecture:ToolArchitecture = .current)->[URL] {
+        let folder=architecture == .appleSilicon ? "aarch64":"x86_64",file=architecture == .appleSilicon ? "aarch64":"x86-64"
+        return [
+            URL(string:"https://downloadarchive.documentfoundation.org/libreoffice/old/26.8.1.1/mac/\(folder)/LibreOffice_26.8.1.1_MacOS_\(file).dmg")!,
+            URL(string:"https://download.documentfoundation.org/libreoffice/stable/26.8.1/mac/\(folder)/LibreOffice_26.8.1_MacOS_\(file).dmg")!
+        ]
+    }
+    static func officeDigest(_ architecture:ToolArchitecture = .current)->String {
+        architecture == .appleSilicon ? "ca074e0b13571efb30a31fc531c5f95e997030637325e5d5de92d67aefdf0dfc":"4c7464313a529e9074400cbcdc894fc40ac4ef9421ded03b16b5a78d12cb155e"
+    }
     /// Tries each source in order and stops at the first that succeeds. A
     /// cancellation is never treated as a failed source.
     static func firstAvailable<Source>(_ sources:[Source],token:CancellationToken,attempt:(Source) async throws->Void) async throws {

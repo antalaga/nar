@@ -38,7 +38,7 @@ These large tools are downloaded from their own upstream sources after the
 user chooses to install them. They are not part of Nar's source, and Nar does
 not relicense them.
 
-### FFmpeg / ffprobe 9.0 Apple Silicon
+### FFmpeg / ffprobe 9.1 (Apple Silicon) and 8.0 (Intel)
 
 Copyright the FFmpeg developers. GPL 2.0 or later.
 
