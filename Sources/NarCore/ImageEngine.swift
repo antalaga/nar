@@ -586,42 +586,85 @@ public enum ImageEngine {
     public static func collageImage(_ inputs:[CGImage],settings:CollageOptions) throws -> CGImage {
         guard inputs.count>=2 else { throw NarError.invalidInput("Choose at least two images for a collage.") }
         guard settings.aspectRatio.isFinite,settings.aspectRatio>0,settings.cornerRadius.isFinite else { throw NarError.invalidInput("Collage ratio and corner radius must be valid.") }
-        let images:[CGImage]
-        if settings.imageOrder.isEmpty { images=inputs }
+        let order:[Int]
+        if settings.imageOrder.isEmpty { order=Array(inputs.indices) }
         else {
             guard settings.imageOrder.count==inputs.count,Set(settings.imageOrder)==Set(inputs.indices) else { throw NarError.invalidInput("Image order must include every image exactly once.") }
-            images=settings.imageOrder.map { inputs[$0] }
+            order=settings.imageOrder
         }
+        guard settings.imageAdjustments.allSatisfy({ $0.focus.x.isFinite && $0.focus.y.isFinite && $0.zoom.isFinite && $0.zoom>0 }) else { throw NarError.invalidInput("Collage image positions must be valid numbers.") }
+        let layout=try collageCells(count:inputs.count,settings:settings)
+        let width=Int(layout.size.width),height=Int(layout.size.height)
+        let ctx=try canvas(width,height),bounds=CGRect(x:0,y:0,width:width,height:height)
+        ctx.setFillColor(try validatedColor(settings.backgroundColor));ctx.fill(bounds)
+        if let backdrop=settings.backgroundImage { drawFitted(try load(backdrop),in:bounds,context:ctx,fit:.fill) }
+        // Cells and placements are measured from the top left; Core Graphics counts from the bottom left.
+        func flipped(_ r:CGRect)->CGRect { CGRect(x:r.minX,y:CGFloat(height)-r.maxY,width:r.width,height:r.height) }
+        for (cellIndex,source) in order.enumerated() {
+            let image=inputs[source],cell=layout.cells[cellIndex]
+            let placed=collagePlacement(imageSize:CGSize(width:image.width,height:image.height),cell:cell,fit:settings.imageFit,adjustment:settings.adjustment(forImage:source))
+            let clip=flipped(cell),radius=max(0,min(settings.cornerRadius,min(cell.width,cell.height)/2))
+            ctx.saveGState();ctx.addPath(CGPath(roundedRect:clip,cornerWidth:radius,cornerHeight:radius,transform:nil));ctx.clip()
+            ctx.interpolationQuality = .high;ctx.draw(image,in:flipped(placed));ctx.restoreGState()
+        }
+        guard let result=ctx.makeImage() else { throw NarError.failed("Could not create collage.") };return result
+    }
+
+    /// The collage canvas size and one cell per image, in cell order, measured in pixels from the top left.
+    public static func collageCells(count:Int,settings:CollageOptions) throws -> (size:CGSize,cells:[CGRect]) {
+        guard count>=1 else { throw NarError.invalidInput("Choose at least two images for a collage.") }
+        guard settings.aspectRatio.isFinite,settings.aspectRatio>0 else { throw NarError.invalidInput("Collage ratio and corner radius must be valid.") }
         guard settings.width>0,settings.width<=32000 else { throw NarError.invalidInput("Collage dimensions must be between 1 and 32,000 pixels.") }
         let calculatedHeight=Double(settings.width)/settings.aspectRatio
         if settings.height == nil { guard calculatedHeight.isFinite,calculatedHeight>=1,calculatedHeight<=32000 else { throw NarError.invalidInput("Collage dimensions must be between 1 and 32,000 pixels.") } }
         let width=settings.width,height=settings.height ?? Int(calculatedHeight.rounded())
-        let ctx=try canvas(width,height),bounds=CGRect(x:0,y:0,width:width,height:height)
-        ctx.setFillColor(try validatedColor(settings.backgroundColor));ctx.fill(bounds)
-        if let backdrop=settings.backgroundImage { drawFitted(try load(backdrop),in:bounds,context:ctx,fit:.fill) }
-        let padding=Double(max(0,settings.outerPadding)),gap=Double(max(0,settings.spacing)),area=bounds.insetBy(dx:padding,dy:padding)
+        guard height>0,height<=32000 else { throw NarError.invalidInput("Collage dimensions must be between 1 and 32,000 pixels.") }
+        let padding=Double(max(0,settings.outerPadding)),gap=Double(max(0,settings.spacing))
+        let area=CGRect(x:0,y:0,width:width,height:height).insetBy(dx:padding,dy:padding)
         guard area.width>0,area.height>0 else { throw NarError.invalidInput("Collage padding leaves no space for images.") }
-        var cells:[CGRect]=[]
-        if settings.layout == .featured {
-            let featureWidth=(area.width-gap)*2/3,otherWidth=area.width-gap-featureWidth,otherHeight=(area.height-gap*Double(images.count-2))/Double(images.count-1)
-            guard featureWidth>0,otherWidth>0,otherHeight>0 else { throw NarError.invalidInput("Reduce collage spacing or increase the canvas.") }
-            let split=featureWidth.rounded(),ys=pixelEdges(area.height-gap*Double(images.count-2),images.count-1)
-            cells.append(CGRect(x:area.minX,y:area.minY,width:split,height:area.height))
-            for index in 1..<images.count { cells.append(CGRect(x:area.minX+split+gap,y:area.maxY-ys[index]-Double(index-1)*gap,width:area.width-gap-split,height:ys[index]-ys[index-1])) }
-        } else {
-            let columns=settings.layout == .row ? images.count : settings.layout == .column ? 1 : max(1,min(images.count,settings.columns))
-            let rows=(images.count+columns-1)/columns,cellWidth=(area.width-gap*Double(columns-1))/Double(columns),cellHeight=(area.height-gap*Double(rows-1))/Double(rows)
-            guard cellWidth>0,cellHeight>0 else { throw NarError.invalidInput("Reduce collage spacing or increase the canvas.") }
-            let xs=pixelEdges(area.width-gap*Double(columns-1),columns),ys=pixelEdges(area.height-gap*Double(rows-1),rows)
-            for index in images.indices {
-                let column=index%columns,row=index/columns
-                cells.append(CGRect(x:area.minX+xs[column]+Double(column)*gap,y:area.maxY-ys[row+1]-Double(row)*gap,width:xs[column+1]-xs[column],height:ys[row+1]-ys[row]))
+        let tooTight=NarError.invalidInput("Reduce collage spacing or increase the canvas.")
+        /// `n` cells side by side in `rect`, along x or y, with whole-pixel edges.
+        func strip(_ rect:CGRect,_ n:Int,horizontal:Bool) throws -> [CGRect] {
+            let length=(horizontal ? rect.width:rect.height)-gap*Double(n-1)
+            guard length/Double(n)>0 else { throw tooTight }
+            let edges=pixelEdges(length,n)
+            return (0..<n).map { i in
+                let start=edges[i]+Double(i)*gap,size=edges[i+1]-edges[i]
+                return horizontal ? CGRect(x:rect.minX+start,y:rect.minY,width:size,height:rect.height):CGRect(x:rect.minX,y:rect.minY+start,width:rect.width,height:size)
             }
         }
-        for (image,cell) in zip(images,cells) {
-            ctx.saveGState();let radius=max(0,min(settings.cornerRadius,min(cell.width,cell.height)/2));ctx.addPath(CGPath(roundedRect:cell,cornerWidth:radius,cornerHeight:radius,transform:nil));ctx.clip();drawFitted(image,in:cell,context:ctx,fit:settings.imageFit);ctx.restoreGState()
+        var cells:[CGRect]=[]
+        switch settings.layout {
+        case .featured,.featuredTop:
+            if count == 1 { cells=[area];break }
+            let horizontal=settings.layout == .featured
+            let length=(horizontal ? area.width:area.height)-gap,split=(length*2/3).rounded()
+            guard split>0,length-split>0 else { throw tooTight }
+            let feature=horizontal ? CGRect(x:area.minX,y:area.minY,width:split,height:area.height):CGRect(x:area.minX,y:area.minY,width:area.width,height:split)
+            let rest=horizontal ? CGRect(x:area.minX+split+gap,y:area.minY,width:area.width-split-gap,height:area.height):CGRect(x:area.minX,y:area.minY+split+gap,width:area.width,height:area.height-split-gap)
+            cells=[feature]+(try strip(rest,count-1,horizontal:!horizontal))
+        case .mosaic:
+            // Rows of almost equal length, fuller rows last, so no row leaves an empty space.
+            let rows=max(1,min(count,Int(Double(count).squareRoot().rounded())))
+            let counts=(0..<rows).map { count/rows+($0>=rows-count%rows ? 1:0) }
+            for (row,band) in try strip(area,rows,horizontal:false).enumerated() { cells += try strip(band,counts[row],horizontal:true) }
+        case .grid,.row,.column:
+            let columns=settings.layout == .row ? count : settings.layout == .column ? 1 : max(1,min(count,settings.columns))
+            let rows=(count+columns-1)/columns
+            let bands=try strip(area,rows,horizontal:false),columnRects=try strip(area,columns,horizontal:true)
+            for index in 0..<count { let c=columnRects[index%columns],r=bands[index/columns];cells.append(CGRect(x:c.minX,y:r.minY,width:c.width,height:r.height)) }
         }
-        guard let result=ctx.makeImage() else { throw NarError.failed("Could not create collage.") };return result
+        return (CGSize(width:width,height:height),cells)
+    }
+
+    /// Where an image is drawn for its cell, measured from the top left. The cell clips it.
+    public static func collagePlacement(imageSize:CGSize,cell:CGRect,fit:ImageFit,adjustment:CollageImageAdjustment) -> CGRect {
+        guard imageSize.width>0,imageSize.height>0 else { return cell }
+        let sx=cell.width/imageSize.width,sy=cell.height/imageSize.height
+        let zoom=min(CollageImageAdjustment.zoomRange.upperBound,max(CollageImageAdjustment.zoomRange.lowerBound,adjustment.zoom.isFinite ? adjustment.zoom:1))
+        let scale=(fit == .fill ? max(sx,sy):min(sx,sy))*zoom,w=imageSize.width*scale,h=imageSize.height*scale
+        let fx=max(0,min(1,adjustment.focus.x.isFinite ? adjustment.focus.x:0.5)),fy=max(0,min(1,adjustment.focus.y.isFinite ? adjustment.focus.y:0.5))
+        return CGRect(x:cell.minX+(cell.width-w)*fx,y:cell.minY+(cell.height-h)*fy,width:w,height:h)
     }
 
     /// Lossless Compress. PNG, TIFF and BMP are encoded again with stronger lossless compression, and

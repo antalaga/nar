@@ -8,7 +8,7 @@ struct UIAuditOptions {
     var output:URL
     static let supportedScenes=scenes+["pdf.password"]+photoScenes+videoScenes+["editor.audio","setup.tools","wheel.windows"]
     /// Review scenes for the photo tools; run them with --scenes.
-    static let photoScenes=["editor.edit-image","editor.redact-image","editor.compress-image","editor.metadata-image","reader.text"]
+    static let photoScenes=["editor.collage","editor.edit-image","editor.redact-image","editor.compress-image","editor.metadata-image","reader.text"]
     /// Review scenes for the video tools. They need ffmpeg to make the sample video.
     static let videoScenes=["editVideo","trimVideo","cropVideo","redactVideo","splitVideo","videoSnapshots","changeVideoSpeed","compress","removeMetadata","muteVideo"].map { "editor.video-"+$0 }
     var scenes=Self.scenes
@@ -173,6 +173,9 @@ struct UIAuditError:LocalizedError { let message:String;init(_ message:String){s
         case "editor.crop-image","editor.annotate-image","editor.frame-image":
             let tool:ToolKind=scene=="editor.crop-image" ? .cropImage:scene=="editor.annotate-image" ? .annotateImage:.frameImage
             view=AnyView(ToolEditor(state:state,tool:tool));size=NSSize(width:900,height:420)
+        case "editor.collage":
+            state.inputs=[image,fixtures["text-image"] ?? image,image]
+            view=AnyView(ToolEditor(state:state,tool:.createCollage));size=NSSize(width:1000,height:720)
         case "editor.edit-image","editor.redact-image","editor.compress-image","editor.metadata-image":
             let tool:ToolKind=["editor.edit-image":.editImage,"editor.redact-image":.redactImage,"editor.compress-image":.compress,"editor.metadata-image":.removeMetadata][scene]!
             if tool == .redactImage,let receipt=fixtures["text-image"] { state.inputs=[receipt] }
@@ -206,7 +209,7 @@ struct UIAuditError:LocalizedError { let message:String;init(_ message:String){s
         else {host=NSWindow(contentRect:NSRect(origin:.zero,size:size),styleMask:[.titled,.closable],backing:.buffered,defer:false)}
         host.isReleasedWhenClosed=false;host.title="Nar UI Audit · "+scene;host.contentView=NSHostingView(rootView:root);host.center();window=host;host.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
         // Read Text reads on open; give Vision a moment so the proof shows the result.
-        if scene == "reader.text" { try await Task.sleep(nanoseconds:4_000_000_000) }
+        if scene == "reader.text" || scene == "editor.collage" { try await Task.sleep(nanoseconds:4_000_000_000) }
         try await settle(recorder:isEditor ? recorder:nil)
         guard let content=host.contentView else{throw UIAuditError("Scene has no content view")}
         observedPreferences=try await verifyPreferences(scene:scene,appearance:appearance,language:language,defaults:defaults,view:content)

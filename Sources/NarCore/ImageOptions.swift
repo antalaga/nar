@@ -57,7 +57,29 @@ public struct ImageFrameOptions: Codable, Sendable {
     public init() {}
 }
 
-public enum CollageLayout: String, Codable, CaseIterable, Sendable { case grid, row, column, featured }
+public enum CollageLayout: String, Codable, CaseIterable, Sendable {
+    case grid, row, column, featured, featuredTop, mosaic
+    public var title: String {
+        switch self {
+        case .grid: return "Grid"
+        case .row: return "Row"
+        case .column: return "Column"
+        case .featured: return "Featured left"
+        case .featuredTop: return "Featured top"
+        case .mosaic: return "Mosaic"
+        }
+    }
+}
+/// Where one image sits inside its collage cell. It belongs to the image, so it moves with it to another cell.
+public struct CollageImageAdjustment: Codable, Sendable, Equatable {
+    /// The visible part of the image. (0,0) shows the top left, (1,1) the bottom right, (0.5,0.5) the center.
+    public var focus: ImagePoint = .init(x: 0.5, y: 0.5)
+    /// 1 is the size the image fit gives. Larger values zoom in.
+    public var zoom: Double = 1
+    public static let zoomRange: ClosedRange<Double> = 1...8
+    public init(focus: ImagePoint = .init(x: 0.5, y: 0.5), zoom: Double = 1) { self.focus = focus; self.zoom = zoom }
+    public var isDefault: Bool { self == .init() }
+}
 public enum ImageFit: String, Codable, CaseIterable, Sendable { case fit, fill }
 public struct CollageOptions: Codable, Sendable {
     public var layout: CollageLayout = .grid
@@ -73,7 +95,39 @@ public struct CollageOptions: Codable, Sendable {
     public var imageFit: ImageFit = .fill
     /// An empty list retains selection order; a nonempty list must be a permutation.
     public var imageOrder: [Int] = []
+    /// One entry per selected image, in selection order (not cell order). Missing entries use the default.
+    public var imageAdjustments: [CollageImageAdjustment] = []
     public init() {}
+    public func adjustment(forImage index: Int) -> CollageImageAdjustment { imageAdjustments.indices.contains(index) ? imageAdjustments[index] : .init() }
+    public mutating func setAdjustment(_ value: CollageImageAdjustment, forImage index: Int) {
+        guard index >= 0 else { return }
+        if imageAdjustments.count <= index { imageAdjustments += Array(repeating: .init(), count: index - imageAdjustments.count + 1) }
+        imageAdjustments[index] = value
+        while imageAdjustments.last?.isDefault == true { imageAdjustments.removeLast() }
+    }
+    /// The image shown in each cell, as an index into the selection.
+    public func cellImages(count: Int) -> [Int] { imageOrder.count == count && Set(imageOrder) == Set(0..<count) ? imageOrder : Array(0..<count) }
+}
+
+extension CollageOptions {
+    /// Settings saved before a key existed still open: each missing key keeps its default.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init()
+        layout = try c.decodeIfPresent(CollageLayout.self, forKey: .layout) ?? layout
+        columns = try c.decodeIfPresent(Int.self, forKey: .columns) ?? columns
+        width = try c.decodeIfPresent(Int.self, forKey: .width) ?? width
+        height = try c.decodeIfPresent(Int.self, forKey: .height)
+        aspectRatio = try c.decodeIfPresent(Double.self, forKey: .aspectRatio) ?? aspectRatio
+        spacing = try c.decodeIfPresent(Int.self, forKey: .spacing) ?? spacing
+        outerPadding = try c.decodeIfPresent(Int.self, forKey: .outerPadding) ?? outerPadding
+        cornerRadius = try c.decodeIfPresent(Double.self, forKey: .cornerRadius) ?? cornerRadius
+        backgroundColor = try c.decodeIfPresent(String.self, forKey: .backgroundColor) ?? backgroundColor
+        backgroundImage = try c.decodeIfPresent(URL.self, forKey: .backgroundImage)
+        imageFit = try c.decodeIfPresent(ImageFit.self, forKey: .imageFit) ?? imageFit
+        imageOrder = try c.decodeIfPresent([Int].self, forKey: .imageOrder) ?? imageOrder
+        imageAdjustments = try c.decodeIfPresent([CollageImageAdjustment].self, forKey: .imageAdjustments) ?? imageAdjustments
+    }
 }
 
 public enum ImageAnnotationKind: String, Codable, CaseIterable, Sendable {

@@ -40,6 +40,11 @@ struct ToolEditor:View {
     @State var previewSize:CGSize?
     /// The rendered preview, which the magnifier mark reads from.
     @State var previewImage:CGImage?
+    /// Collage pictures in selection order, downsampled for the live preview.
+    @State var collageThumbnails:[CGImage]=[]
+    @State var collageThumbnailInputs:[URL]=[]
+    /// The collage picture being arranged, as an index into the selection.
+    @State var collageSelection:Int?
     @State var channelPreviewURL:URL?
     @State var waveform:[Float]=[]
     @State var processedWaveform:[Float]?
@@ -158,7 +163,7 @@ struct ToolEditor:View {
                     Group {
                         if visual || compressImage {
                             VStack(alignment:.leading,spacing:10) {
-                                imagePreview.disabled(isLoading || !readyToApply)
+                                Group { if tool == .createCollage { collageCanvas } else { imagePreview } }.disabled(isLoading || !readyToApply)
                                 previewCaption
                             }.padding(20)
                         } else if video {
@@ -430,17 +435,79 @@ struct ToolEditor:View {
     }
     var dimensionFields:some View { HStack { number("W",value:$width);number("H",value:$height);Text("px").foregroundStyle(.secondary) } }
     var collageControls:some View {
-        VStack(alignment:.leading,spacing:14) {
-            Picker("Style",selection:collage(\.layout)) { ForEach(CollageLayout.allCases,id:\.self) { LText($0.rawValue.capitalized).tag($0) } }
-            Stepper("Columns: \(options.collage?.columns ?? 2)",value:collage(\.columns),in:1...12)
-            Picker("Canvas",selection:collage(\.aspectRatio)) { Text("Square · 1:1").tag(1.0);Text("Landscape · 16:9").tag(16.0/9);Text("Portrait · 9:16").tag(9.0/16);Text("Portrait · 4:5").tag(4.0/5) }
+        let settings=options.collage ?? .init()
+        return VStack(alignment:.leading,spacing:14) {
+            Picker("Style",selection:collage(\.layout)) { ForEach(CollageLayout.allCases,id:\.self) { LText($0.title).tag($0) } }
+            if settings.layout == .grid { Stepper("Columns: \(settings.columns)",value:collage(\.columns),in:1...12) }
+            Picker("Canvas",selection:collage(\.aspectRatio)) {
+                Text("Square · 1:1").tag(1.0);Text("Landscape · 16:9").tag(16.0/9);Text("Landscape · 3:2").tag(3.0/2);Text("Landscape · 4:3").tag(4.0/3)
+                Text("Portrait · 9:16").tag(9.0/16);Text("Portrait · 4:5").tag(4.0/5);Text("Portrait · 2:3").tag(2.0/3)
+            }
             number("Canvas width",value:collage(\.width))
             Picker("Image fit",selection:collage(\.imageFit)) { Text("Fill cells (crop edges)").tag(ImageFit.fill);Text("Fit whole image").tag(ImageFit.fit) }
             number("Spacing",value:collage(\.spacing));number("Outer padding",value:collage(\.outerPadding));slider("Corners",value:collage(\.cornerRadius),range:0...100,reset:CollageOptions().cornerRadius)
             ColorPicker("Background",selection:colorBinding(collage(\.backgroundColor),preservingOpacity:true))
-            HStack { Button("Background Image…") { let panel=NSOpenPanel();if panel.runModal() == .OK { var c=options.collage ?? .init();c.backgroundImage=panel.url;options.collage=c } };if options.collage?.backgroundImage != nil { Button("Remove Image") { var c=options.collage ?? .init();c.backgroundImage=nil;options.collage=c } } }
-            orderControls
+            HStack { Button("Background Image…") { let panel=NSOpenPanel();if panel.runModal() == .OK { var c=options.collage ?? .init();c.backgroundImage=panel.url;options.collage=c } };if settings.backgroundImage != nil { Button("Remove Image") { var c=options.collage ?? .init();c.backgroundImage=nil;options.collage=c } } }
+            Divider()
+            collageArrangeControls
         }
+    }
+    /// Moves the picture in cell `slot` by `step` cells.
+    func moveCollageCell(_ slot:Int,by step:Int) {
+        var c=options.collage ?? .init();var order=c.cellImages(count:inputs.count)
+        guard order.indices.contains(slot),order.indices.contains(slot+step) else { return }
+        order.swapAt(slot,slot+step);c.imageOrder=order;options.collage=c
+    }
+    func collageAdjustment(_ source:Int)->Binding<CollageImageAdjustment> {
+        Binding(get:{ (options.collage ?? .init()).adjustment(forImage:source) },set:{ var c=options.collage ?? .init();c.setAdjustment($0,forImage:source);options.collage=c })
+    }
+    var collageArrangeControls:some View {
+        let settings=options.collage ?? .init(),order=settings.cellImages(count:inputs.count)
+        return VStack(alignment:.leading,spacing:12) {
+            LText("Arrange").font(.headline)
+            LText("Drag a picture to move it in its cell. Drag its grip, or hold Option and drag, to swap two pictures. Pinch to zoom. Double-click to center.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            if let source=collageSelection,inputs.indices.contains(source) {
+                let adjustment=collageAdjustment(source)
+                VStack(alignment:.leading,spacing:8) {
+                    HStack {
+                        Text(inputs[source].lastPathComponent).font(.system(size:12,weight:.semibold)).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Button { collageSelection=nil } label:{ Image(systemName:"xmark") }.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel(L10n.text("Deselect"))
+                    }
+                    slider("Zoom",value:Binding(get:{ adjustment.wrappedValue.zoom },set:{ adjustment.wrappedValue.zoom=$0 }),range:CollageImageAdjustment.zoomRange,unit:"×",reset:1)
+                    HStack {
+                        Button("Center") { adjustment.wrappedValue.focus = .init(x:0.5,y:0.5) }
+                        Button("Reset") { adjustment.wrappedValue = .init() }.disabled(adjustment.wrappedValue.isDefault)
+                        Spacer()
+                        let slot=order.firstIndex(of:source) ?? 0
+                        Button { moveCollageCell(slot,by:-1) } label:{ Image(systemName:"arrow.left") }.disabled(slot == 0).help(L10n.text("Swap with the previous cell"))
+                        Button { moveCollageCell(slot,by:1) } label:{ Image(systemName:"arrow.right") }.disabled(slot >= order.count-1).help(L10n.text("Swap with the next cell"))
+                    }
+                }.padding(10).background(Color.nar.opacity(0.08),in:RoundedRectangle(cornerRadius:10,style:.continuous))
+            }
+            ForEach(Array(order.enumerated()),id:\.offset) { slot,source in
+                HStack(spacing:8) {
+                    Text("\(slot+1)").foregroundStyle(.secondary).monospacedDigit().frame(width:18)
+                    if collageThumbnails.indices.contains(source) { Image(decorative:collageThumbnails[source],scale:1).resizable().scaledToFill().frame(width:30,height:30).clipShape(RoundedRectangle(cornerRadius:5)) }
+                    Text(inputs.indices.contains(source) ? inputs[source].lastPathComponent:"").lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Button { moveCollageCell(slot,by:-1) } label:{ Image(systemName:"chevron.up") }.disabled(slot == 0)
+                    Button { moveCollageCell(slot,by:1) } label:{ Image(systemName:"chevron.down") }.disabled(slot == order.count-1)
+                }
+                .font(.system(size:12)).padding(4)
+                .background(collageSelection == source ? Color.nar.opacity(0.14):Color.clear,in:RoundedRectangle(cornerRadius:7))
+                .contentShape(Rectangle()).onTapGesture { collageSelection=source }
+            }
+            HStack {
+                Button { var c=options.collage ?? .init();c.imageOrder=Array(inputs.indices).shuffled();options.collage=c } label:{ Label("Shuffle",systemImage:"shuffle") }
+                Button { var c=options.collage ?? .init();c.imageAdjustments=[];c.imageOrder=[];options.collage=c } label:{ Label("Reset arrangement",systemImage:"arrow.counterclockwise") }
+                    .disabled(settings.imageAdjustments.isEmpty && settings.imageOrder.isEmpty)
+            }
+        }
+    }
+    var collageCanvas:some View {
+        CollageCanvas(preview:previewImage == nil ? nil:image,thumbnails:collageThumbnails,settings:Binding(get:{ options.collage ?? .init() },set:{ options.collage=$0 }),selection:$collageSelection)
+            .frame(minHeight:200,maxHeight:.infinity).background(Color.black.opacity(0.94)).clipShape(RoundedRectangle(cornerRadius:18,style:.continuous))
     }
     var trimControls:some View {
         VStack(spacing:14) { timeRangeFields;if tool == .trimAudio { Toggle("Remove silence from beginning and end",isOn:$options.trimSilence);if options.trimSilence { slider("Silence threshold",value:$options.silenceThresholdDb,range:-80 ... -10,unit:"dB") } };LText("Selected duration: \(timeLabel(max(0,(options.end ?? duration)-options.start)))").font(.caption).foregroundStyle(.secondary) }
@@ -705,7 +772,7 @@ struct ToolEditor:View {
         duration=0;frameRate=30;playhead=0;playerReachedEnd=false;playingRange=false;processedPlayback=false;processedDuration=nil
         waveform=[];leftWaveform=[];rightWaveform=[];processedWaveform=nil;playbackURL=nil;visualizationReady=false;processedPreviewBusy=false;visualizationBusy=false;previewError=nil
         metadata=[:];originalMetadata=[:];metadataSearch="";metadataRemoveAll=false;addingMetadataField=false;newMetadataKey="{XMP-dc}.Title";newMetadataValue="";showAllFields=false
-        section=initialSection;videoSection=initialVideoSection;audioSection=initialAudioSection;selectedText=nil;canvasSelection=nil;history=[];stableOptions=nil;previewImage=nil
+        section=initialSection;videoSection=initialVideoSection;audioSection=initialAudioSection;selectedText=nil;canvasSelection=nil;history=[];stableOptions=nil;previewImage=nil;collageThumbnails=[];collageThumbnailInputs=[];collageSelection=nil
         keepRatio=true;annotationKind = .arrow;annotationText="Text";annotationColor=Color(cgColor:ImageEngine.color("#FF3B30"));annotationStroke=3;annotationFont=24;annotationFontFamily="system"
         moreLight=false;moreColor=false;moreDetail=false;showResize=false;showExactCrop=false;detectionNote=nil;detecting=nil;detectProgress=nil;rendering=false
         targetEnabled=false;targetMode="MB";targetValue=1;level = .smaller;lossless=false;compressionSize="original";compressionEstimate=nil;estimateNote=nil
@@ -768,7 +835,12 @@ struct ToolEditor:View {
             let lifting=o.imageFrame?.removeBackground == true && (tool == .frameImage || stages.contains(.background))
             if lifting { rendering=true }
             defer { if generation==editorGeneration,!Task.isCancelled { rendering=false } }
-            let cg=try await Task.detached { if kind == .createCollage { return try ImageEngine.collageImage(sources.map{try ImageEngine.load($0)},settings:o.collage ?? .init()) };if kind == .editImage { return try ImageEngine.photo(baseImage,options:o,stages:stages.subtracting(.resize)) };return try ImageEngine.preview(baseImage,tool:kind,options:o) }.value
+            if kind == .createCollage,collageThumbnailInputs != sources {
+                let loaded=try await Task.detached { try sources.map { try CollageCanvas.thumbnail($0) } }.value
+                try checkGeneration(generation,token:token);collageThumbnails=loaded;collageThumbnailInputs=sources
+            }
+            let thumbs=collageThumbnails
+            let cg=try await Task.detached { if kind == .createCollage { return try ImageEngine.collageImage(thumbs,settings:o.collage ?? .init()) };if kind == .editImage { return try ImageEngine.photo(baseImage,options:o,stages:stages.subtracting(.resize)) };return try ImageEngine.preview(baseImage,tool:kind,options:o) }.value
             try checkGeneration(generation,token:token);image=NSImage(cgImage:cg,size:.zero);previewImage=cg;previewSize=CGSize(width:cg.width,height:cg.height)
             if lifting { previewError=nil }
         } catch let error as NarError where tool == .frameImage || tool == .editImage {
