@@ -5,7 +5,7 @@
 </picture>
 </p>
 
-<h3 align="center">Change any file without leaving Finder.</h3>
+<h3 align="center">Convert it, edit it, ask it. Right where it is.</h3>
 
 <p align="center">Drag a file, tap a key, and drop it on what it should become.<br>It all happens on your Mac, so nothing is uploaded.</p>
 
