@@ -68,7 +68,7 @@ struct WheelItem {
         focusObserver=NotificationCenter.default.addObserver(forName:NSApplication.didResignActiveNotification,object:NSApp,queue:.main) { [weak self] _ in Task { @MainActor in if self?.keyboardMode == true { self?.hide() } } }
     }
     func show(inputs:[URL],mode:WheelMode,at point:NSPoint,keyboard:Bool=false) {
-        guard !inputs.isEmpty,!state.working else { return }
+        guard !inputs.isEmpty else { return }
         WheelFeedback.shared.prepare()
         self.inputs=inputs;self.mode=mode;keyboardMode=keyboard;text=nil
         var items:[WheelItem]=[]
@@ -110,7 +110,7 @@ struct WheelItem {
     }
     /// The text actions for dragged text: Translate, Explain Simpler, Correct and Summarize.
     func showText(_ text:String,at point:NSPoint) {
-        guard !text.isEmpty,!state.working,AIConnectionStore.shared.hasActiveService else { return }
+        guard !text.isEmpty,AIConnectionStore.shared.hasActiveService else { return }
         WheelFeedback.shared.prepare()
         inputs=[];mode = .actions;keyboardMode=false;self.text=text;textSession += 1;textApplied=false
         _=present(items:TextAction.allCases.map { WheelItem(title:$0.title,symbol:$0.symbol,textAction:$0) },centerTitle:"Text",at:point,keyboard:false)
@@ -147,8 +147,6 @@ struct WheelItem {
             case .pagePDF:state.savePageAsPDF(inputs.first ?? media.primaryURL)
             };return
         }
-        // A job may have started while the wheel was open; keep its selection.
-        guard !state.working else { return }
         state.inputs=inputs;if let action=item.action { state.perform(action) };if let op=item.operation { state.select(op) }
     }
     private func runText(_ action:TextAction,_ text:String?) {

@@ -202,8 +202,18 @@ struct SettingsRoot:View {
         state.onChat = { [weak self] urls in self?.showChat(urls) }
         state.onInfo = { [weak self] urls in self?.showInfo(urls) }
         state.onEPUBOptions = { [weak self] in guard let self else { return };let window=self.makeToolWindow(title:"Convert to EPUB",size:NSSize(width:540,height:470),view:EPUBOptionsView(state:self.state,inputs:self.state.inputs));self.state.retainToolWindow(window);window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true) }
-        state.onJobStarted = { [weak self] in self?.successToast.dismiss();self?.showProgress() }
-        state.onSuccess = { [weak self] notice in self?.progressToast.dismiss();self?.successToast.show(notice) }
+        state.onJobStarted = { [weak self] in
+            guard let self else { return }
+            // A waiting job keeps the last result and its Undo on screen, above the progress card.
+            if !self.state.startingWaitingJob { self.successToast.dismiss() }
+            self.showProgress();self.successToast.move(above:self.progressToast.panel)
+        }
+        state.onSuccess = { [weak self] notice in
+            guard let self else { return }
+            // Something done while a job runs, such as Copy Path, keeps the progress card.
+            if !self.state.working { self.progressToast.dismiss() }
+            self.successToast.show(notice);if self.state.working { self.successToast.move(above:self.progressToast.panel) }
+        }
         // macOS does not always flag a Login Item launch, so a start within minutes of boot counts as one too.
         let loginLaunch=(NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword:keyAELaunchedAsLogInItem)?.booleanValue ?? false) || ProcessInfo.processInfo.systemUptime<600
         silentLaunchDeadline=loginLaunch ? Date().addingTimeInterval(20):nil
@@ -388,7 +398,7 @@ struct SettingsRoot:View {
     }
     func application(_ application:NSApplication,open urls:[URL]) {
         if let web=urls.first(where:{!$0.isFileURL}),let valid=try? WebDownloadEngine.link(web.absoluteString) { showWebDownload(valid,mode:.video) }
-        else { if !state.working { state.inputs=urls };state.onOpenWheel?() }
+        else { state.inputs=urls;state.onOpenWheel?() }
     }
     func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply {
         // Never terminate a conversion before it has committed its results.

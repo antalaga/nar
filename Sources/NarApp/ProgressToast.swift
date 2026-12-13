@@ -17,7 +17,7 @@ import NarCore
         let screen=NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         let visible=screen?.visibleFrame ?? NSRect(x:0,y:0,width:1440,height:900)
         let width=min(560,visible.width-32)
-        var frame=NSRect(x:visible.midX-width/2,y:visible.minY+28,width:width,height:104)
+        var frame=NSRect(x:visible.midX-width/2,y:visible.minY+28,width:width,height:118)
         // Where the person last put the card, if that place is still on a screen.
         if let saved=UserDefaults.standard.string(forKey:Self.originKey).map(NSPointFromString),
            NSScreen.screens.contains(where:{ $0.visibleFrame.contains(NSRect(origin:saved,size:frame.size)) }) { frame.origin=saved }
@@ -38,7 +38,7 @@ import NarCore
         observation=state.$working.combineLatest(state.$error).receive(on:RunLoop.main).sink { [weak self,weak toast] working,error in
             guard let self,let toast,self.panel === toast else { return }
             if !working && error == nil { self.dismiss();return }
-            var resized=toast.frame;resized.size.height=error == nil ? 104:140
+            var resized=toast.frame;resized.size.height=error == nil ? 118:140
             toast.setFrame(resized,display:true)
         }
     }

@@ -59,6 +59,12 @@ struct SuccessNotice {
         }
     }
 
+    /// Makes room for the progress card, which uses the same spot.
+    func move(above other:NSWindow?) {
+        guard let panel,let other,panel.frame.intersects(other.frame) else { return }
+        panel.setFrameOrigin(NSPoint(x:panel.frame.minX,y:other.frame.maxY+8))
+    }
+
     func dismiss() {
         dismissal?.cancel();dismissal=nil
         panel?.orderOut(nil);panel?.close();panel=nil
@@ -84,7 +90,7 @@ private final class SuccessToastPanel:NSPanel {
     override var canBecomeMain:Bool { false }
 }
 
-private struct SuccessToastView:View {
+struct SuccessToastView:View {
     let notice:SuccessNotice
     var dismiss:()->Void = {}
     var body:some View {
@@ -102,7 +108,7 @@ private struct SuccessToastView:View {
                     .buttonStyle(NarButtonStyle(.secondary,compact:true))
             }
         }.padding(.horizontal,18).frame(maxWidth:.infinity,maxHeight:.infinity)
-            .background(NarPalette.sage.opacity(0.6)).background(NarPalette.canvas)
-            .clipShape(RoundedRectangle(cornerRadius:22,style:.continuous))
+            .narFloatingCard()
+            .overlay(alignment:.topLeading) { CardWindowButtons(close:dismiss).padding(9) }
     }
 }

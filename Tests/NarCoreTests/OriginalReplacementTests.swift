@@ -41,6 +41,30 @@ final class OriginalReplacementTests:XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath:folder.path).sorted(),[".FakeTrash","IMG_1.png","IMG_2.jpg"])
     }
 
+    func testSeveralPhotosAreConvertedAtOnceAndEachIsSaved() throws {
+        let originals=try (1...12).map { try datedPhoto("IMG_\($0).jpg","2024:05:12 14:30:05") }
+        var options=OperationOptions();options.replaceOriginals=true
+        let request=ConversionRequest(inputs:originals,operation:.convert("png"),options:options)
+        XCTAssertGreaterThan(ConversionEngine.parallelWidth(request,processors:10),1)
+        var delivered=0
+        let result=try ConversionEngine.runWithResult(request,trash:fakeTrash,delivered:{ delivered += $0.outputs.count })
+        XCTAssertEqual(delivered,12)
+        XCTAssertEqual(Set(result.outputs.map(\.lastPathComponent)),Set((1...12).map { "IMG_\($0).png" }))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath:folder.path).count,13)
+    }
+
+    func testHowManyFilesEachKindOfJobRunsAtOnce() {
+        func width(_ names:[String],_ operation:NarCore.Operation)->Int {
+            ConversionEngine.parallelWidth(.init(inputs:names.map { folder.appendingPathComponent($0) },operation:operation),processors:10)
+        }
+        XCTAssertEqual(width(["a.jpg","b.jpg"],.convert("png")),8)
+        XCTAssertEqual(width(["a.pdf","b.pdf"],.convert("jpg")),4)
+        XCTAssertEqual(width(["a.docx","b.docx"],.convert("pdf")),4)
+        XCTAssertEqual(width(["a.mov","b.mov"],.convert("mp4")),1)
+        XCTAssertEqual(width(["a.mov","b.mov"],.convert("mp3")),8)
+        XCTAssertEqual(width(["a.jpg","b.html"],.convert("pdf")),1)
+    }
+
     func testDatedNameIsOffByDefault() throws {
         let original=try datedPhoto("IMG_0003.jpg","2024:05:12 14:30:05")
         let output=try write("IMG_0003.png","new")

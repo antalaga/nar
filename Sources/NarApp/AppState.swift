@@ -10,7 +10,11 @@ import NarCore
     @Published var progressIsDeterminate=false
     private var acceptsProgress=false
     @Published var progressLabel=""
-    @Published var error:String?
+    @Published var error:String? { didSet { if error == nil { startWaitingJob() } } }
+    /// Jobs asked for while another ran. They start one after the other.
+    @Published private(set) var waiting:[(operation:NarCore.Operation,options:NarCore.OperationOptions,inputs:[URL],replaceOriginals:Bool)]=[]
+    /// True while a waiting job starts, so the result of the job before it stays on screen.
+    private(set) var startingWaitingJob=false
     @Published var outputs:[URL]=[]
     @Published var activeTool:ToolKind?
     @Published var activeInputs:[URL]=[]
@@ -57,8 +61,9 @@ import NarCore
     }
     /// With `replaceOriginals`, each result takes its original's place and the original goes to the Trash.
     func execute(_ operation:NarCore.Operation,options:NarCore.OperationOptions = .init(),inputs:[URL]?=nil,replaceOriginals:Bool=false) {
-        guard !working,termination.allowsNewWork else { return }
+        guard termination.allowsNewWork else { return }
         let selected=inputs ?? self.inputs
+        if working { waiting.append((operation,options,selected,replaceOriginals));return }
         beginJob(operation.title)
         let cancel=token
         activeInputs=selected;if case .tool(let tool)=operation { activeTool=tool } else { activeTool=nil }
@@ -143,8 +148,22 @@ import NarCore
         if progressIsDeterminate { progress=min(0.99,max(0,value)) }
         progressLabel=label
     }
+    /// Stops the running job and drops the ones that wait. Files already saved stay.
+    func stopAll() { waiting=[];token.cancel() }
     func stopProgressUpdates() { acceptsProgress=false }
-    func finishJob() { stopProgressUpdates();working=false }
+    func finishJob() { stopProgressUpdates();working=false;startWaitingJob() }
+    /// Starts the next waiting job a moment later, after the windows have seen the last one end.
+    /// An error message stays until the person closes it.
+    private func startWaitingJob() {
+        guard !waiting.isEmpty else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds:300_000_000)
+            guard let self,!self.working,self.error == nil,self.termination.allowsNewWork,!self.waiting.isEmpty else { return }
+            let job=self.waiting.removeFirst()
+            self.startingWaitingJob=true;defer { self.startingWaitingJob=false }
+            self.execute(job.operation,options:job.options,inputs:job.inputs,replaceOriginals:job.replaceOriginals)
+        }
+    }
 
     func perform(_ action:FileAction,urls:[URL]?=nil) {
         let urls=urls ?? inputs

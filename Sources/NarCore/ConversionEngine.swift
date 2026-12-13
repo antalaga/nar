@@ -16,6 +16,10 @@ public enum ConversionEngine {
             groups=[request.inputs]
         } else { groups=request.inputs.map{[$0]} }
         let oneByOne=delivered != nil && groups.count>1
+        if oneByOne,let delivered {
+            let width=parallelWidth(request)
+            if width>1 { return try runInParallel(request,width:width,token:token,trash:trash,delivered:delivered,progress:progress) }
+        }
         var transaction=ExportTransaction()
         defer { transaction.cleanUp() }
         var pending:[(inputs:[URL],count:Int)]=[]
@@ -45,6 +49,95 @@ public enum ConversionEngine {
         }
         progress(1,"Done")
         return result
+    }
+
+    /// How many files to work on at once. Most work on one file leaves processor cores idle, so several at once
+    /// finish much sooner. Encoding video already uses the whole machine. Web pages, SVG and rich-text folders go
+    /// through Apple renderers that take one file at a time.
+    static func parallelWidth(_ request:ConversionRequest,processors:Int=ProcessInfo.processInfo.activeProcessorCount)->Int {
+        var target="",stripsMetadata=false
+        switch request.operation {
+        case .convert(let format): target=format.lowercased().trimmingCharacters(in:CharacterSet(charactersIn:". "))
+        case .tool(let tool):
+            guard [.compress,.removeMetadata,.extractArchive].contains(tool) else { return 1 }
+            stripsMetadata=tool == .removeMetadata
+        }
+        // A video made into sound or a GIF, or a copy without metadata, leaves cores free.
+        let lightVideo=stripsMetadata || target == "gif" || ["mp3","m4a","wav","flac","ogg","opus","aiff","wma"].contains(target)
+        let widest=max(1,min(8,processors-2))
+        return request.inputs.map { input->Int in
+            if ["svg","html","htm","rtfd","textclipping"].contains(input.pathExtension.lowercased()) { return 1 }
+            switch FileCategory.detect(input) {
+            case .image,.audio: return widest
+            case .video: return lightVideo ? widest:1
+            // Each PDF or Office job needs much more memory.
+            default: return min(4,widest)
+            }
+        }.min() ?? 1
+    }
+
+    /// One file per group, `width` at a time. Workers only write into their own staging folders; this thread
+    /// moves each finished result into place, so names and originals are still handled one at a time.
+    private static func runInParallel(_ request:ConversionRequest,width:Int,token:CancellationToken,trash:(URL) throws -> URL,delivered:(ConversionResult)->Void,progress:@escaping ProgressHandler) throws -> ConversionResult {
+        let inputs=request.inputs,done=Finished()
+        var next=0,running=0,saved=0,failure:Error?
+        // The bar counts finished files and the parts done of the files in work.
+        let shares=Shares(count:inputs.count)
+        var result=ConversionResult(outputs:[])
+        progress(0,"Processing \(inputs.count) files…")
+        while true {
+            while failure == nil,!token.isCancelled,running<width,next<inputs.count {
+                let input=inputs[next],index=next;next += 1
+                let transaction=ExportTransaction()
+                do {
+                    let area=try transaction.makeArea(destination:request.options.outputDirectory ?? input.deletingLastPathComponent())
+                    var options=request.options;options.outputDirectory=area.directory
+                    let staged=ConversionRequest(inputs:[input],operation:request.operation,options:options)
+                    running += 1
+                    DispatchQueue.global(qos:.userInitiated).async {
+                        done.add(Finished.Item(index:index,input:input,transaction:transaction,area:area,outputs:Result { try autoreleasepool { try perform(staged,token:token) { value,_ in
+                            if value.isFinite,value>=0 { progress(shares.set(index,to:value),"Processing \(inputs.count) files…") }
+                        } } }))
+                    }
+                } catch { transaction.cleanUp();failure=error }
+            }
+            if running == 0 { break }
+            let item=done.take();running -= 1
+            defer { item.transaction.cleanUp() }
+            do {
+                let outputs=try item.outputs.get()
+                try item.transaction.record(outputs,in:item.area)
+                let one=try save(item.transaction,[([item.input],outputs.count)],request:request,token:token,trash:trash)
+                result.append(one);delivered(one);saved += 1
+                progress(shares.set(item.index,to:1),"Saved \(saved) of \(inputs.count) files")
+            } catch { if failure == nil { failure=error } }
+        }
+        try token.check()
+        if let failure { throw failure }
+        progress(1,"Done")
+        return result
+    }
+
+    /// How far each file of a parallel job is.
+    private final class Shares:@unchecked Sendable {
+        private let lock=NSLock()
+        private var parts:[Double]
+        init(count:Int) { parts=Array(repeating:0,count:count) }
+        /// Records one file's part and gives the whole job's progress.
+        func set(_ index:Int,to value:Double)->Double {
+            lock.lock();defer { lock.unlock() }
+            parts[index]=max(parts[index],min(1,value))
+            return parts.reduce(0,+)/Double(parts.count)*0.98
+        }
+    }
+
+    /// Hands finished work from the workers back to the thread that runs the job.
+    private final class Finished:@unchecked Sendable {
+        struct Item { let index:Int;let input:URL;let transaction:ExportTransaction;let area:ExportTransaction.Area;let outputs:Result<[URL],Error> }
+        private let lock=NSLock(),ready=DispatchSemaphore(value:0)
+        private var items:[Item]=[]
+        func add(_ item:Item) { lock.lock();items.append(item);lock.unlock();ready.signal() }
+        func take()->Item { ready.wait();lock.lock();defer { lock.unlock() };return items.removeFirst() }
     }
 
     /// Moves the staged results into place, then renames them or gives them their originals' places.
