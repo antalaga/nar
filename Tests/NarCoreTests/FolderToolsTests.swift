@@ -14,6 +14,18 @@ final class FolderToolsTests: XCTestCase {
     }
     override func tearDownWithError() throws { try? FileManager.default.removeItem(at: root) }
 
+    func testAPackageCountsAsOneFileWithTheSizeOfItsContents() throws {
+        let root=FileManager.default.temporaryDirectory.appendingPathComponent("NarPackage-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at:root) }
+        let package=root.appendingPathComponent("Notes.rtfd")
+        try FileManager.default.createDirectory(at:package,withIntermediateDirectories:true)
+        try Data(repeating:1,count:500).write(to:package.appendingPathComponent("TXT.rtf"))
+        for url in [package,root] {
+            let info=try FolderInfo.scan([url])
+            XCTAssertEqual(info.files,1);XCTAssertEqual(info.bytes,500)
+        }
+    }
+
     func testInfoCountsFilesFoldersSizeAndKinds() throws {
         let info = try FolderInfo.scan([root.appendingPathComponent("Trip")])
         XCTAssertEqual(info.files, 3)

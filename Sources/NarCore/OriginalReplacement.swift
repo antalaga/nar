@@ -19,6 +19,8 @@ public struct ConversionResult:Sendable {
     public var replacements:[Replacement]=[]
     /// Originals that were already as good as the result, so Nar kept them and saved nothing.
     public var unchanged:[URL]=[]
+    public init(outputs:[URL],replacements:[Replacement]=[],unchanged:[URL]=[]) { self.outputs=outputs;self.replacements=replacements;self.unchanged=unchanged }
+    public mutating func append(_ other:ConversionResult) { outputs += other.outputs;replacements += other.replacements;unchanged += other.unchanged }
 }
 
 /// The clock time when a photo or video was taken, in the time of the place where it was taken.

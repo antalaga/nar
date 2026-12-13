@@ -32,9 +32,20 @@ public struct FolderInfo:Sendable {
             if values.isHidden == true { info.hidden += 1 }
             if values.isSymbolicLink == true { info.links += 1;return }
             if values.isDirectory == true && values.isPackage != true { info.folders += 1;info.deepest=max(info.deepest,depth);return }
-            let size=Int64(values.fileSize ?? 0)
-            info.files += 1;info.bytes += size;info.diskBytes += Int64(values.totalFileAllocatedSize ?? values.fileSize ?? 0)
             if let date=values.contentModificationDate,date > (info.lastChangeInside ?? .distantPast) { info.lastChangeInside=date }
+            count(url,size:Int64(values.fileSize ?? 0),disk:Int64(values.totalFileAllocatedSize ?? values.fileSize ?? 0))
+        }
+        func addPackage(_ url:URL) throws {
+            var size:Int64=0,disk:Int64=0
+            for case let child as URL in FileManager.default.enumerator(at:url,includingPropertiesForKeys:keys) ?? .init() {
+                try token.check()
+                guard let values=try? child.resourceValues(forKeys:Set(keys)),values.isDirectory != true,values.isSymbolicLink != true else { continue }
+                size += Int64(values.fileSize ?? 0);disk += Int64(values.totalFileAllocatedSize ?? values.fileSize ?? 0)
+            }
+            count(url,size:size,disk:disk)
+        }
+        func count(_ url:URL,size:Int64,disk:Int64) {
+            info.files += 1;info.bytes += size;info.diskBytes += disk
             let kind=kindName(url)
             let current=byKind[kind] ?? (0,0);byKind[kind]=(current.0+1,current.1+size)
             largest.append(Item(name:url.lastPathComponent,path:url.path,bytes:size))
@@ -45,7 +56,9 @@ public struct FolderInfo:Sendable {
             let values=try? url.resourceValues(forKeys:[.creationDateKey,.contentModificationDateKey,.isDirectoryKey,.isPackageKey])
             if let created=values?.creationDate,created < (info.created ?? .distantFuture) { info.created=created }
             if let modified=values?.contentModificationDate,modified > (info.modified ?? .distantPast) { info.modified=modified }
-            guard values?.isDirectory == true,values?.isPackage != true else { add(url,depth:0);continue }
+            // A chosen app or bundle counts as one file with the size of what is inside.
+            if values?.isDirectory == true,values?.isPackage == true { try addPackage(url);continue }
+            guard values?.isDirectory == true else { add(url,depth:0);continue }
             info.folders += urls.count == 1 ? 0:1
             guard let walker=FileManager.default.enumerator(at:url,includingPropertiesForKeys:keys,options:[],errorHandler:{ _,_ in info.unreadable += 1;return true }) else { info.unreadable += 1;continue }
             var seen=0
@@ -53,7 +66,7 @@ public struct FolderInfo:Sendable {
                 seen += 1
                 if seen%500 == 0 { try token.check();progress(.nan,"\(info.files) files, \(info.folders) folders…") }
                 // Treat an app or bundle as one file, as Finder does.
-                if (try? child.resourceValues(forKeys:[.isPackageKey]).isPackage) == true { walker.skipDescendants();info.files += 1;continue }
+                if (try? child.resourceValues(forKeys:[.isPackageKey]).isPackage) == true { walker.skipDescendants();try addPackage(child);continue }
                 add(child,depth:walker.level)
             }
         }

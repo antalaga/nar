@@ -28,6 +28,19 @@ final class OriginalReplacementTests:XCTestCase {
         XCTAssertTrue(CGImageDestinationFinalize(destination));return original
     }
 
+    func testEachResultIsSavedAsSoonAsItIsReadyAndStaysWhenALaterFileFails() throws {
+        let first=try datedPhoto("IMG_1.jpg","2024:05:12 14:30:05")
+        let bad=try write("IMG_2.jpg","not a picture")
+        var options=OperationOptions();options.replaceOriginals=true
+        var delivered:[[String]]=[]
+        XCTAssertThrowsError(try ConversionEngine.runWithResult(.init(inputs:[first,bad],operation:.convert("png"),options:options),trash:fakeTrash,delivered:{ saved in
+            XCTAssertTrue(saved.outputs.allSatisfy { FileManager.default.fileExists(atPath:$0.path) })
+            delivered.append(saved.outputs.map(\.lastPathComponent))
+        }))
+        XCTAssertEqual(delivered,[["IMG_1.png"]])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath:folder.path).sorted(),[".FakeTrash","IMG_1.png","IMG_2.jpg"])
+    }
+
     func testDatedNameIsOffByDefault() throws {
         let original=try datedPhoto("IMG_0003.jpg","2024:05:12 14:30:05")
         let output=try write("IMG_0003.png","new")

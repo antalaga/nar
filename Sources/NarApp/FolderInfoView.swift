@@ -35,23 +35,30 @@ struct FolderInfoView:View {
         Divider()
         ScrollView { VStack(alignment:.leading,spacing:18) {
             if let info=model.info {
+                // One file, not a folder: its size, kind and dates say it all.
+                let single=info.files == 1 && info.folders == 0 && urls.count == 1
                 HStack(spacing:10) {
                     tile(size(info.bytes),"Size")
-                    tile(info.files.formatted(),info.files == 1 ? "File":"Files")
-                    tile(info.folders.formatted(),info.folders == 1 ? "Folder":"Folders")
+                    if single { tile(urls[0].pathExtension.isEmpty ? "—":urls[0].pathExtension.uppercased(),"Kind") }
+                    else {
+                        tile(info.files.formatted(),info.files == 1 ? "File":"Files")
+                        tile(info.folders.formatted(),info.folders == 1 ? "Folder":"Folders")
+                    }
                 }
                 GroupBox { VStack(spacing:9) {
                     row("On disk",size(info.diskBytes))
-                    row("Hidden items","\(info.hidden)")
-                    if info.links>0 { row("Links","\(info.links)") }
-                    row("Deepest level","\(info.deepest)")
+                    if !single {
+                        row("Hidden items","\(info.hidden)")
+                        if info.links>0 { row("Links","\(info.links)") }
+                        row("Deepest level","\(info.deepest)")
+                    }
                     Divider()
                     row("Created",date(info.created))
                     row("Modified",date(info.modified))
-                    row("Last change inside",date(info.lastChangeInside))
+                    if !single { row("Last change inside",date(info.lastChangeInside)) }
                     if info.unreadable>0 { row("Could not read","\(info.unreadable)") }
                 }.padding(6) }
-                if !info.kinds.isEmpty {
+                if !single,!info.kinds.isEmpty {
                     GroupBox { VStack(alignment:.leading,spacing:9) {
                         LText("Kinds").font(.headline)
                         ForEach(info.kinds,id:\.name) { kind in
@@ -66,7 +73,7 @@ struct FolderInfoView:View {
                         }
                     }.padding(6) }
                 }
-                if !info.largest.isEmpty {
+                if !single,!info.largest.isEmpty {
                     GroupBox { VStack(alignment:.leading,spacing:8) {
                         LText("Largest files").font(.headline)
                         ForEach(info.largest) { item in

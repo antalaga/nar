@@ -69,9 +69,11 @@ import NarCore
             // A deferred update may restart the app as soon as working becomes false.
             // Keep the job active until its outputs are committed.
             defer { finishJob() }
+            // What is already on disk, kept for Undo if the job stops part way.
+            let saved=SavedSoFar()
             do {
                 let result=try await Task.detached(priority:.userInitiated) {
-                    try ConversionEngine.runWithResult(request,token:cancel) { [weak self] value,label in
+                    try ConversionEngine.runWithResult(request,token:cancel,delivered:{ saved.result.append($0) }) { [weak self] value,label in
                         Task { @MainActor in self?.receiveProgress(value,label:label,token:cancel) }
                     }
                 }.value
@@ -79,7 +81,17 @@ import NarCore
                 lastReplacements=result.replacements
                 onSuccess?(notice(for:result,operation:operation,bytesBefore:bytesBefore))
                 if options.revealInFinder,!result.outputs.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(result.outputs) }
-            } catch { stopProgressUpdates();if !cancel.isCancelled { self.error=error.localizedDescription } }
+            } catch {
+                stopProgressUpdates()
+                let partial=saved.result,done=partial.outputs.count+partial.unchanged.count
+                outputs=partial.outputs;lastReplacements=partial.replacements
+                if !cancel.isCancelled { self.error=done == 0 ? error.localizedDescription:"\(error.localizedDescription) \(done) of \(selected.count) files were finished before this and are saved." }
+                else if done > 0 {
+                    var stopped=notice(for:partial,operation:operation,bytesBefore:0)
+                    stopped.title="Stopped. \(done) of \(selected.count) files are finished."
+                    onSuccess?(stopped)
+                }
+            }
         }
     }
     /// The originals the last save sent to the Trash, so Undo can bring them back.
@@ -201,6 +213,9 @@ import NarCore
         reportSuccess(.filesReady(files))
     }
 }
+
+/// Filled by the worker while a job runs, and read only after the job ends.
+private final class SavedSoFar:@unchecked Sendable { var result=ConversionResult(outputs:[]) }
 
 // Compares folder identity, so a symlinked path or a missing trailing slash still matches.
 private func sameFolder(_ a:URL,_ b:URL)->Bool {

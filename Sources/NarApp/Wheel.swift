@@ -82,7 +82,11 @@ struct WheelItem {
             items.append(WheelItem(title:"Page as PDF",symbol:"doc.richtext",webAction:.pagePDF))
         } else { switch mode {
         case .convert: items=FeatureCatalog.formats(for:inputs).map{WheelItem(title:$0 == "gz" ? "GZIP":$0.uppercased(),operation:.convert($0))}
-        case .tools: items=WheelMenus.tools(for:inputs).map{WheelItem(title:FeatureCatalog.toolNames[$0] ?? $0.title,symbol:FeatureCatalog.toolSymbols[$0],operation:.tool($0))}
+        // Every file and folder has Metadata. Where Nar cannot edit it, the item shows size, kind and dates.
+        case .tools:
+            let tools=WheelMenus.tools(for:inputs)
+            items=tools.map{WheelItem(title:FeatureCatalog.toolNames[$0] ?? $0.title,symbol:FeatureCatalog.toolSymbols[$0],operation:.tool($0))}
+            if !tools.contains(.removeMetadata) { items.append(WheelItem(title:FileAction.info.title,symbol:FileAction.info.symbol,action:.info)) }
         // Open plays photos, videos and songs in Narplayer. It shows only when Narplayer is installed.
         // Chat About This shows only when an AI service is connected and in use.
         case .actions: items=FileAction.allCases.filter { action in
@@ -376,8 +380,7 @@ final class WheelAccessibilityItem:NSAccessibilityElement {
             let mode=all[index]
             switch mode {
             case .convert: if !FeatureCatalog.formats(for:urls).isEmpty { return mode }
-            case .tools: if !WheelMenus.tools(for:urls).isEmpty { return mode }
-            case .actions: return mode
+            case .tools,.actions: return mode
             }
         }
         return current
