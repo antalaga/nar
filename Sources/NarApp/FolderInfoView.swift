@@ -14,8 +14,8 @@ import NarCore
         let urls=urls,token=token
         Task {
             do {
-                let result=try await Task.detached(priority:.userInitiated) {
-                    try FolderInfo.scan(urls,token:token) { _,label in Task { @MainActor [weak self] in self?.counting=label } }
+                let result=try await Task.detached(priority:.userInitiated) { [self] in
+                    try FolderInfo.scan(urls,token:token) { [self] _,label in Task { @MainActor in self.counting=label } }
                 }.value
                 info=result
             } catch { if !token.isCancelled { self.error=error.localizedDescription } }

@@ -8,13 +8,17 @@ import NarCore
     @Published var working=false
     @Published var progress=0.0
     @Published var progressIsDeterminate=false
-    private var acceptsProgress=false
+    var acceptsProgress=false
     @Published var progressLabel=""
-    @Published var error:String? { didSet { if error == nil { startWaitingJob() } } }
-    /// Jobs asked for while another ran. They start one after the other.
-    @Published private(set) var waiting:[(operation:NarCore.Operation,options:NarCore.OperationOptions,inputs:[URL],replaceOriginals:Bool)]=[]
-    /// True while a waiting job starts, so the result of the job before it stays on screen.
-    private(set) var startingWaitingJob=false
+    @Published var error:String? { didSet { if oldValue != nil, error == nil { failedJobID = nil; startWaitingJob() } } }
+    @Published var queue = JobQueue()
+    var waiting: [ConversionJob] { queue.waiting }
+    @Published var activity: [JobRecord] = []
+    @Published var failedJobID: UUID?
+    var pendingStart: Task<Void, Never>?
+    var startingWaitingJob = false
+    var onActivity: (() -> Void)?
+    var onJobError: (() -> Void)?
     @Published var outputs:[URL]=[]
     @Published var activeTool:ToolKind?
     @Published var activeInputs:[URL]=[]
@@ -59,112 +63,6 @@ import NarCore
         if case .convert=operation,!inputs.isEmpty { replace=ConversionOriginal.sendsToTrash(for:inputs) }
         execute(operation,options:settings,replaceOriginals:replace)
     }
-    /// With `replaceOriginals`, each result takes its original's place and the original goes to the Trash.
-    func execute(_ operation:NarCore.Operation,options:NarCore.OperationOptions = .init(),inputs:[URL]?=nil,replaceOriginals:Bool=false) {
-        guard termination.allowsNewWork else { return }
-        let selected=inputs ?? self.inputs
-        if working { waiting.append((operation,options,selected,replaceOriginals));return }
-        beginJob(operation.title)
-        let cancel=token
-        activeInputs=selected;if case .tool(let tool)=operation { activeTool=tool } else { activeTool=nil }
-        var options=options;options.revealInFinder=UserDefaults.standard.bool(forKey:"reveal");options.replaceOriginals=replaceOriginals
-        let request=ConversionRequest(inputs:selected,operation:operation,options:options)
-        let bytesBefore=Self.bytes(selected)
-        Task { [self] in
-            // A deferred update may restart the app as soon as working becomes false.
-            // Keep the job active until its outputs are committed.
-            defer { finishJob() }
-            // What is already on disk, kept for Undo if the job stops part way.
-            let saved=SavedSoFar()
-            do {
-                let result=try await Task.detached(priority:.userInitiated) {
-                    try ConversionEngine.runWithResult(request,token:cancel,delivered:{ saved.result.append($0) }) { [weak self] value,label in
-                        Task { @MainActor in self?.receiveProgress(value,label:label,token:cancel) }
-                    }
-                }.value
-                stopProgressUpdates();outputs=result.outputs;progress=1
-                lastReplacements=result.replacements
-                onSuccess?(notice(for:result,operation:operation,bytesBefore:bytesBefore))
-                if options.revealInFinder,!result.outputs.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(result.outputs) }
-            } catch {
-                stopProgressUpdates()
-                let partial=saved.result,done=partial.outputs.count+partial.unchanged.count
-                outputs=partial.outputs;lastReplacements=partial.replacements
-                if !cancel.isCancelled { self.error=done == 0 ? error.localizedDescription:"\(error.localizedDescription) \(done) of \(selected.count) files were finished before this and are saved." }
-                else if done > 0 {
-                    var stopped=notice(for:partial,operation:operation,bytesBefore:0)
-                    stopped.title="Stopped. \(done) of \(selected.count) files are finished."
-                    onSuccess?(stopped)
-                }
-            }
-        }
-    }
-    /// The originals the last save sent to the Trash, so Undo can bring them back.
-    var lastReplacements:[Replacement]=[]
-    static func bytes(_ urls:[URL])->Int64 { urls.reduce(0) { $0+Int64((try? $1.resolvingSymlinksInPath().resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0) } }
-    /// One sentence on what changed. A replaced original can come back with Undo.
-    func notice(for result:ConversionResult,operation:NarCore.Operation,bytesBefore:Int64)->SuccessNotice {
-        var compressed=false
-        if case .tool(.compress)=operation { compressed=true }
-        if result.outputs.isEmpty,!result.unchanged.isEmpty {
-            return SuccessNotice(title:result.unchanged.count == 1 ? "Already as small as it gets.":"Already as small as they get.",detail:"Nar kept the original\(result.unchanged.count == 1 ? "":"s") as \(result.unchanged.count == 1 ? "it is":"they are").",files:result.unchanged)
-        }
-        let replaced=result.replacements
-        var title:String
-        if replaced.isEmpty { title=result.outputs.count == 1 ? "Saved a copy.":"Saved \(result.outputs.count) copies." }
-        else { title=replaced.count == 1 ? "Saved. The original is in the Trash.":"Saved \(replaced.count) files. The originals are in the Trash." }
-        var detail=result.outputs.count == 1 ? result.outputs[0].lastPathComponent:"\(result.outputs.count) files"
-        var detailIsFileName=result.outputs.count == 1
-        if compressed {
-            let after=Self.bytes(result.outputs)+Self.bytes(result.unchanged)
-            if bytesBefore>0,after<bytesBefore {
-                let saved=Int(((1-Double(after)/Double(bytesBefore))*100).rounded())
-                detail="\(ByteCountFormatter.string(fromByteCount:bytesBefore,countStyle:.file)) → \(ByteCountFormatter.string(fromByteCount:after,countStyle:.file)) · \(saved)% smaller";detailIsFileName=false
-            }
-        } else if replaced.count == 1,replaced[0].output.lastPathComponent != replaced[0].original.lastPathComponent {
-            title="Saved as \(replaced[0].output.pathExtension.uppercased()). The original is in the Trash."
-        }
-        var notice=SuccessNotice(title:title,detail:detail,files:result.outputs,detailIsFileName:detailIsFileName)
-        if !replaced.isEmpty { notice.undo={ [weak self] in self?.undoReplacements(replaced) } }
-        return notice
-    }
-    func undoReplacements(_ replacements:[Replacement]) {
-        do {
-            for replacement in replacements.reversed() { try OriginalReplacement.undo(replacement) }
-            lastReplacements=[]
-            reportSuccess(SuccessNotice(title:replacements.count == 1 ? "Original restored.":"Originals restored.",detail:replacements.count == 1 ? replacements[0].original.lastPathComponent:"\(replacements.count) files",files:replacements.map(\.original),detailIsFileName:replacements.count == 1))
-        } catch { self.error=error.localizedDescription }
-    }
-    /// Compress for folders: one ZIP next to them. The folders stay.
-    func beginJob(_ label:String) {
-        token=CancellationToken();acceptsProgress=true
-        error=nil;outputs=[];progress=0;progressIsDeterminate=false;progressLabel=label
-        activeTool=nil;activeInputs=[];working=true
-        onJobStarted?()
-    }
-    func receiveProgress(_ value:Double,label:String,token:CancellationToken) {
-        guard working,acceptsProgress,self.token === token,!token.isCancelled else { return }
-        progressIsDeterminate=value.isFinite && value>=0
-        if progressIsDeterminate { progress=min(0.99,max(0,value)) }
-        progressLabel=label
-    }
-    /// Stops the running job and drops the ones that wait. Files already saved stay.
-    func stopAll() { waiting=[];token.cancel() }
-    func stopProgressUpdates() { acceptsProgress=false }
-    func finishJob() { stopProgressUpdates();working=false;startWaitingJob() }
-    /// Starts the next waiting job a moment later, after the windows have seen the last one end.
-    /// An error message stays until the person closes it.
-    private func startWaitingJob() {
-        guard !waiting.isEmpty else { return }
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds:300_000_000)
-            guard let self,!self.working,self.error == nil,self.termination.allowsNewWork,!self.waiting.isEmpty else { return }
-            let job=self.waiting.removeFirst()
-            self.startingWaitingJob=true;defer { self.startingWaitingJob=false }
-            self.execute(job.operation,options:job.options,inputs:job.inputs,replaceOriginals:job.replaceOriginals)
-        }
-    }
-
     func perform(_ action:FileAction,urls:[URL]?=nil) {
         let urls=urls ?? inputs
         guard !urls.isEmpty else { return }
@@ -209,7 +107,7 @@ import NarCore
                 NSPasteboard.general.clearContents();NSPasteboard.general.setString("cd "+quoted,forType:.string)
             }
             let configuration=NSWorkspace.OpenConfiguration();configuration.activates=true
-            let opened:(NSRunningApplication?,Error?)->Void={ [weak self] _,error in
+            let opened:@Sendable (NSRunningApplication?,Error?)->Void={ [weak self] _,error in
                 Task { @MainActor in
                     if let error { self?.error=error.localizedDescription }
                     else { self?.reportSuccess(.action(opensFolder ? "Opened in \(name).":"Opened \(name). The cd command is copied: paste it to go to the folder.",files:[directory])) }
@@ -229,12 +127,10 @@ import NarCore
     }
     func reportSuccess(_ notice:SuccessNotice) { error=nil;onSuccess?(notice) }
     func recordWebDownload(_ files:[URL],site:String) {
+        remember(JobRecord(title: site, detail: "Download", files: files))
         reportSuccess(.filesReady(files))
     }
 }
-
-/// Filled by the worker while a job runs, and read only after the job ends.
-private final class SavedSoFar:@unchecked Sendable { var result=ConversionResult(outputs:[]) }
 
 // Compares folder identity, so a symlinked path or a missing trailing slash still matches.
 private func sameFolder(_ a:URL,_ b:URL)->Bool {

@@ -46,7 +46,7 @@ struct OutputFormatProfile: Codable, Equatable {
 }
 
 /// The General page: what every format uses unless its own page picks another value.
-struct GeneralFormatSettings:Equatable {
+struct GeneralFormatSettings:Equatable, Codable {
     var quality:OutputQuality = .balanced
     var preserveMetadata=true
     var rename=false
@@ -79,6 +79,51 @@ struct GeneralFormatSettings:Equatable {
     }
     func restoreDefaults(for format:String) { defaults.removeObject(forKey:key(format));revision += 1 }
 
+    struct Preset: Codable {
+        let settings: GeneralFormatSettings
+        let photoStrength: String
+        let videoStrength: String
+        let photoSize: String
+    }
+
+    var presets: [String: Preset] {
+        get {
+            guard let data = defaults.data(forKey: "formatPresets") else { return [:] }
+            return (try? JSONDecoder().decode([String: Preset].self, from: data)) ?? [:]
+        }
+        set {
+            guard let data = try? JSONEncoder().encode(newValue) else { return }
+            defaults.set(data, forKey: "formatPresets")
+            revision += 1
+        }
+    }
+
+    var formatPresets: [String: String] {
+        get { defaults.dictionary(forKey: "presetByOutput") as? [String: String] ?? [:] }
+        set {
+            defaults.set(newValue, forKey: "presetByOutput")
+            revision += 1
+        }
+    }
+
+    func removePreset(_ name: String) {
+        formatPresets = formatPresets.filter { $0.value != name }
+        presets.removeValue(forKey: name)
+    }
+
+    func savePreset(_ name: String) {
+        presets[name] = Preset(settings: general, photoStrength: imageCompressionStrength,
+                               videoStrength: videoCompressionStrength, photoSize: imageCompressionSize)
+    }
+
+    func applyPreset(_ name: String) {
+        guard let preset = presets[name] else { return }
+        defaults.set(preset.photoStrength, forKey: "defaultImageCompressionStrength")
+        defaults.set(preset.videoStrength, forKey: "defaultVideoCompressionStrength")
+        defaults.set(preset.photoSize, forKey: "defaultImageCompressionSize")
+        saveGeneral(preset.settings)
+    }
+
     private enum GeneralKey { static let quality="generalQuality",metadata="generalPreserveMetadata",rename="renameConverted",pattern="renamePattern",bitrate="generalAudioBitrate",height="generalVideoMaxHeight",document="generalDocumentLayout",epub="generalEPUBLayout" }
     var general:GeneralFormatSettings {
         var value=GeneralFormatSettings()
@@ -104,6 +149,7 @@ struct GeneralFormatSettings:Equatable {
         revision += 1
     }
     func restoreGeneralDefaults() {
+        formatPresets = [:]
         for key in [GeneralKey.quality,GeneralKey.metadata,GeneralKey.rename,GeneralKey.pattern,GeneralKey.bitrate,GeneralKey.height,GeneralKey.document,GeneralKey.epub,"defaultImageCompressionStrength","defaultImageCompressionSize","defaultVideoCompressionStrength","conversionOriginal"] { defaults.removeObject(forKey:key) }
         // Older versions kept choices per format. Those are gone, so clear what is left of them.
         for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("conversionProfile.") { defaults.removeObject(forKey:key) }
@@ -113,8 +159,9 @@ struct GeneralFormatSettings:Equatable {
     /// The options a conversion to `format` uses. One set of choices serves every format; the
     /// rarely changed details (GIF size, archive compression) keep their good defaults.
     func options(for format:String)->OperationOptions {
-        let profile=OutputFormatProfile(),general=general
-        let id=Self.normalize(format)
+        let profile = OutputFormatProfile()
+        let id = Self.normalize(format)
+        let general = formatPresets[id].flatMap { presets[$0]?.settings } ?? self.general
         var options=OperationOptions()
         options.quality=(profile.quality ?? general.quality).value
         options.preserveMetadata=profile.preserveMetadata ?? general.preserveMetadata

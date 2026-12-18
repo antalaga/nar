@@ -7,7 +7,7 @@
 
 <h3 align="center">Convert it, edit it, ask it. Right where it is.</h3>
 
-<p align="center">Drag a file, tap a key, and drop it on what it should become.<br>It all happens on your Mac, so nothing is uploaded.</p>
+<p align="center">Drag a file, tap a key, and drop it on what it should become.<br>Conversion and editing stay on your Mac. Optional AI uses the service you choose.</p>
 
 <p align="center"><a href="https://github.com/antalaga/nar/releases/latest/download/Nar.dmg"><strong>Download for Mac</strong></a> · <a href="https://ozdel.eu/nar/">Website</a> · <a href="#install">Install</a> · <a href="#your-files-stay-yours">Privacy</a></p>
 
@@ -19,7 +19,7 @@
 
 A converter website asks you to upload the file, wait in a queue, make an account and download it again. A copy now sits on a server you do not know.
 
-With Nar, you drag the file, hold **⇧** and click the format. The result is saved next to the original. It never left your Mac.
+With Nar, you drag the file, hold **⇧** and click the format. By default, converted photos, videos and songs take the original’s place. Nar moves the original to the Trash. Choose **Keep it** in **Settings › Formats** to save a copy instead. Documents are saved alongside the original.
 
 ## One wheel for every file
 
@@ -32,6 +32,14 @@ Drag files from Finder, or select text in any app and drag it. Then hold a key, 
 | **⌃ Control** | Actions | AirDrop, Float, copy, move, copy path, Terminal, web downloads. |
 
 Click a slice. Scroll for the next menu. Press Esc to cancel. You can change the keys and the menus in **Settings › Wheel**.
+
+## While Nar works
+
+Use the wheel again to queue another conversion. Open **Activity** from the progress card or Settings to reorder waiting jobs, cancel one, retry unfinished files, or find a result. Closing the progress card with the red button stops the running job and clears the queue. Finished files stay saved.
+
+Activity keeps the last 30 jobs in memory until you quit. **Undo** restores replaced originals while they are still in the Trash and the results are unchanged. Clearing history removes these shortcuts and leaves your files alone.
+
+Save a combination of quality, size, naming and layout settings under **Settings › Formats › Presets**. Choose **Use for a format** to apply a preset automatically to a particular output format. Picking a preset leaves your choice about keeping originals alone. In **Compress**, press **Hold to compare** on a single photo to check the original against the preview.
 
 ## It reads. You decide.
 

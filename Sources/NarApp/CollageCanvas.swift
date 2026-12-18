@@ -197,7 +197,7 @@ struct CollageCanvas:View {
 
 extension CollageCanvas {
     /// A copy small enough to draw while dragging, and to render the preview quickly.
-    static func thumbnail(_ url:URL,maxPixels:Int=2048) throws -> CGImage {
+    nonisolated static func thumbnail(_ url:URL,maxPixels:Int=2048) throws -> CGImage {
         if let source=CGImageSourceCreateWithURL(url as CFURL,nil),
            let image=CGImageSourceCreateThumbnailAtIndex(source,0,[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceCreateThumbnailWithTransform:true,kCGImageSourceThumbnailMaxPixelSize:maxPixels] as CFDictionary) { return image }
         return try ImageEngine.load(url)

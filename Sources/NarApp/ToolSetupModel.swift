@@ -42,7 +42,7 @@ import NarCore
         guard !groups.isEmpty else { return }
         working = true; fraction = nil; problem = nil; message = "Starting download…"; token = CancellationToken(); onWorkingChange(true)
         let currentToken = token
-        task = Task {
+        task = Task { [self] in
             defer { status = probe(); working = false; onWorkingChange(false); task = nil; NotificationCenter.default.post(name:.toolSetupChanged,object:nil) }
             do {
                 for (index, item) in groups.enumerated() {
@@ -75,7 +75,7 @@ import NarCore
         guard status.mediaReady else { problem = L10n.text("Install the media tools first."); return }
         working = true; fraction = nil; problem = nil; message = "Checking the latest yt-dlp…"; token = CancellationToken(); onWorkingChange(true)
         let currentToken = token
-        task = Task {
+        task = Task { [self] in
             defer { working = false; onWorkingChange(false); task = nil; status = probe(); NotificationCenter.default.post(name: .toolSetupChanged, object: nil) }
             do {
                 try await updater(currentToken) { [weak self] value, label in

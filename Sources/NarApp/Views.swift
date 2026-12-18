@@ -43,6 +43,7 @@ struct SettingsView:View {
             Group {
                 switch section {
                 case .general:general
+                case .activity:ActivityView(state:state)
                 case .wheel:wheel
                 case .formats:formats
                 case .tools:tools
@@ -86,6 +87,7 @@ struct SettingsView:View {
     private var general:some View {
         ScrollView { VStack(alignment:.leading,spacing:20) {
             NarPageHeading(title:"General").padding(.bottom,4)
+            WheelGuide()
             GroupBox("Appearance") {
                 VStack(spacing:16) {
                     HStack { Text("Theme");Spacer();Picker("Theme",selection:$appAppearance) { Text("System").tag("system");Text("Light").tag("light");Text("Dark").tag("dark") }.labelsHidden().pickerStyle(.segmented).frame(width:230) }
@@ -318,7 +320,7 @@ struct SettingsView:View {
 }
 
 enum SettingsSection:String,CaseIterable,Identifiable {
-    case general="General",wheel="Wheel",formats="Formats",tools="Tools",ai="AI",text="Text",about="About"
+    case general="General",wheel="Wheel",formats="Formats",tools="Tools",ai="AI",text="Text",activity="Activity",about="About"
     var id:String { rawValue }
     }
 
@@ -389,6 +391,7 @@ private struct FormatsSettingsPage:View {
     }
     var body:some View {
         VStack(alignment:.leading,spacing:20) {
+            PresetMenu(preferences: preferences) { customName = false }
             GroupBox("Saving") {
                 VStack(alignment:.leading,spacing:14) {
                     FormatRows.row("Original photo, video or song") {

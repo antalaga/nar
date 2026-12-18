@@ -6,7 +6,7 @@ import NarCore
 struct UIAuditOptions {
     static let scenes=["download","settings.general","settings.wheel","settings.formats","settings.tools","settings.ai","settings.about","chat.setup","chat.conversation","wheel.pdf-multiple","editor.crop-image","editor.annotate-image","editor.frame-image"]
     var output:URL
-    static let supportedScenes=scenes+["pdf.password"]+photoScenes+videoScenes+["editor.audio","setup.tools","wheel.windows"]
+    static let supportedScenes=scenes+["pdf.password","settings.activity"]+photoScenes+videoScenes+["editor.audio","setup.tools","wheel.windows"]
     /// Review scenes for the photo tools; run them with --scenes.
     static let photoScenes=["editor.collage","editor.edit-image","editor.redact-image","editor.compress-image","editor.metadata-image","reader.text"]
     /// Review scenes for the video tools. They need ffmpeg to make the sample video.
@@ -92,10 +92,23 @@ struct UIAuditError:LocalizedError { let message:String;init(_ message:String){s
         NSColor(calibratedRed:0.16,green:0.30,blue:0.21,alpha:1).setFill();NSBezierPath(rect:NSRect(x:0,y:0,width:640,height:400)).fill()
         NSColor(calibratedRed:0.89,green:0.72,blue:0.35,alpha:1).setFill();NSBezierPath(roundedRect:NSRect(x:40,y:50,width:300,height:230),xRadius:24,yRadius:24).fill();NSGraphicsContext.restoreGraphicsState()
         guard let data=bitmap.representation(using:.png,properties:[:])else{throw UIAuditError("Image fixture could not be generated")};try data.write(to:imageURL)
-        // A receipt-like image with words, a link and an email, for Read Text and Redact.
+        // Exercise the combined reader with text and two different code types.
+        let reader = options.scenes.contains("reader.text")
+        func symbol(_ name: String, _ payload: String, _ scale: CGFloat) -> NSImage? {
+            guard reader, let filter = CIFilter(name: name) else { return nil }
+            filter.setValue(Data(payload.utf8), forKey: "inputMessage")
+            guard let ci = filter.outputImage?.transformed(by: .init(scaleX: scale, y: scale)),
+                  let cg = CIContext().createCGImage(ci, from: ci.extent) else { return nil }
+            return NSImage(cgImage: cg, size: ci.extent.size)
+        }
+        let qr = symbol("CIQRCodeGenerator", "https://example.com/menu", 6)
+        let bars = symbol("CICode128BarcodeGenerator", "NAR12345", 2)
+
         let note=NSImage(size:NSSize(width:720,height:480),flipped:true) { rect in
             NSColor.white.setFill();rect.fill()
             let lines=[("Nar Coffee Roasters",30.0,NSFont.Weight.bold),("Receipt 2026-11-29 · Table 4",18,.regular),("2 × Flat white   9.00",20,.regular),("1 × Pear tart   6.50",20,.regular),("Total   15.50",24,.semibold),("Questions? hello@example.com",18,.regular),("Order again at https://example.com",18,.regular)]
+            qr?.draw(in: CGRect(x: 475, y: 30, width: 168, height: 168), from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
+            bars?.draw(in: CGRect(x: 416, y: 220, width: 290, height: 100), from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
             var y=40.0
             for (text,size,weight) in lines { (text as NSString).draw(at:NSPoint(x:48,y:y),withAttributes:[.font:NSFont.systemFont(ofSize:size,weight:weight),.foregroundColor:NSColor.black]);y += size*2 }
             return true
@@ -167,6 +180,32 @@ struct UIAuditError:LocalizedError { let message:String;init(_ message:String){s
             view=AnyView(ChatAboutView(model:model));size=NSSize(width:620,height:1000)
         case "setup.tools":view=AnyView(ToolSetupView(model:ToolSetupModel()));size=NSSize(width:600,height:720)
         case "download":view=AnyView(WebDownloadView(model:WebDownloadModel(state:state),state:state));size=NSSize(width:660,height:640)
+        case "settings.activity":
+            let preferences = FormatPreferences(defaults: defaults)
+            var choice = preferences.general
+            choice.videoMaxHeight = 720
+            preferences.saveGeneral(choice)
+            preferences.savePreset("Travel")
+            preferences.saveGeneral(.init())
+            preferences.formatPresets["mp4"] = "Travel"
+            guard preferences.options(for: "MP4").videoMaxHeight == 720,
+                  preferences.options(for: "mov").videoMaxHeight == 0 else {
+                throw UIAuditError("Preset affected the wrong format")
+            }
+            preferences.applyPreset("Travel")
+            preferences.removePreset("Travel")
+            guard preferences.formatPresets.isEmpty else { throw UIAuditError("Deleted preset still active") }
+            guard preferences.general == choice else { throw UIAuditError("Preset round trip failed") }
+            try await checkActivity(image: image)
+            state.settingsSection = .activity
+            state.beginJob("Converting photos")
+            state.progress = 0.6
+            state.progressIsDeterminate = true
+            state.execute(.convert("jpg"), inputs: [image])
+            state.execute(.convert("png"), inputs: [image])
+            state.remember(JobRecord(title: "Convert to JPG · Photo.png", detail: "1 of 1 finished", files: [image]))
+            view = AnyView(SettingsRoot(state: state))
+            size = NSSize(width: 680, height: 560)
         case "settings.general","settings.wheel","settings.formats","settings.tools","settings.ai","settings.about":
             state.settingsSection=scene=="settings.formats" ? .formats:scene=="settings.wheel" ? .wheel:scene=="settings.tools" ? .tools:scene=="settings.ai" ? .ai:scene=="settings.about" ? .about:.general
             view=AnyView(SettingsRoot(state:state));size=NSSize(width:700,height:590)
@@ -209,7 +248,15 @@ struct UIAuditError:LocalizedError { let message:String;init(_ message:String){s
         else {host=NSWindow(contentRect:NSRect(origin:.zero,size:size),styleMask:[.titled,.closable],backing:.buffered,defer:false)}
         host.isReleasedWhenClosed=false;host.title="Nar UI Audit · "+scene;host.contentView=NSHostingView(rootView:root);host.center();window=host;host.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
         // Read Text reads on open; give Vision a moment so the proof shows the result.
-        if scene == "reader.text" || scene == "editor.collage" { try await Task.sleep(nanoseconds:4_000_000_000) }
+        if scene == "editor.collage" { try await Task.sleep(nanoseconds:4_000_000_000) }
+        if scene == "reader.text" {
+            let deadline = Date().addingTimeInterval(150)
+            while recorder.status != "ready" && Date() < deadline {
+                try await Task.sleep(nanoseconds: 100_000_000)
+            }
+            guard recorder.status == "ready", recorder.frames["reader.words"] != nil,
+                  recorder.frames["reader.findings"] != nil else { throw UIAuditError("Reader did not return results") }
+        }
         try await settle(recorder:isEditor ? recorder:nil)
         guard let content=host.contentView else{throw UIAuditError("Scene has no content view")}
         observedPreferences=try await verifyPreferences(scene:scene,appearance:appearance,language:language,defaults:defaults,view:content)
@@ -217,6 +264,32 @@ struct UIAuditError:LocalizedError { let message:String;init(_ message:String){s
         let issues=recorder.issues(in:content.bounds,editor:isEditor && scene != "editor.metadata-image")
         try save(scene:scene,appearance:appearance,language:language,view:content,recorder:recorder,issues:issues)
     }
+    /// Runs on the audit fixtures only. Keep the source and verify recovery after a failed job.
+    private func checkActivity(image: URL) async throws {
+        let state = AppState()
+        var surfaced = false
+        state.onJobError = { surfaced = true }
+        let missing = image.deletingLastPathComponent().appendingPathComponent("missing.png")
+        state.execute(.convert("jpg"), inputs: [missing])
+        state.execute(.convert("jpg"), inputs: [image])
+        let deadline = Date().addingTimeInterval(10)
+        while state.working && Date() < deadline { try await Task.sleep(nanoseconds: 20_000_000) }
+        guard surfaced, state.error != nil, state.waiting.count == 1,
+              let failed = state.activity.first, failed.retry?.inputs == [missing]
+        else { throw UIAuditError("A failed conversion did not offer recovery") }
+        try FileManager.default.copyItem(at: image, to: missing)
+        defer { try? FileManager.default.removeItem(at: missing) }
+        state.retryJob(failed.id)
+        while (state.working || !state.waiting.isEmpty) && Date() < deadline {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        guard state.error == nil, state.activity.count == 3,
+              state.activity[0].title.contains(missing.lastPathComponent),
+              state.activity[1].title.contains(image.lastPathComponent),
+              state.activity.prefix(2).allSatisfy({ !$0.files.isEmpty && $0.retry == nil })
+        else { throw UIAuditError("Retry or queue order failed") }
+    }
+
     private func settle(recorder:UIAuditLayout?)async throws {
         let deadline=Date().addingTimeInterval(12);var previous:[String:CGRect]=[:],stable=0
         while Date()<deadline {

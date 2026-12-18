@@ -243,7 +243,7 @@ enum FloatShelfEdge:String,CaseIterable { case top,right,bottom,left }
         guard let window else { return }
         guard animate,NarMotion.enabled else { isAdjustingFrame=true;window.setFrame(frame,display:true);isAdjustingFrame=false;return }
         isAdjustingFrame=true
-        NSAnimationContext.runAnimationGroup({ context in context.duration=0.18;window.animator().setFrame(frame,display:true) },completionHandler:{ [weak self] in self?.isAdjustingFrame=false })
+        NSAnimationContext.runAnimationGroup({ context in context.duration=0.18;window.animator().setFrame(frame,display:true) },completionHandler:{ [weak self] in Task { @MainActor in self?.isAdjustingFrame=false } })
     }
     private func snapAfterMove() {
         guard let window,let screen=window.screen ?? NSScreen.main else { return }

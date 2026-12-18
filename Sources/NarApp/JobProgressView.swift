@@ -45,6 +45,7 @@ struct JobProgressView:View {
                         VStack(alignment:.leading,spacing:4) { Text(state.waiting.isEmpty ? L10n.text("Working…"):"\(L10n.text("Working…")) · \(state.waiting.count) \(L10n.text("waiting"))").font(.system(size:13,weight:.semibold,design:.rounded));LText(state.progressLabel).font(.system(size:11)).foregroundStyle(.secondary).lineLimit(1) }
                         Spacer()
                         if state.progressIsDeterminate { Text(Int(state.progress*100),format:.percent).font(.system(size:12,weight:.semibold,design:.rounded)).monospacedDigit().foregroundStyle(.secondary) }
+                        if onHide != nil { Button("Activity") { state.onActivity?() }.buttonStyle(NarButtonStyle(.quiet,compact:true)) }
                         if onHide == nil { Button("Cancel") { state.token.cancel() }.buttonStyle(NarButtonStyle(.secondary,compact:true)) }
                     }
                     JobProgressBar(state:state)
@@ -57,6 +58,10 @@ struct JobProgressView:View {
                         Image(systemName:"exclamationmark.circle.fill").foregroundStyle(.orange)
                         VStack(alignment:.leading,spacing:4) { Text("Nar could not finish this task.").font(.system(size:12,weight:.semibold,design:.rounded));LText(error).font(.system(size:11)).foregroundStyle(.secondary).lineLimit(4).textSelection(.enabled) }
                         Spacer()
+                        if let id = state.failedJobID, let job = state.activity.first(where: { $0.id == id }), !state.working {
+                            if !job.replacements.isEmpty { Button("Undo") { state.undoJob(id) } }
+                            if job.retry != nil { Button("Retry") { state.retryJob(id) } }
+                        }
                         if onHide == nil || state.working { Button { state.error=nil } label:{Image(systemName:"xmark")}.buttonStyle(NarButtonStyle(.quiet,compact:true)).accessibilityLabel("Dismiss error") }
                     }
                 }.padding(.horizontal,15).padding(.top,onHide == nil ? 15:13).padding(.bottom,15).narFloatingCard().transition(.opacity)

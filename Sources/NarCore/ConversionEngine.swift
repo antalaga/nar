@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 
 public enum ConversionEngine {
     public static func run(_ request: ConversionRequest, token: CancellationToken = .init(), progress: @escaping ProgressHandler = {_,_ in}) throws -> [URL] {
@@ -7,9 +8,9 @@ public enum ConversionEngine {
     /// Runs the job. With `replaceOriginals`, each one-file result takes its original's place and the original goes to the Trash.
     /// With `delivered`, a job that treats each file on its own saves each result as soon as it is ready and reports it
     /// there; those results stay if a later file fails or the job is cancelled. Without it, the job saves all or nothing.
-    public static func runWithResult(_ request: ConversionRequest, token: CancellationToken = .init(), trash: (URL) throws -> URL = OriginalReplacement.moveToTrash, delivered: ((ConversionResult)->Void)? = nil, progress: @escaping ProgressHandler = {_,_ in}) throws -> ConversionResult {
+    public static func runWithResult(_ request: ConversionRequest, token: CancellationToken = .init(), trash: (URL) throws -> URL = OriginalReplacement.moveToTrash, delivered: ((ConversionResult)->Void)? = nil, failed: (([URL])->Void)? = nil, progress: @escaping ProgressHandler = {_,_ in}) throws -> ConversionResult {
         guard !request.inputs.isEmpty else { throw NarError.invalidInput("Choose at least one file.") }
-        for url in request.inputs { guard url.isFileURL,FileManager.default.fileExists(atPath:url.path) else { throw NarError.invalidInput("File not found: \(url.lastPathComponent)") } }
+        for url in request.inputs { guard url.isFileURL,FileManager.default.fileExists(atPath:url.path) else { failed?([url]); throw NarError.invalidInput("File not found: \(url.lastPathComponent)") } }
         try token.check()
         let groups:[[URL]]
         if case .tool(let tool)=request.operation,[ToolKind.createPDF,.mergePDF,.createCollage,.joinVideos,.readQRCode].contains(tool) {
@@ -18,7 +19,7 @@ public enum ConversionEngine {
         let oneByOne=delivered != nil && groups.count>1
         if oneByOne,let delivered {
             let width=parallelWidth(request)
-            if width>1 { return try runInParallel(request,width:width,token:token,trash:trash,delivered:delivered,progress:progress) }
+            if width>1 { return try runInParallel(request,width:width,token:token,trash:trash,delivered:delivered,failed:failed,progress:progress) }
         }
         var transaction=ExportTransaction()
         defer { transaction.cleanUp() }
@@ -26,6 +27,8 @@ public enum ConversionEngine {
         var result=ConversionResult(outputs:[])
         for (index,inputs) in groups.enumerated() {
             try token.check()
+            var completed = false
+            defer { if !completed && !token.isCancelled { failed?(inputs) } }
             let destination=request.options.outputDirectory ?? inputs[0].deletingLastPathComponent()
             let area=try transaction.makeArea(destination:destination)
             var options=request.options;options.outputDirectory=area.directory
@@ -40,11 +43,16 @@ public enum ConversionEngine {
                 result.append(saved);delivered?(saved)
                 transaction.cleanUp();transaction=ExportTransaction();pending=[]
             }
+            completed = true
             progress(Double(index+1)/Double(groups.count)*0.98,"\(oneByOne ? "Saved":"Prepared") \(index+1) of \(groups.count) files")
         }
         if !oneByOne {
             progress(0.98,"Saving your files…")
-            result=try save(transaction,pending,request:request,token:token,trash:trash)
+            do { result=try save(transaction,pending,request:request,token:token,trash:trash) }
+            catch {
+                if !token.isCancelled { failed?(request.inputs) }
+                throw error
+            }
             delivered?(result)
         }
         progress(1,"Done")
@@ -54,7 +62,7 @@ public enum ConversionEngine {
     /// How many files to work on at once. Most work on one file leaves processor cores idle, so several at once
     /// finish much sooner. Encoding video already uses the whole machine. Web pages, SVG and rich-text folders go
     /// through Apple renderers that take one file at a time.
-    static func parallelWidth(_ request:ConversionRequest,processors:Int=ProcessInfo.processInfo.activeProcessorCount)->Int {
+    static func parallelWidth(_ request:ConversionRequest,processors:Int=ProcessInfo.processInfo.activeProcessorCount, memory: UInt64 = ProcessInfo.processInfo.physicalMemory)->Int {
         var target="",stripsMetadata=false
         switch request.operation {
         case .convert(let format): target=format.lowercased().trimmingCharacters(in:CharacterSet(charactersIn:". "))
@@ -68,7 +76,13 @@ public enum ConversionEngine {
         return request.inputs.map { input->Int in
             if ["svg","html","htm","rtfd","textclipping"].contains(input.pathExtension.lowercased()) { return 1 }
             switch FileCategory.detect(input) {
-            case .image,.audio: return widest
+            case .image:
+                guard let source = CGImageSourceCreateWithURL(input as CFURL, nil),
+                      let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                      let width = info[kCGImagePropertyPixelWidth] as? NSNumber,
+                      let height = info[kCGImagePropertyPixelHeight] as? NSNumber else { return widest }
+                return imageWidth(pixels: width.doubleValue * height.doubleValue, memory: memory, limit: widest)
+            case .audio: return widest
             case .video: return lightVideo ? widest:1
             // Each PDF or Office job needs much more memory.
             default: return min(4,widest)
@@ -76,9 +90,16 @@ public enum ConversionEngine {
         }.min() ?? 1
     }
 
+    // Allow room for decoded pixels, intermediate buffers and the encoder.
+    // Keep at least three quarters of RAM available to other work.
+    static func imageWidth(pixels: Double, memory: UInt64, limit: Int) -> Int {
+        let bytes = max(128 * 1024 * 1024, pixels * 24)
+        return max(1, min(limit, Int(Double(memory) / 4 / bytes)))
+    }
+
     /// One file per group, `width` at a time. Workers only write into their own staging folders; this thread
     /// moves each finished result into place, so names and originals are still handled one at a time.
-    private static func runInParallel(_ request:ConversionRequest,width:Int,token:CancellationToken,trash:(URL) throws -> URL,delivered:(ConversionResult)->Void,progress:@escaping ProgressHandler) throws -> ConversionResult {
+    private static func runInParallel(_ request:ConversionRequest,width:Int,token:CancellationToken,trash:(URL) throws -> URL,delivered:(ConversionResult)->Void,failed:(([URL])->Void)?,progress:@escaping ProgressHandler) throws -> ConversionResult {
         let inputs=request.inputs,done=Finished()
         var next=0,running=0,saved=0,failure:Error?
         // The bar counts finished files and the parts done of the files in work.
@@ -99,7 +120,7 @@ public enum ConversionEngine {
                             if value.isFinite,value>=0 { progress(shares.set(index,to:value),"Processing \(inputs.count) files…") }
                         } } }))
                     }
-                } catch { transaction.cleanUp();failure=error }
+                } catch { transaction.cleanUp();failed?([input]);failure=error }
             }
             if running == 0 { break }
             let item=done.take();running -= 1
@@ -110,7 +131,10 @@ public enum ConversionEngine {
                 let one=try save(item.transaction,[([item.input],outputs.count)],request:request,token:token,trash:trash)
                 result.append(one);delivered(one);saved += 1
                 progress(shares.set(item.index,to:1),"Saved \(saved) of \(inputs.count) files")
-            } catch { if failure == nil { failure=error } }
+            } catch {
+                if !token.isCancelled { failed?([item.input]) }
+                if failure == nil { failure=error }
+            }
         }
         try token.check()
         if let failure { throw failure }
@@ -121,13 +145,16 @@ public enum ConversionEngine {
     /// How far each file of a parallel job is.
     private final class Shares:@unchecked Sendable {
         private let lock=NSLock()
+        private var total = 0.0
         private var parts:[Double]
         init(count:Int) { parts=Array(repeating:0,count:count) }
         /// Records one file's part and gives the whole job's progress.
         func set(_ index:Int,to value:Double)->Double {
             lock.lock();defer { lock.unlock() }
-            parts[index]=max(parts[index],min(1,value))
-            return parts.reduce(0,+)/Double(parts.count)*0.98
+            let next = max(parts[index], min(1, value))
+            total += next - parts[index]
+            parts[index] = next
+            return total/Double(parts.count)*0.98
         }
     }
 
@@ -154,7 +181,9 @@ public enum ConversionEngine {
                     offset += count
                 }
             }
-            return ConversionResult(outputs:outputs)
+            var saved = ConversionResult(outputs: outputs)
+            saved.completedInputs = groups.flatMap { $0.inputs }
+            return saved
         }
         // Past this point these results cannot be cancelled: they are saved, and each swap is one quick step.
         var result=ConversionResult(outputs:[]),offset=0
@@ -171,6 +200,7 @@ public enum ConversionEngine {
             if let replacement=try OriginalReplacement.replace(inputs[0],with:made[0],renamePattern:renamePattern,trash:trash) { result.replacements.append(replacement);result.outputs.append(replacement.output) }
             else { result.unchanged.append(inputs[0]) }
         }
+        result.completedInputs = groups.flatMap { $0.inputs }
         return result
     }
 

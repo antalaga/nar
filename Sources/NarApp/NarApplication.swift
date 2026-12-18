@@ -150,6 +150,7 @@ struct SettingsRoot:View {
         let mainMenu=NSMenu();let appMenu=NSMenu()
         // Nar's only window is Settings; the wheel does the work.
         appMenu.addItem(withTitle:"Settings…",action:#selector(showSettings),keyEquivalent:",")
+        appMenu.addItem(withTitle:"Activity…",action:#selector(showActivity),keyEquivalent:"")
         appMenu.addItem(.separator());appMenu.addItem(withTitle:"Quit Nar",action:#selector(quit),keyEquivalent:"q")
         for item in appMenu.items { item.target=self };let appItem=NSMenuItem();appItem.submenu=appMenu;mainMenu.addItem(appItem)
         let edit=NSMenu(title:"Edit")
@@ -202,6 +203,15 @@ struct SettingsRoot:View {
         state.onChat = { [weak self] urls in self?.showChat(urls) }
         state.onInfo = { [weak self] urls in self?.showInfo(urls) }
         state.onEPUBOptions = { [weak self] in guard let self else { return };let window=self.makeToolWindow(title:"Convert to EPUB",size:NSSize(width:540,height:470),view:EPUBOptionsView(state:self.state,inputs:self.state.inputs));self.state.retainToolWindow(window);window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true) }
+        state.$settingsSection.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.showProgress()
+        }.store(in: &updateObservations)
+        state.onActivity = { [weak self] in self?.showActivity() }
+        state.onJobError = { [weak self] in
+            guard let self else { return }
+            if self.activityVisible { return }
+            self.progressToast.reveal(state: self.state)
+        }
         state.onJobStarted = { [weak self] in
             guard let self else { return }
             // A waiting job keeps the last result and its Undo on screen, above the progress card.
@@ -273,8 +283,12 @@ struct SettingsRoot:View {
     }
     /// Settings is Nar's one window. Opening Nar.app while it runs brings it up.
     var silentLaunchDeadline:Date?
+    @objc func showActivity() {
+        state.settingsSection = .activity
+        showSettings()
+    }
     @objc func showSettings() {
-        progressToast.dismiss()
+        if state.settingsSection == .activity || (!state.working && state.error == nil) { progressToast.dismiss() }
         if settings == nil { settings=makeWindow(title:"Nar Settings",size:NSSize(width:760,height:680),view:SettingsRoot(state:state)) }
         settings?.contentMinSize=NSSize(width:680,height:560)
         settings?.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
@@ -322,6 +336,9 @@ struct SettingsRoot:View {
         status.button?.image=NarArtwork.menuIcon()
         let statusMenu=NSMenu()
         let settingsItem=NSMenuItem(title:L10n.text("Settings…"),action:#selector(showSettings),keyEquivalent:"");settingsItem.target=self;statusMenu.addItem(settingsItem)
+        let activityItem = NSMenuItem(title: "Activity…", action: #selector(showActivity), keyEquivalent: "")
+        activityItem.target = self
+        statusMenu.addItem(activityItem)
         let checkItem=NSMenuItem(title:L10n.text("Check for Updates…"),action:#selector(checkForUpdates),keyEquivalent:"");checkItem.target=self;statusMenu.addItem(checkItem);updateMenuItem=checkItem
         statusMenu.addItem(.separator())
         let quitItem=NSMenuItem(title:L10n.text("Quit Nar"),action:#selector(quit),keyEquivalent:"");quitItem.target=self;statusMenu.addItem(quitItem)
@@ -362,8 +379,17 @@ struct SettingsRoot:View {
         else { updateMenuItem?.title=L10n.text("Check for Updates…") }
     }
     @objc func quit() { NSApp.terminate(nil) }
+    private var activityVisible: Bool {
+        state.settingsSection == .activity && settings?.isVisible == true && settings?.isMiniaturized == false
+    }
     func showProgress() {
-        guard state.working else { return }
+        if activityVisible { progressToast.dismiss(); return }
+        guard state.working else {
+            if state.error != nil && !state.waiting.isEmpty && progressToast.panel == nil {
+                progressToast.reveal(state: state)
+            }
+            return
+        }
         if NSApp.isActive && (state.toolWindows.contains(where:{$0.isVisible && !$0.isMiniaturized}) || downloadWindow?.isVisible == true) { progressToast.dismiss();return }
         progressToast.show(state:state)
     }

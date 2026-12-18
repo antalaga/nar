@@ -10,17 +10,46 @@ public struct Replacement:Sendable,Equatable {
     /// Where the result is now. It is the original's path when the format did not change.
     public let output:URL
     /// More results from the same original, such as the other pages of a PDF made into images.
-    public var others:[URL]=[]
+    public let others:[URL]
+    fileprivate let originalStamp: Stamp?
+    fileprivate let stamps: [Stamp?]
+
+    // A name alone is not enough to identify an output later in the session.
+    fileprivate struct Stamp: Equatable, Sendable {
+        let volume, inode, bytes: UInt64
+        let modified: Date
+        init?(_ url: URL) {
+            guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+                  let device = attributes[.systemNumber] as? NSNumber,
+                  let number = attributes[.systemFileNumber] as? NSNumber,
+                  let size = attributes[.size] as? NSNumber,
+                  let date = attributes[.modificationDate] as? Date else { return nil }
+            volume = device.uint64Value
+            inode = number.uint64Value
+            bytes = size.uint64Value
+            modified = date
+        }
+    }
+
+    init(original: URL, trashed: URL, output: URL, others: [URL] = []) {
+        self.original = original
+        self.trashed = trashed
+        self.output = output
+        self.others = others
+        originalStamp = Stamp(trashed)
+        stamps = ([output] + others).map(Stamp.init)
+    }
 }
 
 /// The files a job made, and the originals it sent to the Trash.
 public struct ConversionResult:Sendable {
+    public internal(set) var completedInputs: [URL] = []
     public var outputs:[URL]
     public var replacements:[Replacement]=[]
     /// Originals that were already as good as the result, so Nar kept them and saved nothing.
     public var unchanged:[URL]=[]
     public init(outputs:[URL],replacements:[Replacement]=[],unchanged:[URL]=[]) { self.outputs=outputs;self.replacements=replacements;self.unchanged=unchanged }
-    public mutating func append(_ other:ConversionResult) { outputs += other.outputs;replacements += other.replacements;unchanged += other.unchanged }
+    public mutating func append(_ other:ConversionResult) { completedInputs += other.completedInputs;outputs += other.outputs;replacements += other.replacements;unchanged += other.unchanged }
 }
 
 /// The clock time when a photo or video was taken, in the time of the place where it was taken.
@@ -175,12 +204,36 @@ public enum OriginalReplacement {
 
     /// Puts the original back where it was and sends the result to the Trash.
     public static func undo(_ replacement:Replacement,trash:(URL) throws -> URL = moveToTrash) throws {
-        let manager=FileManager.default
-        for output in [replacement.output]+replacement.others where (try? manager.attributesOfItem(atPath:output.path)) != nil { _=try trash(output) }
-        guard (try? manager.attributesOfItem(atPath:replacement.original.path)) == nil else {
+        let manager = FileManager.default
+        guard let originalStamp = replacement.originalStamp,
+              Replacement.Stamp(replacement.trashed) == originalStamp else {
+            throw NarError.failed("The original is missing or has changed in the Trash.")
+        }
+        let outputs = [replacement.output] + replacement.others
+        if !outputs.contains(replacement.original), Replacement.Stamp(replacement.original) != nil {
             throw NarError.failed("A file named \(replacement.original.lastPathComponent) is already there. The original is still in the Trash.")
         }
-        try manager.moveItem(at:replacement.trashed,to:replacement.original)
+        var pending: [URL] = []
+        for (url, stamp) in zip(outputs, replacement.stamps) {
+            guard let current = Replacement.Stamp(url) else { continue }
+            guard current == stamp else {
+                throw NarError.failed("\(url.lastPathComponent) has changed. The original is still in the Trash.")
+            }
+            pending.append(url)
+        }
+        var moved: [(from: URL, to: URL)] = []
+        do {
+            for url in pending { moved.append((url, try trash(url))) }
+            try manager.moveItem(at: replacement.trashed, to: replacement.original)
+        } catch {
+            var failed = false
+            for item in moved.reversed() {
+                do { try manager.moveItem(at: item.to, to: item.from) }
+                catch { failed = true }
+            }
+            if failed { throw NarError.failed("Undo could not restore every file. Check the Trash for the remaining files.") }
+            throw error
+        }
     }
 
     public static func moveToTrash(_ url:URL) throws -> URL {

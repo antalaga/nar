@@ -83,8 +83,8 @@ import NarCore
         Task { [state] in
             defer { downloading=false;state.finishJob() }
             do {
-                let files=try await WebDownloadEngine.downloadPlaylist(info.url,mode:mode,maximumHeight:maximum,destination:folder,limit:total,token:token) { event in
-                    Task { @MainActor [weak self] in self?.apply(event,token:token) }
+                let files=try await WebDownloadEngine.downloadPlaylist(info.url,mode:mode,maximumHeight:maximum,destination:folder,limit:total,token:token) { [self] event in
+                    Task { @MainActor in self.apply(event,token:token) }
                 }
                 state.stopProgressUpdates();state.outputs=files;state.inputs=files;state.progress=1;completed=files
                 if files.count<total { error="\(total-files.count) of \(total) items could not be downloaded. They may be private or removed." }
@@ -97,7 +97,7 @@ import NarCore
         }
     }
     func apply(_ event:PlaylistEvent,token:CancellationToken) {
-        guard var current=run else { return }
+        guard state.token === token, downloading, var current=run else { return }
         switch event {
         case .item(let index,let total,let title): current.index=index;current.total=max(total,current.total);current.title=title;current.percent=0;current.speed="";current.eta=""
         case .progress(let percent,let speed,let eta): current.percent=percent;current.speed=speed;current.eta=eta
@@ -116,7 +116,7 @@ import NarCore
         if panel.runModal() == .OK,let url=panel.url { configurationChanged();destination=url;UserDefaults.standard.set(url.path,forKey:"webDownloadDestination") }
     }
     func download() {
-        guard let info,!downloading,!state.working,state.termination.allowsNewWork,info.photos.isEmpty || !selectedPhotos.isEmpty else { return }
+        guard let info,!downloading,!state.working,state.waiting.isEmpty,state.termination.allowsNewWork,info.photos.isEmpty || !selectedPhotos.isEmpty else { return }
         let whole=wholePlaylist && playlist != nil
         if whole,let playlist {
             // A playlist can hold far more than it seems, so Nar asks first.
@@ -293,7 +293,7 @@ struct WebDownloadView:View {
                 if model.downloading { Button("Cancel download") { state.token.cancel() } }
                 Spacer()
                 if !model.completed.isEmpty { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(model.completed) }.buttonStyle(NarButtonStyle(.primary)) }
-                else if let info=model.info { Button(model.wholePlaylist && model.playlist != nil ? "Download \(model.playlist?.count ?? 0) items":!info.photos.isEmpty ? photoDownloadTitle:model.mode == .audioMP3 ? "Download MP3":info.kind == .image ? "Download image":"Download") { model.download() }.buttonStyle(NarButtonStyle(.primary)).disabled(model.downloading || state.working || (!info.photos.isEmpty && model.selectedPhotos.isEmpty)) }
+                else if let info=model.info { Button(model.wholePlaylist && model.playlist != nil ? "Download \(model.playlist?.count ?? 0) items":!info.photos.isEmpty ? photoDownloadTitle:model.mode == .audioMP3 ? "Download MP3":info.kind == .image ? "Download image":"Download") { model.download() }.buttonStyle(NarButtonStyle(.primary)).disabled(model.downloading || state.working || !state.waiting.isEmpty || (!info.photos.isEmpty && model.selectedPhotos.isEmpty)) }
                 else { Button("Check link") { model.inspect() }.buttonStyle(NarButtonStyle(.primary)).disabled(model.linkText.isEmpty || model.inspecting) }
             }.padding(20)
         }.onChange(of:model.mode) { _ in model.configurationChanged() }.onChange(of:model.maximumHeight) { _ in model.configurationChanged() }.frame(minWidth:620,minHeight:520).background(NarPalette.canvas).tint(.nar).buttonStyle(NarButtonStyle(.secondary,compact:true))

@@ -3,7 +3,7 @@ import SwiftUI
 
 struct SuccessNotice {
     var title:String
-    let detail:String
+    var detail:String
     var files:[URL]=[]
     /// File names stay verbatim; counts and result copy in the detail line are UI copy.
     var detailIsFileName=false

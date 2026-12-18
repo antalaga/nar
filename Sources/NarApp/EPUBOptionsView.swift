@@ -18,6 +18,6 @@ struct EPUBOptionsView:View {
             JobProgressView(state:state)
         }.padding(28)
         }.frame(minWidth:470,minHeight:310).background(NarPalette.canvas)
-        .background(EditorKeyboardShortcuts(enabled:false,closesOnEscape:true) { _ in false }).tint(.nar).narAnimation(value:layout).onAppear { layout=FormatPreferences.shared.profile(for:"epub").epubLayout }
+        .background(EditorKeyboardShortcuts(enabled:false,closesOnEscape:true) { _ in false }).tint(.nar).narAnimation(value:layout).onAppear { layout=FormatPreferences.shared.options(for:"epub").epubLayout }
     }
 }

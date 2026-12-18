@@ -2,6 +2,7 @@ import Foundation
 import AppKit
 import PDFKit
 import Vision
+import CoreImage
 
 /// One line of text that Vision read, with its place on the page.
 public struct TextLine:Sendable,Identifiable,Equatable {
@@ -9,6 +10,17 @@ public struct TextLine:Sendable,Identifiable,Equatable {
     public let text:String
     /// Normalized, with (0,0) at the top left of the page.
     public let box:CGRect
+    var confidence: Float = 1
+}
+
+/// Lines that belong together on the page, such as a headline or a notice.
+public struct TextBlock: Sendable, Identifiable {
+    public enum Size: Sendable { case title, heading, body }
+    public enum Alignment: Sendable { case leading, center, trailing }
+    public var lines: [TextLine]
+    public var size = Size.body
+    public var alignment = Alignment.leading
+    public var id: UUID { lines[0].id }
 }
 
 /// Something in the text or a code that the person can act on.
@@ -19,6 +31,7 @@ public struct TextFinding:Sendable,Identifiable,Equatable {
     public let value:String
     /// The code type for a code ("QR", "EAN-13"); nil for the others.
     public let detail:String?
+    public internal(set) var box: CGRect? = nil
     /// An address that opens the finding: a web page, a mail draft, a call.
     public var url:URL? {
         switch kind {
@@ -41,43 +54,104 @@ public struct TextPage:Sendable,Identifiable {
     public let image:CGImage
     public var lines:[TextLine]
     public var findings:[TextFinding]
+    public var codes: [TextFinding] { findings.filter { $0.kind == .code } }
     public var text:String { text(.page) }
     /// Lines that sit side by side on the page, top to bottom. Each row reads left to right.
     public var rows:[[TextLine]] {
         var rows:[[TextLine]]=[]
-        for line in lines {
+        for line in lines.sorted(by: { $0.box.midY < $1.box.midY }) {
             if let last=rows.last?.first,abs(last.box.midY-line.box.midY)<min(last.box.height,line.box.height)*0.6 { rows[rows.count-1].append(line) }
             else { rows.append([line]) }
         }
         return rows.map { $0.sorted { $0.box.minX<$1.box.minX } }
     }
-    /// Rows keep the words of one row together and leave a blank line where the page has a gap.
-    /// Paragraphs join the rows of one block into running text.
-    public func text(_ layout:TextLayout)->String {
-        let rows=self.rows
-        guard !rows.isEmpty else { return "" }
-        let heights=lines.map(\.box.height).sorted(),typical=heights[heights.count/2]
-        var blocks:[[String]]=[[]]
-        var previousBottom:CGFloat?
+    /// Approximate the image's spacing for plain-text copy, save and editing.
+    private func positionedText() -> String {
+        let rows = self.rows
+        let origin = lines.map(\.box.minX).min() ?? 0
+        let right = lines.map(\.box.maxX).max() ?? 1
+        let width = max(right - origin, 0.01)
+        var previous: [TextLine] = []
+        var result: [String] = []
         for row in rows {
-            let top=row.map(\.box.minY).min() ?? 0,bottom=row.map(\.box.maxY).max() ?? 0
-            if let previousBottom,top-previousBottom>typical*0.9,!(blocks.last?.isEmpty ?? true) { blocks.append([]) }
-            blocks[blocks.count-1].append(row.map(\.text).joined(separator:"   "))
-            previousBottom=bottom
+            if let last = previous.first, let next = row.first,
+               separates(last, next) { result.append("") }
+            var value = ""
+            for line in row {
+                let column = Int(((line.box.minX - origin) / width * 68).rounded())
+                let padding = max(value.isEmpty ? 0 : 3, column - value.count)
+                value += String(repeating: " ", count: padding) + line.text
+            }
+            result.append(value)
+            previous = row
         }
-        switch layout {
-        case .page: return blocks.map { $0.joined(separator:"\n") }.joined(separator:"\n\n")
-        case .paragraphs:
-            return blocks.map { block in
-                block.reduce("") { text,row in
-                    guard !text.isEmpty else { return row }
-                    // A word broken at the end of a row joins without its hyphen.
-                    if text.hasSuffix("-"),let first=row.first,first.isLowercase { return String(text.dropLast())+row }
-                    return text+" "+row
-                }
-            }.joined(separator:"\n\n")
+        return result.joined(separator: "\n")
+    }
+
+    /// Blocks in reading order, with the size and side each one has on the page.
+    public var blocks: [TextBlock] {
+        var groups: [[TextLine]] = []
+        for line in rows.flatMap({ $0 }) {
+            if let index = groups.lastIndex(where: { group in
+                guard let last = group.last else { return false }
+                let shared = min(last.box.maxX, line.box.maxX) - max(last.box.minX, line.box.minX)
+                return shared > min(last.box.width, line.box.width) * 0.5
+                    && line.box.midY - last.box.midY > min(last.box.height, line.box.height) * 0.5
+                    && !separates(last, line)
+            }) { groups[index].append(line) }
+            else { groups.append([line]) }
+        }
+        let heights = lines.map(\.box.height).sorted()
+        guard !heights.isEmpty else { return [] }
+        let small = max(heights[heights.count / 4], 0.001)
+        let left = lines.map(\.box.minX).min() ?? 0
+        let width = max((lines.map(\.box.maxX).max() ?? 1) - left, 0.001)
+        let boxes = groups.map { group in group.dropFirst().reduce(group[0].box) { $0.union($1.box) } }
+        return zip(groups, boxes).map { group, box in
+            var block = TextBlock(lines: group)
+            let ratio = group.map(\.box.height).reduce(0, +) / CGFloat(group.count) / small
+            block.size = ratio >= 2.2 ? .title : ratio >= 1.25 ? .heading : .body
+            let middle = (box.midX - left) / width
+            // A left margin shared with a part of another length is left-aligned text, wherever it sits.
+            let sharesMargin = boxes.contains { abs($0.minX - box.minX) < 0.02 && abs($0.midX - box.midX) > 0.03 }
+            block.alignment = sharesMargin || middle < 0.38 ? .leading : middle > 0.62 ? .trailing : .center
+            return block
         }
     }
+
+    private func separates(_ previous: TextLine, _ current: TextLine) -> Bool {
+        let smaller = min(previous.box.height, current.box.height)
+        let larger = max(previous.box.height, current.box.height)
+        return larger > smaller * 1.65 || current.box.minY - previous.box.maxY > smaller * 0.9
+    }
+
+    public func text(_ layout: TextLayout) -> String {
+        if layout == .page { return positionedText() }
+        var blocks: [String] = []
+        var block = ""
+        var previous: TextLine?
+        for row in rows {
+            for (index, line) in row.enumerated() {
+                let sameRow = index > 0
+                let split = previous.map {
+                    sameRow ? line.box.minX - $0.box.maxX > 0.09 && !$0.text.hasSuffix(":")
+                        : separates($0, line)
+                } ?? false
+                if split, !block.isEmpty {
+                    blocks.append(block)
+                    block = ""
+                }
+                if block.isEmpty { block = line.text }
+                else if !sameRow, block.hasSuffix("-"), line.text.first?.isLowercase == true {
+                    block = String(block.dropLast()) + line.text
+                } else { block += (sameRow ? "   " : " ") + line.text }
+                previous = line
+            }
+        }
+        if !block.isEmpty { blocks.append(block) }
+        return blocks.joined(separator: "\n\n")
+    }
+
 }
 
 public struct TextReadReport:Sendable {
@@ -95,6 +169,46 @@ public struct TextReadReport:Sendable {
         }.joined(separator:"\n\n\n")
     }
     public var findings:[TextFinding] { pages.flatMap(\.findings) }
+    public var codes: [TextFinding] { pages.flatMap(\.codes) }
+
+    /// A slow first run can show the quick scan first. Never drop its codes on refinement.
+    public mutating func keepMissingResults(from quick: TextReadReport) {
+        guard pages.count == quick.pages.count else { return }
+        for index in pages.indices {
+            let previous = quick.pages[index]
+            guard pages[index].sourceName == previous.sourceName, pages[index].page == previous.page else { continue }
+            if pages[index].lines.isEmpty, !previous.lines.isEmpty {
+                pages[index].lines = previous.lines
+                pages[index].findings += previous.findings.filter { $0.kind != .code }
+            }
+            for code in previous.codes where !pages[index].codes.contains(where: {
+                $0.detail == code.detail && $0.value == code.value
+            }) {
+                pages[index].findings.append(code)
+            }
+        }
+    }
+
+    /// What Read Text shows, for every page: the blocks in reading order, then the page's codes.
+    public var layoutText: String {
+        pages.indices.map { index in
+            let words = pages[index].blocks.map { $0.lines.map(\.text).joined(separator: "\n") }.joined(separator: "\n\n")
+            return export(words, page: index)
+        }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
+    /// Keep code payloads intact even when the user edits the recognized words.
+    public func export(_ words: String, page: Int? = nil) -> String {
+        var sections = words.isEmpty ? [] : [words]
+        for (index, item) in pages.enumerated() where page == nil || index == page {
+            let values = item.codes.map { ($0.detail ?? "Barcode") + " — " + $0.value }
+            guard !values.isEmpty else { continue }
+            let heading = pages.count > 1 && page == nil
+                ? item.sourceName + (item.page.map { " · Page \($0)" } ?? "") + "\n" : ""
+            sections.append(heading + values.joined(separator: "\n"))
+        }
+        return sections.joined(separator: "\n\n")
+    }
     public var foundNothing:Bool { pages.allSatisfy { $0.lines.isEmpty && $0.findings.isEmpty } && errors.isEmpty }
     public init() {}
 }
@@ -133,31 +247,115 @@ public enum TextReaderEngine {
     }
 
     public static func readImage(_ image:CGImage,name:String,page:Int?,accurate:Bool=true,token:CancellationToken = .init()) throws -> TextPage {
-        let text=VNRecognizeTextRequest()
-        text.recognitionLevel=accurate ? .accurate:.fast;text.usesLanguageCorrection=true
-        if #available(macOS 13.0,*) { text.automaticallyDetectsLanguage=true }
-        // The quick read knows only a few languages. Allow all of them, so letters such as ü, ö and é stay.
-        if !accurate,let languages=try? text.supportedRecognitionLanguages(),!languages.isEmpty { text.recognitionLanguages=languages }
-        let codes=VNDetectBarcodesRequest()
-        // Vision reads transparent pixels as black, so read on white.
-        try VNImageRequestHandler(cgImage:onWhite(image)).perform([text,codes]);try token.check()
-        let observations=(text.results ?? []).sorted { a,b in
-            // Reading order: top to bottom, then left to right on one row.
-            abs(a.boundingBox.midY-b.boundingBox.midY)<min(a.boundingBox.height,b.boundingBox.height)/2 ? a.boundingBox.minX<b.boundingBox.minX:a.boundingBox.midY>b.boundingBox.midY
+        try token.check()
+        let flat = onWhite(image)
+        var lines: [TextLine] = []
+        var findings: [TextFinding] = []
+        var failures: [Error] = []
+        do { findings = try scanCodes(image, flattened: flat, accurate: accurate, token: token) }
+        catch { failures.append(error) }
+        try token.check()
+        do { lines = try recognize(flat, accurate: accurate) }
+        catch { failures.append(error) }
+        try token.check()
+
+        // White lettering, glare and textured backgrounds can break one line into fragments.
+        // Keep the unmodified read as well, especially for fine print and identifiers.
+        if accurate, let enhanced = inverted(flat) {
+            if let other = try? recognize(enhanced, accurate: true) {
+                lines = merge(lines, with: other)
+            }
+            try token.check()
+            if let extra = try? scanCodes(enhanced, flattened: enhanced, accurate: false, token: token) {
+                for code in extra where !findings.contains(where: { $0.value == code.value && $0.detail == code.detail }) {
+                    findings.append(code)
+                }
+            }
         }
-        let lines=observations.compactMap { observation -> TextLine? in
-            guard let string=observation.topCandidates(1).first?.string,!string.trimmingCharacters(in:.whitespaces).isEmpty else { return nil }
-            let b=observation.boundingBox
-            return TextLine(text:string,box:CGRect(x:b.minX,y:1-b.maxY,width:b.width,height:b.height))
+        try token.check()
+        if lines.isEmpty, findings.isEmpty, let failure = failures.first { throw failure }
+        // A stray dot or arrow is not text.
+        lines = withoutCutScraps(lines).filter { $0.text.contains { $0.isLetter || $0.isNumber } }
+        if accurate { lines = try completeTitles(lines, in: flat, token: token) }
+        lines.sort { $0.box.midY < $1.box.midY }
+        var seen = Set<String>()
+        findings += detectedItems(in: lines.map(\.text).joined(separator: "\n")).filter {
+            seen.insert($0.kind.rawValue + ":" + $0.value.lowercased()).inserted
         }
-        var findings:[TextFinding]=[]
-        var seen=Set<String>()
-        for code in codes.results ?? [] {
-            guard let value=code.payloadStringValue,seen.insert("code:"+value).inserted else { continue }
-            findings.append(TextFinding(kind:.code,value:value,detail:symbologyName(code.symbology)))
+        return TextPage(sourceName: name, page: page, image: image, lines: lines, findings: findings)
+    }
+
+    static let context = CIContext(options: [.cacheIntermediates: false])
+
+    private static func inverted(_ image: CGImage) -> CGImage? {
+        let processed = CIImage(cgImage: image)
+            .applyingFilter("CIColorControls", parameters: [
+                "inputSaturation": 0, "inputContrast": 1.5, "inputBrightness": -0.1
+            ])
+            .applyingFilter("CIColorInvert")
+            .applyingFilter("CIUnsharpMask", parameters: ["inputRadius": 3, "inputIntensity": 1.0])
+        return context.createCGImage(processed, from: processed.extent)
+    }
+
+    private static func recognize(_ image: CGImage, accurate: Bool) throws -> [TextLine] {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = accurate ? .accurate : .fast
+        request.usesLanguageCorrection = true
+        request.automaticallyDetectsLanguage = true
+        request.minimumTextHeight = 0.005
+        if !accurate, let languages = try? request.supportedRecognitionLanguages(), !languages.isEmpty {
+            request.recognitionLanguages = languages
         }
-        findings += detectedItems(in:lines.map(\.text).joined(separator:"\n")).filter { seen.insert("\($0.kind):"+$0.value.lowercased()).inserted }
-        return TextPage(sourceName:name,page:page,image:image,lines:lines,findings:findings)
+        try VNImageRequestHandler(cgImage: image).perform([request])
+        return (request.results ?? []).compactMap { observation in
+            guard let candidate = observation.topCandidates(1).first,
+                  !candidate.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            let b = observation.boundingBox
+            return TextLine(text: candidate.string,
+                            box: CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height),
+                            confidence: candidate.confidence)
+        }
+    }
+
+    /// A small line on the edge of the picture is mostly cut off and reads as nonsense.
+    /// Large text on the edge stays, and so does a page where all text has a similar size.
+    static func withoutCutScraps(_ lines: [TextLine]) -> [TextLine] {
+        let main = lines.map(\.box.height).max() ?? 0
+        return lines.filter { line in
+            let onEdge = line.box.minX < 0.008 || line.box.minY < 0.008
+                || line.box.maxX > 0.992 || line.box.maxY > 0.992
+            return !onEdge || line.box.height >= main * 0.5
+        }
+    }
+
+    static func merge(_ original: [TextLine], with alternate: [TextLine]) -> [TextLine] {
+        var result = original
+        for line in alternate {
+            let hits = result.filter { old in
+                let overlap = old.box.intersection(line.box)
+                return !overlap.isNull && overlap.width > min(old.box.width, line.box.width) * 0.55
+                    && abs(old.box.midY - line.box.midY) < min(old.box.height, line.box.height) * 0.55
+            }
+            if hits.isEmpty {
+                if line.confidence >= 0.5 { result.append(line) }
+                continue
+            }
+            let previous = hits.sorted { $0.box.minX < $1.box.minX }.map(\.text).joined(separator: " ")
+            guard previous != line.text,
+                  line.confidence >= (hits.map(\.confidence).max() ?? 0),
+                  line.text.count >= previous.count * 9 / 10 else { continue }
+            // Prefer a complete line over fragments, or newly recovered word breaks and punctuation.
+            func structure(_ value: String) -> Int {
+                value.split(whereSeparator: \.isWhitespace).count * 2
+                    + value.filter { ",.?!;:".contains($0) }.count
+            }
+            guard hits.count > 1 || structure(line.text) > structure(previous)
+                || line.confidence > (hits.first?.confidence ?? 0) else { continue }
+            let ids = Set(hits.map(\.id))
+            result.removeAll { ids.contains($0.id) }
+            result.append(line)
+        }
+        return result
     }
 
     /// Links, email addresses and phone numbers in plain text.

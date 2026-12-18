@@ -32,11 +32,13 @@ final class OriginalReplacementTests:XCTestCase {
         let first=try datedPhoto("IMG_1.jpg","2024:05:12 14:30:05")
         let bad=try write("IMG_2.jpg","not a picture")
         var options=OperationOptions();options.replaceOriginals=true
+        var failed: [URL] = []
         var delivered:[[String]]=[]
         XCTAssertThrowsError(try ConversionEngine.runWithResult(.init(inputs:[first,bad],operation:.convert("png"),options:options),trash:fakeTrash,delivered:{ saved in
             XCTAssertTrue(saved.outputs.allSatisfy { FileManager.default.fileExists(atPath:$0.path) })
             delivered.append(saved.outputs.map(\.lastPathComponent))
-        }))
+        }, failed: { failed += $0 }))
+        XCTAssertEqual(failed, [bad])
         XCTAssertEqual(delivered,[["IMG_1.png"]])
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath:folder.path).sorted(),[".FakeTrash","IMG_1.png","IMG_2.jpg"])
     }
@@ -83,6 +85,7 @@ final class OriginalReplacementTests:XCTestCase {
         XCTAssertTrue(pdf.write(to:original))
         var options=OperationOptions();options.replaceOriginals=true;options.dpi=36
         let result=try ConversionEngine.runWithResult(.init(inputs:[original],operation:.convert("png"),options:options),trash:fakeTrash)
+        XCTAssertEqual(result.completedInputs, [original])
         XCTAssertEqual(result.outputs.map(\.lastPathComponent),["Report - Page 001.png","Report - Page 002.png"])
         XCTAssertEqual(Set(result.outputs.map{$0.deletingLastPathComponent().standardizedFileURL.path}),[folder.standardizedFileURL.path])
         XCTAssertFalse(FileManager.default.fileExists(atPath:original.path))
@@ -204,5 +207,51 @@ final class OriginalReplacementTests:XCTestCase {
     func testTextFindingsDetectLinksAndEmails() {
         let kinds=Set(TextReaderEngine.detectedItems(in:"Visit https://example.com or write to hi@example.com").map(\.kind))
         XCTAssertEqual(kinds,[.link,.email])
+    }
+}
+
+extension OriginalReplacementTests {
+    func testUndoConflictLeavesBothFilesInPlace() throws {
+        let original = try write("photo.jpg", "old")
+        let converted = try write("photo.png", "converted")
+        let change = try XCTUnwrap(OriginalReplacement.replace(original, with: converted, trash: fakeTrash))
+        _ = try write("photo.jpg", "new")
+        XCTAssertThrowsError(try OriginalReplacement.undo(change, trash: fakeTrash))
+        XCTAssertEqual(try Data(contentsOf: original), Data("new".utf8))
+        XCTAssertEqual(try Data(contentsOf: converted), Data("converted".utf8))
+        XCTAssertEqual(try Data(contentsOf: change.trashed), Data("old".utf8))
+    }
+
+    func testUndoLeavesEditedSameFormatResultAlone() throws {
+        let original = try write("photo.jpg", "old")
+        let converted = try write("converted.jpg", "converted")
+        let change = try XCTUnwrap(OriginalReplacement.replace(original, with: converted, trash: fakeTrash))
+        _ = try write("photo.jpg", "edited after saving")
+        XCTAssertThrowsError(try OriginalReplacement.undo(change, trash: fakeTrash))
+        XCTAssertEqual(try Data(contentsOf: original), Data("edited after saving".utf8))
+    }
+
+    func testMissingOriginalDoesNotMoveOutput() throws {
+        let original = try write("a.jpg", "old")
+        let output = try write("a.png", "converted")
+        let change = try XCTUnwrap(OriginalReplacement.replace(original, with: output, trash: fakeTrash))
+        _ = try fakeTrash(change.trashed)
+        XCTAssertThrowsError(try OriginalReplacement.undo(change, trash: fakeTrash))
+        XCTAssertEqual(try Data(contentsOf: output), Data("converted".utf8))
+    }
+
+    func testUndoRollsBackWhenSecondPageCannotMove() throws {
+        let original = try write("a.pdf", "old")
+        let first = try write("1.png", "first")
+        let second = try write("2.png", "second")
+        let change = Replacement(original: original, trashed: try fakeTrash(original), output: first, others: [second])
+        XCTAssertThrowsError(try OriginalReplacement.undo(change) { url in
+            if url == second { throw NarError.failed("Busy") }
+            return try fakeTrash(url)
+        })
+        XCTAssertEqual(try Data(contentsOf: first), Data("first".utf8))
+        XCTAssertEqual(try Data(contentsOf: second), Data("second".utf8))
+        try OriginalReplacement.undo(change, trash: fakeTrash)
+        XCTAssertEqual(try Data(contentsOf: original), Data("old".utf8))
     }
 }

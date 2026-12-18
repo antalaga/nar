@@ -28,7 +28,11 @@ final class TextReaderEngineTests:XCTestCase {
 
     func testRowsKeepALabelAndItsValueTogether() {
         let form=page([line("Vorname:",0.1,0.10),line("EMIR",0.5,0.101),line("Familienname:",0.1,0.14),line("OZDEL",0.5,0.14),line("Ende",0.1,0.40)])
-        XCTAssertEqual(form.text(.page),"Vorname:   EMIR\nFamilienname:   OZDEL\n\nEnde")
+        let rows = form.text(.page).components(separatedBy: "\n")
+        XCTAssertEqual(rows.map { $0.split(whereSeparator: \.isWhitespace).map(String.init) },
+                       [["Vorname:", "EMIR"], ["Familienname:", "OZDEL"], [], ["Ende"]])
+        XCTAssertEqual(rows[0].range(of: "EMIR")?.lowerBound.utf16Offset(in: rows[0]),
+                       rows[1].range(of: "OZDEL")?.lowerBound.utf16Offset(in: rows[1]))
     }
 
     func testParagraphsJoinRowsAndBrokenWords() {
@@ -36,8 +40,151 @@ final class TextReaderEngineTests:XCTestCase {
         XCTAssertEqual(prose.text(.paragraphs),"The quick brown fox jumps over the dog.")
     }
 
+    func testPosterKeepsQuoteAndNoticeDistinct() throws {
+        let quote = ["Ich bin immer", "traurig, wenn ich", "glücklich bin! Ist das", "nicht merkwürdig!"]
+        let headline = quote.enumerated().map { index, text in
+            TextLine(text: text, box: .init(x: 0.1, y: 0.1 + Double(index) * 0.15, width: 0.65, height: 0.14))
+        }
+        let poster = page(headline + [
+            line("GEORG TRAKL", 0.08, 0.72, 0.18),
+            line("Liebe Gäste!", 0.40, 0.72, 0.12),
+            line("Aufgrund von Renovierungsarbeiten", 0.25, 0.76, 0.45),
+            line("ist das Restaurant derzeit geschlossen.", 0.21, 0.80, 0.53)
+        ])
+        let rows = poster.text(.page)
+        XCTAssertTrue(rows.contains("nicht merkwürdig!\n\nGEORG TRAKL"))
+        let attribution = try XCTUnwrap(rows.components(separatedBy: "\n").first { $0.hasPrefix("GEORG TRAKL") })
+        XCTAssertTrue(attribution.hasSuffix("Liebe Gäste!"), rows)
+        XCTAssertGreaterThan(attribution.count, "GEORG TRAKL   Liebe Gäste!".count)
+        XCTAssertEqual(poster.text(.paragraphs).components(separatedBy: "\n\n"), [
+            quote.joined(separator: " "), "GEORG TRAKL",
+            "Liebe Gäste! Aufgrund von Renovierungsarbeiten ist das Restaurant derzeit geschlossen."
+        ])
+    }
+
+    func testBlocksKeepSizeAndSideOfEachPart() {
+        func big(_ text: String, _ y: CGFloat) -> TextLine {
+            TextLine(text: text, box: .init(x: 0.1, y: y, width: 0.7, height: 0.12))
+        }
+        let blocks = page([
+            big("Ich bin immer", 0.1), big("traurig", 0.23),
+            line("GEORG TRAKL", 0.05, 0.72, 0.18), line("Liebe Gäste!", 0.40, 0.72, 0.12),
+            line("Aufgrund von Renovierungsarbeiten", 0.22, 0.76, 0.52),
+            line("RICO", 0.88, 0.90, 0.05)
+        ]).blocks
+        XCTAssertEqual(blocks.map { $0.lines.map(\.text) }, [
+            ["Ich bin immer", "traurig"], ["GEORG TRAKL"],
+            ["Liebe Gäste!", "Aufgrund von Renovierungsarbeiten"], ["RICO"]
+        ])
+        XCTAssertEqual(blocks.map(\.size), [.title, .body, .body, .body])
+        XCTAssertEqual(blocks.map(\.alignment), [.center, .leading, .center, .trailing])
+    }
+
+    func testBlocksWithOneLeftMarginStayLeftAligned() {
+        let blocks = page([
+            line("Nar Coffee Roasters", 0.1, 0.1, 0.4), line("Total", 0.1, 0.4, 0.12),
+            line("Order again at example.com", 0.1, 0.7, 0.6)
+        ]).blocks
+        XCTAssertEqual(blocks.map(\.alignment), [.leading, .leading, .leading])
+    }
+
+    func testCopyAllTakesEveryPageWithItsCodes() {
+        var first = page([line("One", 0.1, 0.1)])
+        first.findings = [TextFinding(kind: .code, value: "001", detail: "QR")]
+        var report = TextReadReport()
+        report.pages = [first, page([line("Two", 0.1, 0.1)])]
+        XCTAssertEqual(report.layoutText, "One\n\nQR — 001\n\nTwo")
+    }
+
+    func testSmallCutOffTextAtTheEdgeIsSkipped() {
+        let title = TextLine(text: "Title", box: .init(x: 0.1, y: 0.1, width: 0.6, height: 0.15))
+        let cut = line("RIC DE", 0.79, 0.969)
+        let inside = line("Small print", 0.3, 0.8)
+        XCTAssertEqual(TextReaderEngine.withoutCutScraps([title, inside, cut]).map(\.text), ["Title", "Small print"])
+        // Without much larger text there is no sign that the edge line is unimportant.
+        XCTAssertEqual(TextReaderEngine.withoutCutScraps([inside, cut]).map(\.text), ["Small print", "RIC DE"])
+    }
+
+    func testTitleGainsItsLostLetterOnlyForARealRepeatedWord() {
+        let guesses = ["TÜRKE", "TÜRKEI", "TÜRKEJ", "TÜRKEJ", "TÜRKEI", "TÜRKE/", "TÜRKET"]
+        XCTAssertEqual(TextReaderEngine.completion(of: "TÜRKE", from: guesses) { $0 == "TÜRKEI" }, "TÜRKEI")
+        XCTAssertNil(TextReaderEngine.completion(of: "TÜRKE", from: ["TÜRKEI"]) { _ in true })
+        XCTAssertNil(TextReaderEngine.completion(of: "TÜRKE", from: guesses) { _ in false })
+    }
+
     func testBareDigitsAreNotPhoneNumbers() {
         XCTAssertFalse(TextReaderEngine.detectedItems(in:"Ident-Nummer: 20080014780").contains { $0.kind == .phone })
         XCTAssertTrue(TextReaderEngine.detectedItems(in:"Call +49 30 1234567").contains { $0.kind == .phone })
+    }
+}
+
+extension TextReaderEngineTests {
+    func testWordsQRAndLinearBarcodeOnSamePage() throws {
+        func code(_ filter: String, _ value: String, x: CGFloat, y: CGFloat) throws -> NSImage {
+            let generator = try XCTUnwrap(CIFilter(name: filter))
+            generator.setValue(Data(value.utf8), forKey: "inputMessage")
+            let output = try XCTUnwrap(generator.outputImage).transformed(by: .init(scaleX: x, y: y))
+            let cg = try XCTUnwrap(CIContext().createCGImage(output, from: output.extent))
+            return NSImage(cgImage: cg, size: output.extent.size)
+        }
+        let qr = try code("CIQRCodeGenerator", "https://example.com/nar", x: 8, y: 8)
+        let bars = try code("CICode128BarcodeGenerator", "NAR12345", x: 3, y: 4)
+        let image = NSImage(size: .init(width: 1100, height: 500), flipped: false) { rect in
+            NSColor.white.setFill()
+            rect.fill()
+            ("Coffee Roasters" as NSString).draw(at: .init(x: 60, y: 370), withAttributes: [
+                .font: NSFont.systemFont(ofSize: 44), .foregroundColor: NSColor.black
+            ])
+            qr.draw(at: .init(x: 60, y: 60), from: .zero, operation: .copy, fraction: 1)
+            bars.draw(at: .init(x: 420, y: 100), from: .zero, operation: .copy, fraction: 1)
+            return true
+        }
+        let cg = try XCTUnwrap(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        let page = try TextReaderEngine.readImage(cg, name: "label.png", page: nil)
+        XCTAssertTrue(page.text.contains("Coffee Roasters"), page.text)
+        XCTAssertEqual(page.codes.count, 2, "\(page.codes)")
+        XCTAssertTrue(page.codes.contains { $0.detail == "QR" && $0.value == "https://example.com/nar" })
+        XCTAssertTrue(page.codes.contains { $0.detail == "Code 128" && $0.value == "NAR12345" })
+        XCTAssertTrue(page.codes.allSatisfy { $0.box != nil })
+        var report = TextReadReport()
+        report.pages = [page]
+        let copied = report.export("Edited words")
+        XCTAssertTrue(copied.contains("Edited words"))
+        XCTAssertTrue(copied.contains("QR — https://example.com/nar"))
+        XCTAssertTrue(copied.contains("Code 128 — NAR12345"))
+    }
+
+    func testCombinedReadReplacesFragmentsAndRetainsOtherRows() {
+        let first = line("A fragment", 0.1, 0.1)
+        let last = line("of text", 0.36, 0.1)
+        let small = line("Small print", 0.1, 0.3)
+        let full = line("A fragment of text!", 0.1, 0.1, 0.46)
+        let result = TextReaderEngine.merge([first, last, small], with: [full, small])
+        XCTAssertEqual(Set(result.map(\.text)), ["A fragment of text!", "Small print"])
+    }
+
+    func testCodesOnlyCanBeCopiedByPage() {
+        var report = TextReadReport()
+        var label = page([])
+        label.findings = [TextFinding(kind: .code, value: "001234", detail: "Code 128")]
+        report.pages = [label, page([])]
+        XCTAssertEqual(report.export("", page: 0), "Code 128 — 001234")
+        XCTAssertEqual(report.export("", page: 1), "")
+        XCTAssertFalse(report.foundNothing)
+    }
+}
+
+extension TextReaderEngineTests {
+    func testRefiningKeepsCodesWithoutDuplicatingOrLosingText() {
+        var quick = TextReadReport()
+        var label = page([line("Quick", 0.1, 0.1)])
+        label.findings = [TextFinding(kind: .code, value: "001234", detail: "Code 128")]
+        quick.pages = [label]
+        var careful = TextReadReport()
+        careful.pages = [page([line("Careful", 0.1, 0.1)])]
+        careful.keepMissingResults(from: quick)
+        careful.keepMissingResults(from: quick)
+        XCTAssertEqual(careful.codes.map(\.value), ["001234"])
+        XCTAssertEqual(careful.text, "Careful")
     }
 }
