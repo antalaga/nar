@@ -45,7 +45,6 @@ struct JobProgressView:View {
                         VStack(alignment:.leading,spacing:4) { Text(state.waiting.isEmpty ? L10n.text("Working…"):"\(L10n.text("Working…")) · \(state.waiting.count) \(L10n.text("waiting"))").font(.system(size:13,weight:.semibold,design:.rounded));LText(state.progressLabel).font(.system(size:11)).foregroundStyle(.secondary).lineLimit(1) }
                         Spacer()
                         if state.progressIsDeterminate { Text(Int(state.progress*100),format:.percent).font(.system(size:12,weight:.semibold,design:.rounded)).monospacedDigit().foregroundStyle(.secondary) }
-                        if onHide != nil { Button("Activity") { state.onActivity?() }.buttonStyle(NarButtonStyle(.quiet,compact:true)) }
                         if onHide == nil { Button("Cancel") { state.token.cancel() }.buttonStyle(NarButtonStyle(.secondary,compact:true)) }
                     }
                     JobProgressBar(state:state)

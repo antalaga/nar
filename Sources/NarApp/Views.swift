@@ -43,7 +43,6 @@ struct SettingsView:View {
             Group {
                 switch section {
                 case .general:general
-                case .activity:ActivityView(state:state)
                 case .wheel:wheel
                 case .formats:formats
                 case .tools:tools
@@ -320,7 +319,7 @@ struct SettingsView:View {
 }
 
 enum SettingsSection:String,CaseIterable,Identifiable {
-    case general="General",wheel="Wheel",formats="Formats",tools="Tools",ai="AI",text="Text",activity="Activity",about="About"
+    case general="General",wheel="Wheel",formats="Formats",tools="Tools",ai="AI",text="Text",about="About"
     var id:String { rawValue }
     }
 

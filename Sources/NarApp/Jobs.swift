@@ -141,7 +141,8 @@ extension AppState {
             if activity[index].replacements.contains(where: {
                 inputs.contains($0.output) || !inputs.isDisjoint(with: $0.others)
             }) {
-                onActivity?()
+                self.error = "Undo is possible when the job that uses these files is finished."
+                onJobError?()
                 return
             }
         }

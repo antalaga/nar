@@ -17,7 +17,6 @@ import NarCore
     @Published var failedJobID: UUID?
     var pendingStart: Task<Void, Never>?
     var startingWaitingJob = false
-    var onActivity: (() -> Void)?
     var onJobError: (() -> Void)?
     @Published var outputs:[URL]=[]
     @Published var activeTool:ToolKind?

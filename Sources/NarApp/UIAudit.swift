@@ -6,7 +6,7 @@ import NarCore
 struct UIAuditOptions {
     static let scenes=["download","settings.general","settings.wheel","settings.formats","settings.tools","settings.ai","settings.about","chat.setup","chat.conversation","wheel.pdf-multiple","editor.crop-image","editor.annotate-image","editor.frame-image"]
     var output:URL
-    static let supportedScenes=scenes+["pdf.password","settings.activity"]+photoScenes+videoScenes+["editor.audio","setup.tools","wheel.windows"]
+    static let supportedScenes=scenes+["pdf.password","jobs.queue"]+photoScenes+videoScenes+["editor.audio","setup.tools","wheel.windows"]
     /// Review scenes for the photo tools; run them with --scenes.
     static let photoScenes=["editor.collage","editor.edit-image","editor.redact-image","editor.compress-image","editor.metadata-image","reader.text"]
     /// Review scenes for the video tools. They need ffmpeg to make the sample video.
@@ -180,7 +180,7 @@ struct UIAuditError:LocalizedError { let message:String;init(_ message:String){s
             view=AnyView(ChatAboutView(model:model));size=NSSize(width:620,height:1000)
         case "setup.tools":view=AnyView(ToolSetupView(model:ToolSetupModel()));size=NSSize(width:600,height:720)
         case "download":view=AnyView(WebDownloadView(model:WebDownloadModel(state:state),state:state));size=NSSize(width:660,height:640)
-        case "settings.activity":
+        case "jobs.queue":
             let preferences = FormatPreferences(defaults: defaults)
             var choice = preferences.general
             choice.videoMaxHeight = 720
@@ -197,7 +197,7 @@ struct UIAuditError:LocalizedError { let message:String;init(_ message:String){s
             guard preferences.formatPresets.isEmpty else { throw UIAuditError("Deleted preset still active") }
             guard preferences.general == choice else { throw UIAuditError("Preset round trip failed") }
             try await checkActivity(image: image)
-            state.settingsSection = .activity
+            state.settingsSection = .general
             state.beginJob("Converting photos")
             state.progress = 0.6
             state.progressIsDeterminate = true
