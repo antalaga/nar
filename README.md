@@ -9,11 +9,37 @@
 
 <p align="center">Drag a file, tap a key, and drop it on what it should become.<br>Conversion and editing stay on your Mac. Optional AI uses the service you choose.</p>
 
-<p align="center"><a href="https://github.com/antalaga/nar/releases/latest/download/Nar.dmg"><strong>Download for Mac</strong></a> · <a href="https://ozdel.eu/nar/">Website</a> · <a href="#install">Install</a> · <a href="#your-files-stay-yours">Privacy</a></p>
+<p align="center"><a href="https://github.com/antalaga/nar/releases/latest/download/Nar.dmg"><img src="docs/images/download.svg" width="300" alt="Download Nar for Mac"></a></p>
 
-<p align="center"><sub>Free and open source · macOS 13 or later · Apple Silicon and Intel</sub></p>
+<p align="center">
+<a href="https://github.com/antalaga/nar/releases/latest"><img alt="Latest version" src="https://img.shields.io/github/v/release/antalaga/nar?style=flat-square&label=version&color=D42A4A"></a>
+<img alt="macOS 13 or later" src="https://img.shields.io/badge/macOS-13%2B-1d1d1f?style=flat-square&logo=apple&logoColor=white">
+<img alt="Apple Silicon and Intel" src="https://img.shields.io/badge/Apple%20Silicon%20%2B%20Intel-universal-6e6e73?style=flat-square">
+<img alt="Free" src="https://img.shields.io/badge/price-free-2E7D4F?style=flat-square">
+<a href="LICENSE"><img alt="Apache 2.0 license" src="https://img.shields.io/github/license/antalaga/nar?style=flat-square&color=8E1B33"></a>
+</p>
+
+<p align="center"><a href="https://ozdel.eu/nar/">Website</a> · <a href="#new-in-150">What’s new</a> · <a href="#install">Install</a> · <a href="#your-files-stay-yours">Privacy</a></p>
 
 <p align="center"><img src="docs/images/wheel.png" width="360" alt="The Nar wheel with PDF actions"></p>
+
+## New in 1.5.0
+
+**Read Text, rebuilt.** Point Nar at a screenshot, a receipt, a sign or a scanned page. It reads the words in the right order, keeps forms together, and finds QR codes and barcodes on the way.
+
+<p align="center">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/images/read-text-dark.png">
+<img src="docs/images/read-text-light.png" width="760" alt="Read Text: a receipt with its lines marked on the left, and the text, a barcode, a QR link and an email address on the right">
+</picture>
+</p>
+
+- **Right order.** Columns and side panels are read one after another, each from top to bottom.
+- **Read one part.** Drag over the picture to read only a sign or a label. Hold **⌘** and drag to move a zoomed picture.
+- **AI Read.** When Vision on your Mac cannot read curved lettering, handwriting or a worn sign, your AI model can.
+- **Text and picture, linked.** Point at a paragraph and its lines light up on the picture. Click a line to copy it.
+
+<sub>All changes: [release notes](https://github.com/antalaga/nar/releases/latest).</sub>
 
 ## Converting a file shouldn’t mean giving it away.
 
@@ -121,6 +147,12 @@ Nar does not update itself. It tells you once when a new version exists. To upda
 - **Window arranging does not work.** Turn it on in **Settings › Wheel**, then allow Nar in **System Settings → Privacy & Security → Accessibility**.
 - **Something else.** In **Settings › About**, click **Report an issue**. **Copy Diagnostics** copies the versions and the tool state, never your files or keys.
 </details>
+
+## Plays well with Nar Player
+
+The wheel's **Open** action plays photos, videos and music in [Nar Player](https://github.com/antalaga/narplayer), a free player in the same family. Open one file, and the rest of the folder follows. In full screen, the colours at the picture's edges glow around it.
+
+<p align="center"><a href="https://github.com/antalaga/narplayer"><img src="https://raw.githubusercontent.com/antalaga/narplayer/main/docs/images/ambient.png" width="560" alt="Nar Player in full screen: a sunset photo, with its colours glowing around it"></a></p>
 
 ## Build from source
 
