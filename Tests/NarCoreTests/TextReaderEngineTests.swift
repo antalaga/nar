@@ -62,30 +62,17 @@ final class TextReaderEngineTests:XCTestCase {
         ])
     }
 
-    func testBlocksKeepSizeAndSideOfEachPart() {
-        func big(_ text: String, _ y: CGFloat) -> TextLine {
-            TextLine(text: text, box: .init(x: 0.1, y: y, width: 0.7, height: 0.12))
-        }
+    func testRelatedLinesBecomeOneItem() {
         let blocks = page([
-            big("Ich bin immer", 0.1), big("traurig", 0.23),
-            line("GEORG TRAKL", 0.05, 0.72, 0.18), line("Liebe Gäste!", 0.40, 0.72, 0.12),
-            line("Aufgrund von Renovierungsarbeiten", 0.22, 0.76, 0.52),
-            line("RICO", 0.88, 0.90, 0.05)
+            line("JUST SCIENCE,", 0.4, 0.30), line("NO FICTION.", 0.4, 0.33),
+            line("universität", 0.4, 0.70), line("wien", 0.4, 0.73)
         ]).blocks
-        XCTAssertEqual(blocks.map { $0.lines.map(\.text) }, [
-            ["Ich bin immer", "traurig"], ["GEORG TRAKL"],
-            ["Liebe Gäste!", "Aufgrund von Renovierungsarbeiten"], ["RICO"]
-        ])
-        XCTAssertEqual(blocks.map(\.size), [.title, .body, .body, .body])
-        XCTAssertEqual(blocks.map(\.alignment), [.center, .leading, .center, .trailing])
+        XCTAssertEqual(blocks.map(\.text), ["JUST SCIENCE, NO FICTION.", "universität wien"])
     }
 
-    func testBlocksWithOneLeftMarginStayLeftAligned() {
-        let blocks = page([
-            line("Nar Coffee Roasters", 0.1, 0.1, 0.4), line("Total", 0.1, 0.4, 0.12),
-            line("Order again at example.com", 0.1, 0.7, 0.6)
-        ]).blocks
-        XCTAssertEqual(blocks.map(\.alignment), [.leading, .leading, .leading])
+    func testRepeatedWordsAreSaidOnce() {
+        let twice = page([line("universität", 0.6, 0.2), line("universität", 0.1, 0.7)])
+        XCTAssertEqual(twice.paragraphs.map(\.text), ["universität"])
     }
 
     func testCopyAllTakesEveryPageWithItsCodes() {
@@ -94,6 +81,25 @@ final class TextReaderEngineTests:XCTestCase {
         var report = TextReadReport()
         report.pages = [first, page([line("Two", 0.1, 0.1)])]
         XCTAssertEqual(report.layoutText, "One\n\nQR — 001\n\nTwo")
+    }
+
+    func testPiecesReplaceALineTheyNeverConfirm() {
+        let glued = TextLine(text: "• wien sitat", box: .init(x: 0.6, y: 0.24, width: 0.05, height: 0.03))
+        let top = TextLine(text: "universität", box: .init(x: 0.61, y: 0.245, width: 0.04, height: 0.013))
+        let bottom = TextLine(text: "wien", box: .init(x: 0.61, y: 0.26, width: 0.02, height: 0.012))
+        let result = TextReaderEngine.adding([top, bottom, top, bottom], to: [glued])
+        XCTAssertEqual(Set(result.map(\.text)), ["universität", "wien"])
+    }
+
+    func testOneReadingRestoresALostFirstLetter() {
+        let result = TextReaderEngine.adding([line("THE ROAD", 0.1, 0.1)], to: [line("HE ROAD", 0.1, 0.1)])
+        XCTAssertEqual(result.map(\.text), ["THE ROAD"])
+    }
+
+    func testNonsenseOnTheEdgeIsDropped() {
+        let lines = [line("19IW", 0.0, 0.1), line("Vienna", 0.0, 0.3), line("19IW", 0.4, 0.5)]
+        let kept = TextReaderEngine.withoutEdgeNonsense(lines) { $0 == "Vienna" }
+        XCTAssertEqual(kept.map(\.text), ["Vienna", "19IW"])
     }
 
     func testSmallCutOffTextAtTheEdgeIsSkipped() {

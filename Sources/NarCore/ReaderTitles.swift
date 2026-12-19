@@ -57,6 +57,24 @@ extension TextReaderEngine {
             .max { ($0.value, $1.key) < ($1.value, $0.key) }?.key
     }
 
+    /// Lettering that the edge of the picture cuts, or shows mirrored, reads as no word at all.
+    static func withoutEdgeNonsense(_ lines: [TextLine], isWord: (String) -> Bool) -> [TextLine] {
+        lines.filter { line in
+            let box = line.box
+            guard box.minX < 0.008 || box.minY < 0.008 || box.maxX > 0.992 || box.maxY > 0.992 else { return true }
+            guard line.confidence >= 0.5 else { return false }
+            return line.text.split { !$0.isLetter }.contains { $0.count >= 3 && isWord(String($0)) }
+                || !detectedItems(in: line.text).isEmpty
+        }
+    }
+
+    static func withoutEdgeNonsense(_ lines: [TextLine]) -> [TextLine] {
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(lines.map(\.text).joined(separator: "\n").lowercased())
+        let language = recognizer.dominantLanguage?.rawValue
+        return withoutEdgeNonsense(lines) { isWord($0, language: language) }
+    }
+
     private static func isWord(_ word: String, language: String?) -> Bool {
         let checker = NSSpellChecker.shared
         guard let language, checker.availableLanguages.contains(where: { $0.hasPrefix(language) }) else { return false }

@@ -13,16 +13,27 @@ final class ResumeOnce:@unchecked Sendable {
     }
 }
 
+/// Asks the text to scroll to a paragraph. The count makes a second click on the same line scroll again.
+struct ReaderReveal:Equatable { let paragraph:UUID; let count:Int }
+
 @MainActor final class TextReaderModel:ObservableObject {
-    @Published var report=TextReadReport()
+    @Published var report=TextReadReport() { didSet { updateReading() } }
     @Published var busy=false
     @Published var label=""
     @Published var password=""
     @Published var needsPassword=false
     @Published var error:String?
-    @Published var page=0 { didSet { copiedAll=false } }
+    @Published var page=0 { didSet { copiedAll=false;updateReading() } }
+    /// The paragraphs of the current page, and the paragraph that shows each of its lines.
+    @Published private(set) var paragraphs:[TextBlock]=[]
+    private(set) var paragraphOfLine:[UUID:UUID]=[:]
+    /// The paragraph under the pointer, in the text or on the image. Both sides mark it.
+    @Published var pointed:UUID?
+    @Published var pointedCode:UUID?
+    @Published var reveal:ReaderReveal?
     @Published var copiedAll=false
     @Published var copiedLine:UUID?
+    @Published var copiedBlock:UUID?
     @Published var copiedFinding:UUID?
     /// True while the accurate read runs after the quick one is on screen.
     @Published var refining=false
@@ -68,6 +79,14 @@ final class ResumeOnce:@unchecked Sendable {
             } catch { if !cancel.isCancelled { self.error=error.localizedDescription };busy=false;refining=false }
         }
     }
+    func updateReading() {
+        guard report.pages.indices.contains(page) else { paragraphs=[];paragraphOfLine=[:];return }
+        let reading=report.pages[page].reading
+        paragraphs=reading.paragraphs;paragraphOfLine=reading.paragraphOfLine
+        pointed=nil
+    }
+    /// The paragraph that was copied last, from the text or from a line on the image.
+    var copiedParagraph:UUID? { copiedBlock ?? copiedLine.flatMap { paragraphOfLine[$0] } }
     func present(_ result:TextReadReport,cancel:CancellationToken) {
         guard !cancel.isCancelled else { return }
         report=result
@@ -93,7 +112,13 @@ final class ResumeOnce:@unchecked Sendable {
     func copyLine(_ line:TextLine) {
         guard copy(line.text) else { return }
         copiedLine=line.id
+        if let paragraph=paragraphOfLine[line.id] { reveal=ReaderReveal(paragraph:paragraph,count:(reveal?.count ?? 0)+1) }
         Task { try? await Task.sleep(nanoseconds:1_200_000_000);if copiedLine == line.id { copiedLine=nil } }
+    }
+    func copyBlock(_ block:TextBlock) {
+        guard copy(block.text) else { return }
+        copiedBlock=block.id
+        Task { try? await Task.sleep(nanoseconds:1_200_000_000);if copiedBlock == block.id { copiedBlock=nil } }
     }
     func copyFinding(_ finding:TextFinding) {
         guard copy(finding.value) else { return }
@@ -163,7 +188,7 @@ struct TextReaderView:View {
             VStack(spacing:0) {
                 if pages.count>1 { pageSwitch }
                 if let current {
-                    PageWithLines(page:current,copiedLine:model.copiedLine,copyCode:model.copyFinding,zoom:$model.zoom) { model.copyLine($0) }
+                    PageWithLines(page:current,paragraphOfLine:model.paragraphOfLine,pointed:$model.pointed,pointedCode:$model.pointedCode,copiedLine:model.copiedLine,copiedBlock:model.copiedBlock,copyCode:model.copyFinding,zoom:$model.zoom) { model.copyLine($0) }
                         .overlay(alignment:.bottomTrailing) {
                             ZoomControl(zoom:$model.zoom).padding(.vertical,2).background(.regularMaterial,in:Capsule()).environment(\.colorScheme,.dark).padding(12)
                         }
@@ -189,7 +214,7 @@ struct TextReaderView:View {
         VStack(alignment: .leading, spacing: 14) {
             Group {
                 if let current, !current.lines.isEmpty {
-                    ReaderImageLayout(page: current, copiedLine: model.copiedLine, copy: model.copyLine)
+                    ReaderList(blocks: model.paragraphs, copied: model.copiedParagraph, pointed: $model.pointed, reveal: model.reveal, copy: model.copyBlock)
                 } else {
                     LText(model.report.codes.isEmpty ? "No words found.":"No words found. Codes are listed below.").font(.system(size:12)).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -227,18 +252,24 @@ struct TextReaderView:View {
             if let url=finding.url, finding.kind != .code || ["http","https","mailto","tel"].contains(url.scheme?.lowercased() ?? "") { Button { NSWorkspace.shared.open(url) } label:{ LText("Open") }.buttonStyle(NarButtonStyle(.quiet,compact:true)) }
             Button { model.copyFinding(finding) } label:{ Image(systemName:model.copiedFinding == finding.id ? "checkmark":"doc.on.doc") }.buttonStyle(NarButtonStyle(.secondary,compact:true)).help(L10n.text("Copy")).accessibilityLabel(L10n.text("Copy"))
         }.padding(.horizontal,10).padding(.vertical,8).narCard(radius:10)
+            .overlay(RoundedRectangle(cornerRadius:10).strokeBorder(Color.nar.opacity(model.pointedCode == finding.id ? 0.8:0),lineWidth:1.5))
+            .onHover { inside in if finding.box != nil { model.pointedCode=inside ? finding.id:(model.pointedCode == finding.id ? nil:model.pointedCode) } }
     }
 }
 
-/// The page with a soft box over each line Nar read. A click copies that line.
+/// The page with a soft box over each line Nar read. A click copies that line and shows its paragraph
+/// in the text. The lines of the paragraph under the pointer, here or in the text, are marked together.
 /// Zoom with the buttons or a pinch, then scroll.
 private struct PageWithLines:View {
     let page:TextPage
+    let paragraphOfLine:[UUID:UUID]
+    @Binding var pointed:UUID?
+    @Binding var pointedCode:UUID?
     let copiedLine:UUID?
+    let copiedBlock:UUID?
     let copyCode:(TextFinding)->Void
     @Binding var zoom:CGFloat
     let onCopy:(TextLine)->Void
-    @State private var hovered:UUID?
     @State private var pinchStart:CGFloat?
     var body:some View {
         GeometryReader { geo in
@@ -250,22 +281,30 @@ private struct PageWithLines:View {
                     Image(decorative:page.image,scale:1).resizable().interpolation(.high).frame(width:size.width,height:size.height)
                     ForEach(page.lines) { line in
                         let r=CGRect(x:line.box.minX*size.width,y:line.box.minY*size.height,width:line.box.width*size.width,height:line.box.height*size.height).insetBy(dx:-3,dy:-2)
-                        let active=hovered == line.id || copiedLine == line.id
-                        RoundedRectangle(cornerRadius:3).fill(Color.nar.opacity(copiedLine == line.id ? 0.4:active ? 0.22:0.06))
-                            .overlay(RoundedRectangle(cornerRadius:3).strokeBorder(Color.nar.opacity(active ? 0.9:0.22),lineWidth:1))
+                        let paragraph=paragraphOfLine[line.id]
+                        let copied=copiedLine == line.id || copiedBlock != nil && paragraph == copiedBlock
+                        let active=paragraph != nil && pointed == paragraph
+                        RoundedRectangle(cornerRadius:3).fill(Color.nar.opacity(copied ? 0.4:active ? 0.22:0.06))
+                            .overlay(RoundedRectangle(cornerRadius:3).strokeBorder(Color.nar.opacity(active || copied ? 0.9:0.22),lineWidth:1))
                             .frame(width:r.width,height:r.height).offset(x:r.minX,y:r.minY)
-                            .onHover { hovered=$0 ? line.id:(hovered == line.id ? nil:hovered) }
+                            .onHover { inside in
+                                guard let paragraph else { return }
+                                pointed=inside ? paragraph:(pointed == paragraph ? nil:pointed)
+                            }
                             .onTapGesture { onCopy(line) }
                             .help(line.text)
                             .accessibilityElement().accessibilityLabel(line.text).accessibilityAddTraits(.isButton).accessibilityHint(L10n.text("Copies this line"))
                     }
                     ForEach(page.codes) { code in
                         if let box = code.box {
+                            let active = pointedCode == code.id
                             RoundedRectangle(cornerRadius: 4)
-                                .strokeBorder(Color.nar, lineWidth: 2)
+                                .fill(Color.nar.opacity(active ? 0.18 : 0))
+                                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.nar, lineWidth: active ? 3 : 2))
                                 .frame(width: box.width * size.width, height: box.height * size.height)
                                 .contentShape(Rectangle())
                                 .onTapGesture { copyCode(code) }
+                                .onHover { inside in pointedCode = inside ? code.id : (pointedCode == code.id ? nil : pointedCode) }
                                 .help(code.value)
                                 .accessibilityLabel("Copy " + (code.detail ?? "barcode"))
                                 .accessibilityAddTraits(.isButton)
@@ -285,54 +324,68 @@ private struct PageWithLines:View {
     }
 }
 
-/// The words in the order and on the side they have on the image, at sizes that are easy to read.
-struct ReaderImageLayout: View {
-    let page: TextPage
-    let copiedLine: UUID?
-    let copy: (TextLine) -> Void
-
-    @State private var hovered: UUID?
+/// The text as the image shows it: titles and headings larger, a paragraph for each block of lines,
+/// and the rows of a form with the label on the left and the value on the right.
+/// A click copies a paragraph. The pointer marks its lines on the image.
+struct ReaderList: View {
+    let blocks: [TextBlock]
+    let copied: UUID?
+    @Binding var pointed: UUID?
+    let reveal: ReaderReveal?
+    let copy: (TextBlock) -> Void
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 18) {
-                ForEach(page.blocks) { block in
-                    VStack(alignment: side(block).0, spacing: 3) {
-                        ForEach(block.lines) { line in
-                            Button { copy(line) } label: {
-                                Text(verbatim: line.text)
-                                    .font(font(block.size))
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .padding(.horizontal, 6).padding(.vertical, 2)
-                                    .background(Color.nar.opacity(copiedLine == line.id ? 0.28 : hovered == line.id ? 0.1 : 0),
-                                                in: RoundedRectangle(cornerRadius: 6))
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .onHover { inside in hovered = inside ? line.id : (hovered == line.id ? nil : hovered) }
-                            .help("Copy " + line.text)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(blocks.enumerated()), id: \.element.id) { index, block in
+                        Button { copy(block) } label: {
+                            content(block)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 10).padding(.vertical, block.isRow ? 4 : 6)
+                                .background(Color.nar.opacity(copied == block.id ? 0.28 : pointed == block.id ? 0.12 : 0),
+                                            in: RoundedRectangle(cornerRadius: 8))
+                                .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .padding(.top, index > 0 && block.size != .body ? 10 : 0)
+                        .padding(.top, index > 0 && block.isRow && !blocks[index - 1].isRow ? 6 : 0)
+                        .onHover { inside in pointed = inside ? block.id : (pointed == block.id ? nil : pointed) }
+                        .help(L10n.text("Click to copy"))
+                        .id(block.id)
                     }
-                    .multilineTextAlignment(side(block).2)
-                    .frame(maxWidth: .infinity, alignment: side(block).1)
-                }
-            }.padding(20)
+                }.padding(12)
+            }
+            .onChange(of: reveal) { reveal in
+                guard let reveal else { return }
+                withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(reveal.paragraph, anchor: .center) }
+            }
         }
     }
 
-    private func side(_ block: TextBlock) -> (HorizontalAlignment, Alignment, TextAlignment) {
-        switch block.alignment {
-        case .leading: return (.leading, .leading, .leading)
-        case .center: return (.center, .center, .center)
-        case .trailing: return (.trailing, .trailing, .trailing)
+    @ViewBuilder private func content(_ block: TextBlock) -> some View {
+        if block.isRow {
+            let cells = block.cells
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                ForEach(cells.indices, id: \.self) { index in
+                    if index > 0 { Spacer(minLength: 16) }
+                    Text(verbatim: cells[index]).font(font(block.size))
+                        .foregroundStyle(index > 0 ? Color.secondary : Color.primary)
+                        .multilineTextAlignment(index > 0 ? .trailing : .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        } else {
+            Text(verbatim: block.text).font(font(block.size)).lineSpacing(block.size == .body ? 4 : 2)
+                .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private func font(_ size: TextBlock.Size) -> Font {
         switch size {
-        case .title: return .system(size: 22, weight: .semibold)
-        case .heading: return .system(size: 17, weight: .semibold)
-        case .body: return .system(size: 14)
+        case .title: return .system(size: 22, weight: .bold)
+        case .heading: return .system(size: 18, weight: .semibold)
+        case .body: return .system(size: 15)
         }
     }
 }

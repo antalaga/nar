@@ -13,14 +13,36 @@ public struct TextLine:Sendable,Identifiable,Equatable {
     var confidence: Float = 1
 }
 
-/// Lines that belong together on the page, such as a headline or a notice.
+/// Lines that belong together on the page, such as a headline, a paragraph or a row of a form.
 public struct TextBlock: Sendable, Identifiable {
     public enum Size: Sendable { case title, heading, body }
-    public enum Alignment: Sendable { case leading, center, trailing }
     public var lines: [TextLine]
+    /// How large the text is compared with most of the page.
     public var size = Size.body
-    public var alignment = Alignment.leading
+    /// A row of a form or table, such as a label and its value. Its lines are cells.
+    public var isRow = false
     public var id: UUID { lines[0].id }
+    /// The lines as running text; a word broken at the end of a line joins without its hyphen.
+    /// The cells of a row are separated by a tab, so that they paste into columns.
+    public var text: String {
+        if isRow { return cells.joined(separator: "\t") }
+        return lines.dropFirst().reduce(lines[0].text) { result, line in
+            result.hasSuffix("-") && line.text.first?.isLowercase == true
+                ? String(result.dropLast()) + line.text : result + " " + line.text
+        }
+    }
+    /// The parts of a row, left to right. Parts that Vision read apart, close together, are one cell.
+    public var cells: [String] {
+        var result: [(text: String, end: CGFloat, height: CGFloat)] = []
+        for line in lines.sorted(by: { $0.box.minX < $1.box.minX }) {
+            if let last = result.last, line.box.minX - last.end < min(last.height, line.box.height) {
+                result[result.count - 1] = (last.text + " " + line.text, line.box.maxX, line.box.height)
+            } else {
+                result.append((line.text, line.box.maxX, line.box.height))
+            }
+        }
+        return result.map(\.text)
+    }
 }
 
 /// Something in the text or a code that the person can act on.
@@ -88,35 +110,30 @@ public struct TextPage:Sendable,Identifiable {
         return result.joined(separator: "\n")
     }
 
-    /// Blocks in reading order, with the size and side each one has on the page.
+    /// The blocks to read. Words that the picture shows twice are said once.
+    public var paragraphs: [TextBlock] { reading.paragraphs }
+
+    /// Related lines in reading order: columns and side panels one after another, a form row by row.
     public var blocks: [TextBlock] {
-        var groups: [[TextLine]] = []
-        for line in rows.flatMap({ $0 }) {
-            if let index = groups.lastIndex(where: { group in
-                guard let last = group.last else { return false }
-                let shared = min(last.box.maxX, line.box.maxX) - max(last.box.minX, line.box.minX)
-                return shared > min(last.box.width, line.box.width) * 0.5
-                    && line.box.midY - last.box.midY > min(last.box.height, line.box.height) * 0.5
-                    && !separates(last, line)
-            }) { groups[index].append(line) }
-            else { groups.append([line]) }
+        ReaderLayout(lines: lines, aspect: CGFloat(image.width) / CGFloat(max(1, image.height))).blocks
+    }
+
+    /// The paragraphs to read, and the paragraph that shows each line.
+    /// A line of a repeated paragraph points to the one that is shown.
+    public var reading: (paragraphs: [TextBlock], paragraphOfLine: [UUID: UUID]) {
+        var shown: [String: UUID] = [:]
+        var paragraphs: [TextBlock] = []
+        var owner: [UUID: UUID] = [:]
+        for block in blocks {
+            let key = block.text.lowercased()
+            let id = shown[key] ?? block.id
+            if shown[key] == nil {
+                shown[key] = id
+                paragraphs.append(block)
+            }
+            for line in block.lines { owner[line.id] = id }
         }
-        let heights = lines.map(\.box.height).sorted()
-        guard !heights.isEmpty else { return [] }
-        let small = max(heights[heights.count / 4], 0.001)
-        let left = lines.map(\.box.minX).min() ?? 0
-        let width = max((lines.map(\.box.maxX).max() ?? 1) - left, 0.001)
-        let boxes = groups.map { group in group.dropFirst().reduce(group[0].box) { $0.union($1.box) } }
-        return zip(groups, boxes).map { group, box in
-            var block = TextBlock(lines: group)
-            let ratio = group.map(\.box.height).reduce(0, +) / CGFloat(group.count) / small
-            block.size = ratio >= 2.2 ? .title : ratio >= 1.25 ? .heading : .body
-            let middle = (box.midX - left) / width
-            // A left margin shared with a part of another length is left-aligned text, wherever it sits.
-            let sharesMargin = boxes.contains { abs($0.minX - box.minX) < 0.02 && abs($0.midX - box.midX) > 0.03 }
-            block.alignment = sharesMargin || middle < 0.38 ? .leading : middle > 0.62 ? .trailing : .center
-            return block
-        }
+        return (paragraphs, owner)
     }
 
     private func separates(_ previous: TextLine, _ current: TextLine) -> Bool {
@@ -189,10 +206,17 @@ public struct TextReadReport:Sendable {
         }
     }
 
-    /// What Read Text shows, for every page: the blocks in reading order, then the page's codes.
+    /// What Read Text shows, for every page: a paragraph for each block, then the page's codes.
     public var layoutText: String {
         pages.indices.map { index in
-            let words = pages[index].blocks.map { $0.lines.map(\.text).joined(separator: "\n") }.joined(separator: "\n\n")
+            // Rows of a form follow each other line by line; other parts have an empty line between them.
+            var words = ""
+            var previous: TextBlock?
+            for block in pages[index].paragraphs {
+                if let previous { words += previous.isRow && block.isRow ? "\n" : "\n\n" }
+                words += block.text
+                previous = block
+            }
             return export(words, page: index)
         }.filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
@@ -274,9 +298,13 @@ public enum TextReaderEngine {
         }
         try token.check()
         if lines.isEmpty, findings.isEmpty, let failure = failures.first { throw failure }
+        if accurate { lines = try enlargedSmallImage(flat, known: lines, token: token) }
+        if accurate { lines = try smallText(flat, known: lines, token: token) }
+        if accurate { lines = withoutEdgeNonsense(lines) }
         // A stray dot or arrow is not text.
         lines = withoutCutScraps(lines).filter { $0.text.contains { $0.isLetter || $0.isNumber } }
         if accurate { lines = try completeTitles(lines, in: flat, token: token) }
+        lines = outsideCodes(lines, findings)
         lines.sort { $0.box.midY < $1.box.midY }
         var seen = Set<String>()
         findings += detectedItems(in: lines.map(\.text).joined(separator: "\n")).filter {
@@ -286,6 +314,32 @@ public enum TextReaderEngine {
     }
 
     static let context = CIContext(options: [.cacheIntermediates: false])
+
+    /// A small picture, such as a screenshot on a normal display, has letters only a few pixels high.
+    /// Vision reads them much better twice as large: "Yesterday" for "resterosy".
+    static func enlargedSmallImage(_ image: CGImage, known: [TextLine], token: CancellationToken) throws -> [TextLine] {
+        guard max(image.width, image.height) < 1500 else { return known }
+        try token.check()
+        let scaled = CIImage(cgImage: image).applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: 2.0])
+        guard let large = context.createCGImage(scaled, from: scaled.extent),
+              let lines = try? recognize(large, accurate: true), !lines.isEmpty else { return known }
+        // The enlarged read is the better one; the first read only adds lines that it missed.
+        return lines + known.filter { old in
+            old.confidence >= 0.5 && !lines.contains { line in
+                let shared = line.box.intersection(old.box)
+                return !shared.isNull && shared.width * shared.height > min(line.box.width * line.box.height, old.box.width * old.box.height) * 0.3
+            }
+        }
+    }
+
+    /// Vision reads the pattern of a QR code as letters. A line inside a square code is not text.
+    static func outsideCodes(_ lines: [TextLine], _ findings: [TextFinding]) -> [TextLine] {
+        let squares = findings.compactMap { finding -> CGRect? in
+            guard finding.kind == .code, ["QR", "Aztec", "Data Matrix"].contains(finding.detail ?? "") else { return nil }
+            return finding.box
+        }
+        return lines.filter { line in !squares.contains { $0.contains(CGPoint(x: line.box.midX, y: line.box.midY)) } }
+    }
 
     private static func inverted(_ image: CGImage) -> CGImage? {
         let processed = CIImage(cgImage: image)
@@ -297,7 +351,7 @@ public enum TextReaderEngine {
         return context.createCGImage(processed, from: processed.extent)
     }
 
-    private static func recognize(_ image: CGImage, accurate: Bool) throws -> [TextLine] {
+    static func recognize(_ image: CGImage, accurate: Bool) throws -> [TextLine] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = accurate ? .accurate : .fast
         request.usesLanguageCorrection = true
