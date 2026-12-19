@@ -35,9 +35,7 @@ Click a slice. Scroll for the next menu. Press Esc to cancel. You can change the
 
 ## While Nar works
 
-Use the wheel again to queue another conversion. Open **Activity** from the progress card or Settings to reorder waiting jobs, cancel one, retry unfinished files, or find a result. Closing the progress card with the red button stops the running job and clears the queue. Finished files stay saved.
-
-Activity keeps the last 30 jobs in memory until you quit. **Undo** restores replaced originals while they are still in the Trash and the results are unchanged. Clearing history removes these shortcuts and leaves your files alone.
+Use the wheel again to queue another conversion. It starts when the current one finishes. Closing the progress card with the red button stops the running job and clears the queue. Finished files stay saved. **Undo** on the success card restores replaced originals while they are still in the Trash.
 
 Save a combination of quality, size, naming and layout settings under **Settings › Formats › Presets**. Choose **Use for a format** to apply a preset automatically to a particular output format. Picking a preset leaves your choice about keeping originals alone. In **Compress**, press **Hold to compare** on a single photo to check the original against the preview.
 
@@ -47,6 +45,7 @@ AI is built in, and it stays off until you connect it.
 
 - **Chat About This.** Ask a file what it says. Nar reads it and answers. It can suggest the next step, such as a new name or a conversion. Nothing happens until you click.
 - **Text actions.** Drag a sentence to **Translate**, **Explain Simpler**, **Correct** or **Summarize**. The result opens in a small window.
+- **AI Read.** In **Read Text**, the AI model reads the picture, or the part you marked, when Vision on your Mac cannot: curved lettering, handwriting, worn signs.
 
 Connect a service in **Settings › AI**: OpenRouter, OpenAI, Anthropic, Google Gemini, Ollama, LM Studio or your own. With Ollama or LM Studio, it runs on your Mac.
 
@@ -54,7 +53,7 @@ Connect a service in **Settings › AI**: OpenRouter, OpenAI, Anthropic, Google 
 
 - **Conversion and editing run on your Mac.** Nothing is uploaded.
 - **You can take it back.** A converted photo, video or song replaces the original, and the original goes to the Trash. **Undo** brings it back. A converted document is saved next to the original.
-- **AI is optional.** Chat sends the text and pictures Nar read from the chosen files, and text actions send only the selected text, to the service you chose. Your key stays on your Mac.
+- **AI is optional.** Chat sends the text and pictures Nar read from the chosen files, AI Read sends the picture you read, and text actions send only the selected text, to the service you chose. Your key stays on your Mac.
 - **No account, no analytics.** Once a day Nar asks GitHub if a new version exists. It sends no file data. Turn this off in **Settings › General › Updates**.
 
 ## Install
