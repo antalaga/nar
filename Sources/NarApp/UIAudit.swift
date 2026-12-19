@@ -6,7 +6,9 @@ import NarCore
 struct UIAuditOptions {
     static let scenes=["download","settings.general","settings.wheel","settings.formats","settings.tools","settings.ai","settings.about","chat.setup","chat.conversation","wheel.pdf-multiple","editor.crop-image","editor.annotate-image","editor.frame-image"]
     var output:URL
-    static let supportedScenes=scenes+["pdf.password","jobs.queue"]+photoScenes+videoScenes+["editor.audio","setup.tools","wheel.windows"]
+    static let supportedScenes=scenes+["pdf.password","jobs.queue"]+photoScenes+videoScenes+["editor.audio","setup.tools","wheel.windows"]+wheelScenes
+    /// The three wheels for one photo, each with one slice lit, for the README.
+    static let wheelScenes=["wheel.convert","wheel.tools","wheel.actions"]
     /// Review scenes for the photo tools; run them with --scenes.
     static let photoScenes=["editor.collage","editor.edit-image","editor.redact-image","editor.compress-image","editor.metadata-image","reader.text"]
     /// Review scenes for the video tools. They need ffmpeg to make the sample video.
@@ -141,7 +143,7 @@ struct UIAuditError:LocalizedError { let message:String;init(_ message:String){s
             window?.contentView=nil;window?.close();window=nil
             let suite="Nar.UIAudit."+UUID().uuidString;suites.insert(suite)
             guard let defaults=UserDefaults(suiteName:suite) else{throw UIAuditError("Isolated audit preferences could not be created")}
-            var arguments=originalArguments;arguments["appLanguage"]=language;arguments["appAppearance"]=appearance;arguments["reduceAnimations"]=true;arguments["soundsAndHapticsEnabled"]=false;arguments["wheelSound"]=false;arguments["wheelHaptics"]=false;arguments["sound"]=false;arguments["reveal"]=false
+            var arguments=originalArguments;arguments["appLanguage"]=language;arguments["appAppearance"]=appearance;arguments["reduceAnimations"]=true;arguments["soundsAndHapticsEnabled"]=false;arguments["wheelSound"]=false;arguments["wheelHaptics"]=false;arguments["sound"]=false;arguments["reveal"]=false;arguments[NarAccent.key]=NarAccent.presets[0].hex
             UserDefaults.standard.setVolatileDomain(arguments,forName:UserDefaults.argumentDomain)
             // Each UserDefaults instance caches its own volatile search domains.
             // Set both stores so NSArgumentDomain cannot mask this cell's suite.
@@ -229,6 +231,23 @@ struct UIAuditError:LocalizedError { let message:String;init(_ message:String){s
             view=AnyView(ToolEditor(state:state,tool:.editAudio));size=NSSize(width:1000,height:700)
         case "reader.text":
             view=AnyView(TextReaderView(inputs:[fixtures["text-image"] ?? image],onSuccess:{ _ in }));size=NSSize(width:980,height:660)
+        case "wheel.convert","wheel.tools","wheel.actions":
+            let wheel=WheelView(frame:NSRect(x:0,y:0,width:320,height:320));let inputs=[image]
+            wheel.inputs=inputs
+            switch scene {
+            case "wheel.convert":
+                wheel.mode = .convert;wheel.items=FeatureCatalog.formats(for:inputs).map{WheelItem(title:$0.uppercased(),operation:.convert($0))}
+            case "wheel.tools":
+                wheel.mode = .tools;wheel.items=WheelMenus.tools(for:inputs).map{WheelItem(title:FeatureCatalog.toolNames[$0] ?? $0.title,symbol:FeatureCatalog.toolSymbols[$0],operation:.tool($0))}
+            default:
+                wheel.mode = .actions;wheel.items=FileAction.allCases.filter { $0 != .open && $0 != .chat && $0 != .info }.map{WheelItem(title:$0.title,symbol:$0.symbol,action:$0)}
+            }
+            wheel.selected=0
+            let host=NSWindow(contentRect:NSRect(x:0,y:0,width:320,height:320),styleMask:[.titled,.closable],backing:.buffered,defer:false);host.isReleasedWhenClosed=false;host.title="Nar UI Audit · "+scene;host.contentView=wheel;host.center();host.makeKeyAndOrderFront(nil);window=host;NSApp.activate(ignoringOtherApps:true)
+            wheel.updateAccessibility()
+            try await settle(recorder:nil)
+            try save(scene:scene,appearance:appearance,language:language,view:wheel,recorder:nil,issues:wheel.items.enumerated().flatMap{index,item in wheel.labelAuditIssues(index,title:item.title)})
+            return
         case "wheel.pdf-multiple","wheel.windows":
             let wheel=WheelView(frame:NSRect(x:0,y:0,width:320,height:320));let inputs=[fixtures["pdf1"]!,fixtures["pdf2"]!]
             wheel.mode = .tools;wheel.inputs=inputs
