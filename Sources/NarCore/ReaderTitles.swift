@@ -75,7 +75,7 @@ extension TextReaderEngine {
         return withoutEdgeNonsense(lines) { isWord($0, language: language) }
     }
 
-    private static func isWord(_ word: String, language: String?) -> Bool {
+    static func isWord(_ word: String, language: String?) -> Bool {
         let checker = NSSpellChecker.shared
         guard let language, checker.availableLanguages.contains(where: { $0.hasPrefix(language) }) else { return false }
         // All capitals are skipped by the checker, so ask about the capitalized word.

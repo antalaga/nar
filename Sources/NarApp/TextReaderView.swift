@@ -23,7 +23,13 @@ struct ReaderReveal:Equatable { let paragraph:UUID; let count:Int }
     @Published var password=""
     @Published var needsPassword=false
     @Published var error:String?
-    @Published var page=0 { didSet { copiedAll=false;updateReading() } }
+    @Published var page=0 { didSet { copiedAll=false;clearArea() } }
+    /// The part of the page that the person marked, normalized with (0,0) at the top left.
+    @Published private(set) var area:CGRect?
+    /// What Nar read in that part, once it is ready.
+    @Published private(set) var areaPage:TextPage?
+    @Published private(set) var readingArea=false
+    private var areaToken=CancellationToken()
     /// The paragraphs of the current page, and the paragraph that shows each of its lines.
     @Published private(set) var paragraphs:[TextBlock]=[]
     private(set) var paragraphOfLine:[UUID:UUID]=[:]
@@ -47,7 +53,7 @@ struct ReaderReveal:Equatable { let paragraph:UUID; let count:Int }
     /// after Nar is updated) does the quick result show meanwhile, to be replaced when the accurate one is ready.
     func read() {
         guard !busy, !refining else { return }
-        busy=true;refining=false;error=nil;needsPassword=false;copiedAll=false;page=0;token=CancellationToken()
+        busy=true;refining=false;error=nil;needsPassword=false;copiedAll=false;page=0;clearArea();token=CancellationToken()
         let source=inputs,password=password.isEmpty ? nil:password,cancel=token,model=self
         let accurate=Task.detached(priority:.userInitiated) {
             try TextReaderEngine.read(source,password:password,accurate:true,token:cancel) { _,message in Task { @MainActor in model.label=message } }
@@ -79,9 +85,11 @@ struct ReaderReveal:Equatable { let paragraph:UUID; let count:Int }
             } catch { if !cancel.isCancelled { self.error=error.localizedDescription };busy=false;refining=false }
         }
     }
+    /// The page whose words show: the marked part when there is one, else the whole page.
+    var shownPage:TextPage? { area != nil ? areaPage:(report.pages.indices.contains(page) ? report.pages[page]:nil) }
     func updateReading() {
-        guard report.pages.indices.contains(page) else { paragraphs=[];paragraphOfLine=[:];return }
-        let reading=report.pages[page].reading
+        guard let shown=shownPage else { paragraphs=[];paragraphOfLine=[:];pointed=nil;return }
+        let reading=shown.reading
         paragraphs=reading.paragraphs;paragraphOfLine=reading.paragraphOfLine
         pointed=nil
     }
@@ -100,8 +108,38 @@ struct ReaderReveal:Equatable { let paragraph:UUID; let count:Int }
             Task { try? await Task.sleep(nanoseconds:UInt64(seconds*1_000_000_000));once.resume(nil) }
         }
     }
+    /// Reads only the marked part of the current page. A new mark replaces the one before.
+    func readArea(_ rect:CGRect) {
+        guard report.pages.indices.contains(page), !busy else { return }
+        areaToken.cancel()
+        let token=CancellationToken(),current=report.pages[page]
+        areaToken=token;area=rect;areaPage=nil;readingArea=true;copiedAll=false;error=nil;updateReading()
+        Task {
+            do {
+                let result=try await Task.detached(priority:.userInitiated) { try TextReaderEngine.readArea(rect,of:current,token:token) }.value
+                guard areaToken === token else { return }
+                areaPage=result;readingArea=false;updateReading()
+            } catch {
+                guard areaToken === token else { return }
+                readingArea=false
+                if !token.isCancelled { self.error=error.localizedDescription }
+            }
+        }
+    }
+    /// Back to the words of the whole page.
+    func clearArea() {
+        areaToken.cancel()
+        area=nil;areaPage=nil;readingArea=false;copiedAll=false;updateReading()
+    }
+    /// What Copy All copies: the marked part, or every page.
+    var copyText:String {
+        guard area != nil else { return report.layoutText }
+        guard let areaPage else { return "" }
+        var part=TextReadReport();part.pages=[areaPage]
+        return part.layoutText
+    }
     func copyAll() {
-        guard copy(report.layoutText) else { error="Could not copy the text.";return }
+        guard copy(copyText) else { error="Could not copy the text.";return }
         copiedAll=true
         onSuccess(SuccessNotice(title:"Text copied.",detail:"Ready to paste."))
     }
@@ -188,7 +226,14 @@ struct TextReaderView:View {
             VStack(spacing:0) {
                 if pages.count>1 { pageSwitch }
                 if let current {
-                    PageWithLines(page:current,paragraphOfLine:model.paragraphOfLine,pointed:$model.pointed,pointedCode:$model.pointedCode,copiedLine:model.copiedLine,copiedBlock:model.copiedBlock,copyCode:model.copyFinding,zoom:$model.zoom) { model.copyLine($0) }
+                    PageWithLines(page:model.areaPage ?? current,paragraphOfLine:model.paragraphOfLine,pointed:$model.pointed,pointedCode:$model.pointedCode,copiedLine:model.copiedLine,copiedBlock:model.copiedBlock,area:model.area,readingArea:model.readingArea,onArea:model.readArea,copyCode:model.copyFinding,zoom:$model.zoom) { model.copyLine($0) }
+                        .overlay(alignment:.bottomLeading) {
+                            if model.area == nil {
+                                Label(L10n.text("Drag over the image to read one part"),systemImage:"viewfinder").font(.system(size:11,weight:.medium))
+                                    .padding(.horizontal,10).padding(.vertical,6).background(.regularMaterial,in:Capsule()).environment(\.colorScheme,.dark).padding(12)
+                                    .allowsHitTesting(false)
+                            }
+                        }
                         .overlay(alignment:.bottomTrailing) {
                             ZoomControl(zoom:$model.zoom).padding(.vertical,2).background(.regularMaterial,in:Capsule()).environment(\.colorScheme,.dark).padding(12)
                         }
@@ -212,9 +257,24 @@ struct TextReaderView:View {
     /// The words as one reading sheet, any codes and links below it, and one button to copy everything.
     var readingPanel: some View {
         VStack(alignment: .leading, spacing: 14) {
+            if model.area != nil {
+                HStack(spacing: 8) {
+                    Image(systemName: "viewfinder").foregroundStyle(Color.nar)
+                    LText("Selected part").font(.system(size: 13, weight: .semibold))
+                    Spacer()
+                    Button { model.clearArea() } label: { LText("Read All") }.buttonStyle(NarButtonStyle(.secondary, compact: true))
+                }
+            }
             Group {
-                if let current, !current.lines.isEmpty {
+                if model.readingArea {
+                    VStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        LText("Reading the selected part…").font(.system(size: 12)).foregroundStyle(.secondary)
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let shown = model.shownPage, !shown.lines.isEmpty {
                     ReaderList(blocks: model.paragraphs, copied: model.copiedParagraph, pointed: $model.pointed, reveal: model.reveal, copy: model.copyBlock)
+                } else if model.area != nil {
+                    LText("No words in this part. Drag over another part, or read all.").font(.system(size:12)).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(20).frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     LText(model.report.codes.isEmpty ? "No words found.":"No words found. Codes are listed below.").font(.system(size:12)).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -223,10 +283,11 @@ struct TextReaderView:View {
             .background(NarPalette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .shadow(color: .black.opacity(0.07), radius: 10, y: 3)
             .overlay(alignment: .topTrailing) {
-                if model.refining { ProgressView().controlSize(.mini).padding(12).help(L10n.text("Improving…")) }
+                if model.refining && model.area == nil { ProgressView().controlSize(.mini).padding(12).help(L10n.text("Improving…")) }
             }
             .uiAuditProbe("reader.words")
-            let findings = model.report.codes + model.report.findings.filter { $0.kind != .code }
+            let findings = model.area != nil ? (model.areaPage?.findings ?? [])
+                : model.report.codes + model.report.findings.filter { $0.kind != .code }
             if !findings.isEmpty {
                 ScrollView { VStack(spacing:6) { ForEach(findings) { finding in findingRow(finding) } } }.frame(maxHeight:176).fixedSize(horizontal:false,vertical:true).uiAuditProbe("reader.findings")
             }
@@ -237,7 +298,7 @@ struct TextReaderView:View {
                     .font(.system(size: 14, weight: .semibold)).frame(maxWidth: .infinity).padding(.vertical, 4)
             }
             .buttonStyle(NarButtonStyle(.primary)).keyboardShortcut("c", modifiers: [.command, .shift])
-            .disabled(model.report.layoutText.isEmpty)
+            .disabled(model.copyText.isEmpty)
         }
     }
     func findingRow(_ finding:TextFinding)->some View {
@@ -258,7 +319,7 @@ struct TextReaderView:View {
 }
 
 /// The page with a soft box over each line Nar read. A click copies that line and shows its paragraph
-/// in the text. The lines of the paragraph under the pointer, here or in the text, are marked together.
+/// in the text. A drag marks a part of the page, and Nar reads only that part. The lines of the paragraph under the pointer, here or in the text, are marked together.
 /// Zoom with the buttons or a pinch, then scroll.
 private struct PageWithLines:View {
     let page:TextPage
@@ -267,10 +328,21 @@ private struct PageWithLines:View {
     @Binding var pointedCode:UUID?
     let copiedLine:UUID?
     let copiedBlock:UUID?
+    /// The marked part, its read in progress, and what to do with a new mark.
+    let area:CGRect?
+    let readingArea:Bool
+    let onArea:(CGRect)->Void
     let copyCode:(TextFinding)->Void
     @Binding var zoom:CGFloat
     let onCopy:(TextLine)->Void
     @State private var pinchStart:CGFloat?
+    /// The corners of a mark while the person drags it, normalized.
+    @State private var dragStart:CGPoint?
+    @State private var dragEnd:CGPoint?
+    private var dragRect:CGRect? {
+        guard let dragStart,let dragEnd else { return nil }
+        return CGRect(x:min(dragStart.x,dragEnd.x),y:min(dragStart.y,dragEnd.y),width:abs(dragEnd.x-dragStart.x),height:abs(dragEnd.y-dragStart.y))
+    }
     var body:some View {
         GeometryReader { geo in
             let w=CGFloat(page.image.width),h=CGFloat(page.image.height)
@@ -311,7 +383,29 @@ private struct PageWithLines:View {
                                 .offset(x: box.minX * size.width, y: box.minY * size.height)
                         }
                     }
+                    if let mark=dragRect ?? area {
+                        let frame=CGRect(x:mark.minX*size.width,y:mark.minY*size.height,width:mark.width*size.width,height:mark.height*size.height)
+                        // The rest of the page dims, so the marked part stands out.
+                        Path { path in path.addRect(CGRect(origin:.zero,size:size));path.addRect(frame) }
+                            .fill(Color.black.opacity(dragRect == nil ? 0.38:0.2),style:FillStyle(eoFill:true))
+                            .allowsHitTesting(false)
+                        RoundedRectangle(cornerRadius:3).strokeBorder(Color.nar,style:StrokeStyle(lineWidth:2,dash:dragRect == nil ? []:[6,4]))
+                            .frame(width:frame.width,height:frame.height).offset(x:frame.minX,y:frame.minY)
+                            .allowsHitTesting(false)
+                        if readingArea && dragRect == nil {
+                            ProgressView().controlSize(.small).padding(8).background(.regularMaterial,in:Circle())
+                                .position(x:frame.midX,y:frame.midY).allowsHitTesting(false)
+                        }
+                    }
                 }.frame(width:size.width,height:size.height)
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(DragGesture(minimumDistance:6).onChanged { value in
+                        dragStart=normalized(value.startLocation,in:size);dragEnd=normalized(value.location,in:size)
+                    }.onEnded { _ in
+                        let mark=dragRect
+                        dragStart=nil;dragEnd=nil
+                        if let mark,mark.width*size.width >= 12,mark.height*size.height >= 8 { onArea(mark) }
+                    })
                     .clipShape(RoundedRectangle(cornerRadius:6))
                     .shadow(color:.black.opacity(0.12),radius:8,y:2)
                     .frame(minWidth:geo.size.width,minHeight:geo.size.height)
@@ -321,6 +415,9 @@ private struct PageWithLines:View {
                 zoom=min(6,max(1,(pinchStart ?? 1)*value))
             }.onEnded { _ in pinchStart=nil })
         }
+    }
+    private func normalized(_ point:CGPoint,in size:CGSize)->CGPoint {
+        CGPoint(x:min(1,max(0,point.x/max(1,size.width))),y:min(1,max(0,point.y/max(1,size.height))))
     }
 }
 
