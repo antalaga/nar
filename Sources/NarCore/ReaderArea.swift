@@ -3,8 +3,9 @@ import NaturalLanguage
 import Vision
 
 /// Reads one part of a page that the person marks: a sign in a street photo, a label on a box.
-/// Only that part is read, so nothing else on the picture adds stray words. The part is enlarged,
-/// and slanted text is also read turned near level at several angles; the read with the most real words wins.
+/// Only that part is read, so nothing else on the picture adds stray words. Nar reads the part
+/// enlarged with the full careful read, and slanted text also turned near level at several angles.
+/// What Read All found there counts as one more read. The read with the most real words wins.
 extension TextReaderEngine {
     /// `area` is normalized, with (0,0) at the top left of the page. The result has the page's
     /// image, the lines found in the area in page coordinates, and the findings in the area.
@@ -13,14 +14,31 @@ extension TextReaderEngine {
         let width = CGFloat(image.width), height = CGFloat(image.height)
         let rect = CGRect(x: area.minX * width, y: area.minY * height, width: area.width * width, height: area.height * height)
             .intersection(CGRect(x: 0, y: 0, width: width, height: height)).integral
-        var lines: [TextLine] = []
+        // What Read All found in the part is one of the reads, so the part never reads poorer.
+        let known = page.lines.filter { line in
+            rect.contains(CGPoint(x: line.box.midX * width, y: line.box.midY * height))
+        }.map { line in
+            TextLine(text: line.text, box: CGRect(x: (line.box.minX * width - rect.minX) / rect.width,
+                                                  y: (line.box.minY * height - rect.minY) / rect.height,
+                                                  width: line.box.width * width / rect.width,
+                                                  height: line.box.height * height / rect.height),
+                     confidence: line.confidence)
+        }
+        var reads: [[TextLine]] = []
         if rect.width >= 8, rect.height >= 8, let crop = image.cropping(to: rect) {
             let flat = onWhite(crop)
-            // Vision reads best when the text is a good size; a small part becomes up to four times larger.
-            let scale = min(4, max(1, 1800 / CGFloat(max(crop.width, crop.height))))
+            // A small part becomes larger: Vision misses letters only a few pixels high.
+            let long = CGFloat(max(crop.width, crop.height))
+            if let large = enlarged(flat, scale: min(4, max(1, 1400 / long))) {
+                // The same careful read as Read All: a second read for light text on dark,
+                // enlarged reads for small text, and checks of cut words and titles.
+                reads.append(try readImage(large, name: page.sourceName, page: nil, accurate: true, token: token).lines)
+            }
+            reads.append(known)
             try token.check()
+            let scale = min(4, max(1, 1800 / long))
             let first = try readTurned(flat, scale: scale, angle: 0)
-            var reads = [first.lines]
+            reads.append(first.lines)
             if abs(first.slant) >= 3 * .pi / 180 {
                 // Vision gives slightly different words at each angle, and curved lettering
                 // often reads best a little less turned than its slant: try every 2 degrees.
@@ -29,13 +47,15 @@ extension TextReaderEngine {
                     reads.append(try readTurned(flat, scale: scale, angle: -first.slant + offset * .pi / 180).lines)
                 }
             }
-            lines = mostWords(reads).map { line in
-                TextLine(text: line.text, box: CGRect(x: (rect.minX + line.box.minX * rect.width) / width,
-                                                      y: (rect.minY + line.box.minY * rect.height) / height,
-                                                      width: line.box.width * rect.width / width,
-                                                      height: line.box.height * rect.height / height),
-                         confidence: line.confidence)
-            }
+        } else {
+            reads.append(known)
+        }
+        let lines = mostWords(reads).map { line in
+            TextLine(text: line.text, box: CGRect(x: (rect.minX + line.box.minX * rect.width) / width,
+                                                  y: (rect.minY + line.box.minY * rect.height) / height,
+                                                  width: line.box.width * rect.width / width,
+                                                  height: line.box.height * rect.height / height),
+                     confidence: line.confidence)
         }
         try token.check()
         let marked = CGRect(x: rect.minX / width, y: rect.minY / height, width: rect.width / width, height: rect.height / height)
@@ -45,6 +65,18 @@ extension TextReaderEngine {
             seen.insert($0.kind.rawValue + ":" + $0.value.lowercased()).inserted
         }
         return TextPage(sourceName: page.sourceName, page: page.page, image: image, lines: lines, findings: findings)
+    }
+
+    /// The image drawn `scale` times larger, smoothly.
+    static func enlarged(_ image: CGImage, scale: CGFloat) -> CGImage? {
+        guard scale > 1 else { return image }
+        let w = Int((CGFloat(image.width) * scale).rounded()), h = Int((CGFloat(image.height) * scale).rounded())
+        guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return context.makeImage()
     }
 
     /// Reads the image enlarged by `scale` and turned by `angle` (radians, counterclockwise).

@@ -16,6 +16,8 @@ final class ResumeOnce:@unchecked Sendable {
 /// Asks the text to scroll to a paragraph. The count makes a second click on the same line scroll again.
 struct ReaderReveal:Equatable { let paragraph:UUID; let count:Int }
 
+enum ReaderSource:Hashable { case text,ai }
+
 @MainActor final class TextReaderModel:ObservableObject {
     @Published var report=TextReadReport() { didSet { updateReading() } }
     @Published var busy=false
@@ -44,6 +46,15 @@ struct ReaderReveal:Equatable { let paragraph:UUID; let count:Int }
     /// True while the accurate read runs after the quick one is on screen.
     @Published var refining=false
     @Published var zoom:CGFloat=1
+    /// Which reader fills the text area: Vision on this Mac, or the AI model (only when AI is set up).
+    @Published var source=ReaderSource.text { didSet { if source == .ai { startAIRead() } else { copiedAll=false } } }
+    @Published private(set) var aiText=""
+    @Published private(set) var aiReading=false
+    @Published private(set) var aiError:String?
+    @Published private(set) var aiModel=""
+    /// The page and part that the AI text belongs to.
+    private var aiKey:String?
+    private var aiTask:Task<Void,Never>?
     let inputs:[URL]
     let onSuccess:(SuccessNotice)->Void
     var token=CancellationToken()
@@ -53,7 +64,7 @@ struct ReaderReveal:Equatable { let paragraph:UUID; let count:Int }
     /// after Nar is updated) does the quick result show meanwhile, to be replaced when the accurate one is ready.
     func read() {
         guard !busy, !refining else { return }
-        busy=true;refining=false;error=nil;needsPassword=false;copiedAll=false;page=0;clearArea();token=CancellationToken()
+        busy=true;refining=false;error=nil;needsPassword=false;copiedAll=false;aiKey=nil;page=0;clearArea();token=CancellationToken()
         let source=inputs,password=password.isEmpty ? nil:password,cancel=token,model=self
         let accurate=Task.detached(priority:.userInitiated) {
             try TextReaderEngine.read(source,password:password,accurate:true,token:cancel) { _,message in Task { @MainActor in model.label=message } }
@@ -99,6 +110,7 @@ struct ReaderReveal:Equatable { let paragraph:UUID; let count:Int }
         guard !cancel.isCancelled else { return }
         report=result
         needsPassword=result.errors.contains { $0.hasSuffix("This PDF needs its password.") }
+        if source == .ai { startAIRead() }
     }
     /// The task's result if it finishes within the time, otherwise nil. The task keeps running.
     static func first(_ task:Task<TextReadReport,Error>,within seconds:Double) async -> TextReadReport? {
@@ -114,6 +126,7 @@ struct ReaderReveal:Equatable { let paragraph:UUID; let count:Int }
         areaToken.cancel()
         let token=CancellationToken(),current=report.pages[page]
         areaToken=token;area=rect;areaPage=nil;readingArea=true;copiedAll=false;error=nil;updateReading()
+        if source == .ai { startAIRead() }
         Task {
             do {
                 let result=try await Task.detached(priority:.userInitiated) { try TextReaderEngine.readArea(rect,of:current,token:token) }.value
@@ -130,9 +143,40 @@ struct ReaderReveal:Equatable { let paragraph:UUID; let count:Int }
     func clearArea() {
         areaToken.cancel()
         area=nil;areaPage=nil;readingArea=false;copiedAll=false;updateReading()
+        if source == .ai { startAIRead() }
     }
+    /// AI Read: sends the page, or the marked part, to the AI model in use and shows its text as it arrives.
+    /// The answer stays until the page or the part changes, or the person asks to read again.
+    func startAIRead(again:Bool=false) {
+        guard report.pages.indices.contains(page) else { return }
+        let key="\(page)|\(area.map { "\($0)" } ?? "page")"
+        if !again,key == aiKey { return }
+        aiTask?.cancel()
+        aiKey=key;aiText="";aiError=nil;aiReading=false;copiedAll=false
+        guard let connection=AIConnectionStore.shared.activeConnection() else { aiError=L10n.text("Set up an AI service in Settings › AI first.");return }
+        aiModel=connection.model.name.isEmpty ? connection.model.id:connection.model.name
+        guard connection.model.vision else { aiError=aiModel+" "+L10n.text("cannot read pictures. Choose a model that can in Settings › AI.");return }
+        guard let picture=TextReaderAI.picture(of:report.pages[page],area:area) else { aiError=L10n.text("Could not prepare the picture.");return }
+        aiReading=true
+        aiTask=Task { [weak self] in
+            var answer=""
+            do {
+                for try await piece in AIChat.stream(connection,system:TextReaderAI.system,messages:TextReaderAI.messages(picture)) {
+                    guard let self,self.aiKey == key else { return }
+                    if case .text(let text)=piece { answer+=text;self.aiText=answer }
+                }
+                guard let self,self.aiKey == key else { return }
+                self.aiText=TextReaderAI.cleaned(answer);self.aiReading=false
+            } catch {
+                guard let self,self.aiKey == key,!Task.isCancelled else { return }
+                self.aiReading=false;self.aiError=error.localizedDescription
+            }
+        }
+    }
+    func stop() { token.cancel();areaToken.cancel();aiTask?.cancel() }
     /// What Copy All copies: the marked part, or every page.
     var copyText:String {
+        if source == .ai,AIConnectionStore.shared.hasActiveService { return aiReading ? "":aiText }
         guard area != nil else { return report.layoutText }
         guard let areaPage else { return "" }
         var part=TextReadReport();part.pages=[areaPage]
@@ -167,6 +211,9 @@ struct ReaderReveal:Equatable { let paragraph:UUID; let count:Int }
 
 struct TextReaderView:View {
     @StateObject private var model:TextReaderModel
+    @ObservedObject private var aiStore=AIConnectionStore.shared
+    /// AI Read shows only while an AI service is set up and in use.
+    var showsAI:Bool { aiStore.hasActiveService && model.source == .ai }
     @MainActor init(inputs:[URL],onSuccess:@escaping(SuccessNotice)->Void) { _model=StateObject(wrappedValue:TextReaderModel(inputs:inputs,onSuccess:onSuccess)) }
     var pages:[TextPage] { model.report.pages }
     var current:TextPage? { pages.indices.contains(model.page) ? pages[model.page]:nil }
@@ -183,7 +230,7 @@ struct TextReaderView:View {
         }.frame(minWidth:820,minHeight:520).background(NarPalette.canvas).tint(.nar)
             .background(EditorKeyboardShortcuts(enabled:false,closesOnEscape:true) { _ in false })
             .uiAuditStatus(model.busy || model.refining || model.report.pages.isEmpty ? "reading" : "ready")
-            .narAnimation(value:model.busy).onAppear { model.read() }.onDisappear { model.token.cancel() }
+            .narAnimation(value:model.busy).onAppear { model.read() }.onDisappear { model.stop() }
     }
     var header:some View {
         HStack(spacing:14) {
@@ -227,13 +274,7 @@ struct TextReaderView:View {
                 if pages.count>1 { pageSwitch }
                 if let current {
                     PageWithLines(page:model.areaPage ?? current,paragraphOfLine:model.paragraphOfLine,pointed:$model.pointed,pointedCode:$model.pointedCode,copiedLine:model.copiedLine,copiedBlock:model.copiedBlock,area:model.area,readingArea:model.readingArea,onArea:model.readArea,copyCode:model.copyFinding,zoom:$model.zoom) { model.copyLine($0) }
-                        .overlay(alignment:.bottomLeading) {
-                            if model.area == nil {
-                                Label(L10n.text("Drag over the image to read one part"),systemImage:"viewfinder").font(.system(size:11,weight:.medium))
-                                    .padding(.horizontal,10).padding(.vertical,6).background(.regularMaterial,in:Capsule()).environment(\.colorScheme,.dark).padding(12)
-                                    .allowsHitTesting(false)
-                            }
-                        }
+                        .overlay(alignment:.bottomLeading) { imageTools }
                         .overlay(alignment:.bottomTrailing) {
                             ZoomControl(zoom:$model.zoom).padding(.vertical,2).background(.regularMaterial,in:Capsule()).environment(\.colorScheme,.dark).padding(12)
                         }
@@ -242,6 +283,15 @@ struct TextReaderView:View {
             }.frame(minWidth:400,maxWidth:.infinity,maxHeight:.infinity).background(NarPalette.inset.opacity(0.55))
             Divider()
             readingPanel.padding(18).frame(width:440).frame(maxHeight:.infinity)
+        }
+    }
+    /// A short hint: a drag marks a part; with ⌘ held, it moves the zoomed image.
+    @ViewBuilder var imageTools:some View {
+        if model.area == nil || model.zoom > 1 {
+            Label(L10n.text(model.zoom > 1 ? "Drag to read one part · Hold ⌘ to move":"Drag over the image to read one part"),systemImage:"viewfinder")
+                .font(.system(size:11,weight:.medium))
+                .padding(.horizontal,10).padding(.vertical,6).background(.regularMaterial,in:Capsule()).environment(\.colorScheme,.dark)
+                .allowsHitTesting(false).padding(12)
         }
     }
     var pageSwitch: some View {
@@ -257,6 +307,13 @@ struct TextReaderView:View {
     /// The words as one reading sheet, any codes and links below it, and one button to copy everything.
     var readingPanel: some View {
         VStack(alignment: .leading, spacing: 14) {
+            if aiStore.hasActiveService {
+                Picker("", selection: $model.source) {
+                    Text(L10n.text("Text")).tag(ReaderSource.text)
+                    Text(L10n.text("AI Read")).tag(ReaderSource.ai)
+                }.pickerStyle(.segmented).labelsHidden()
+                .help(L10n.text("AI Read sends the picture to the AI service in Settings › AI."))
+            }
             if model.area != nil {
                 HStack(spacing: 8) {
                     Image(systemName: "viewfinder").foregroundStyle(Color.nar)
@@ -266,7 +323,9 @@ struct TextReaderView:View {
                 }
             }
             Group {
-                if model.readingArea {
+                if showsAI {
+                    aiSheet
+                } else if model.readingArea {
                     VStack(spacing: 10) {
                         ProgressView().controlSize(.small)
                         LText("Reading the selected part…").font(.system(size: 12)).foregroundStyle(.secondary)
@@ -283,7 +342,7 @@ struct TextReaderView:View {
             .background(NarPalette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .shadow(color: .black.opacity(0.07), radius: 10, y: 3)
             .overlay(alignment: .topTrailing) {
-                if model.refining && model.area == nil { ProgressView().controlSize(.mini).padding(12).help(L10n.text("Improving…")) }
+                if model.refining && model.area == nil && !showsAI { ProgressView().controlSize(.mini).padding(12).help(L10n.text("Improving…")) }
             }
             .uiAuditProbe("reader.words")
             let findings = model.area != nil ? (model.areaPage?.findings ?? [])
@@ -299,6 +358,37 @@ struct TextReaderView:View {
             }
             .buttonStyle(NarButtonStyle(.primary)).keyboardShortcut("c", modifiers: [.command, .shift])
             .disabled(model.copyText.isEmpty)
+        }
+    }
+    /// The AI model's text, as it arrives, with who read it and a way to read again.
+    var aiSheet:some View {
+        VStack(spacing:0) {
+            Group {
+                if let error=model.aiError {
+                    VStack(spacing:12) {
+                        LText(error).font(.system(size:12)).foregroundStyle(.orange).multilineTextAlignment(.center)
+                        Button { model.startAIRead(again:true) } label:{ LText("Try Again") }.buttonStyle(NarButtonStyle(.secondary,compact:true))
+                    }.padding(20).frame(maxWidth:.infinity,maxHeight:.infinity)
+                } else if model.aiText.isEmpty {
+                    VStack(spacing:10) {
+                        if model.aiReading { ProgressView().controlSize(.small) }
+                        LText(model.aiReading ? "Reading with AI…":"The AI found no text.").font(.system(size:12)).foregroundStyle(.secondary)
+                    }.frame(maxWidth:.infinity,maxHeight:.infinity)
+                } else {
+                    ScrollView {
+                        Text(verbatim:model.aiText).font(.system(size:15)).lineSpacing(4).textSelection(.enabled)
+                            .frame(maxWidth:.infinity,alignment:.leading).padding(16)
+                    }
+                }
+            }
+            Divider()
+            HStack(spacing:8) {
+                if model.aiReading { ProgressView().controlSize(.mini) }
+                Image(systemName:"sparkles").font(.system(size:11)).foregroundStyle(Color.nar)
+                Text(verbatim:model.aiModel.isEmpty ? L10n.text("AI Read"):L10n.text("Read by")+" "+model.aiModel).font(.system(size:11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                Spacer()
+                Button { model.startAIRead(again:true) } label:{ LText("Read Again") }.buttonStyle(NarButtonStyle(.quiet,compact:true)).disabled(model.aiReading)
+            }.padding(.horizontal,12).padding(.vertical,7)
         }
     }
     func findingRow(_ finding:TextFinding)->some View {
@@ -339,6 +429,12 @@ private struct PageWithLines:View {
     /// The corners of a mark while the person drags it, normalized.
     @State private var dragStart:CGPoint?
     @State private var dragEnd:CGPoint?
+    @State private var scroller=ScrollHandle()
+    @State private var lastPan:CGSize?
+    /// A drag marks a part. While ⌘ is held, as in other apps, it moves the zoomed image.
+    @State private var moving=NSEvent.modifierFlags.contains(.command)
+    @State private var hovering=false
+    @State private var keyMonitor:Any?
     private var dragRect:CGRect? {
         guard let dragStart,let dragEnd else { return nil }
         return CGRect(x:min(dragStart.x,dragEnd.x),y:min(dragStart.y,dragEnd.y),width:abs(dragEnd.x-dragStart.x),height:abs(dragEnd.y-dragStart.y))
@@ -399,17 +495,39 @@ private struct PageWithLines:View {
                     }
                 }.frame(width:size.width,height:size.height)
                     .contentShape(Rectangle())
+                    .background(ScrollAnchor(handle:scroller))
                     .simultaneousGesture(DragGesture(minimumDistance:6).onChanged { value in
                         dragStart=normalized(value.startLocation,in:size);dragEnd=normalized(value.location,in:size)
                     }.onEnded { _ in
                         let mark=dragRect
                         dragStart=nil;dragEnd=nil
                         if let mark,mark.width*size.width >= 12,mark.height*size.height >= 8 { onArea(mark) }
-                    })
+                    },including:moving ? .subviews:.all)
+                    // Window coordinates: the image moves under the pointer, the pointer does not.
+                    .simultaneousGesture(DragGesture(minimumDistance:1,coordinateSpace:.global).onChanged { value in
+                        let last=lastPan ?? .zero
+                        lastPan=value.translation
+                        NSCursor.closedHand.set()
+                        scroller.pan(by:CGSize(width:value.translation.width-last.width,height:value.translation.height-last.height))
+                    }.onEnded { _ in lastPan=nil;NSCursor.openHand.set() },including:moving ? .all:.subviews)
+                    .onContinuousHover { phase in
+                        switch phase {
+                        case .active: hovering=true;(moving ? NSCursor.openHand:NSCursor.crosshair).set()
+                        case .ended: hovering=false;NSCursor.arrow.set()
+                        }
+                    }
                     .clipShape(RoundedRectangle(cornerRadius:6))
                     .shadow(color:.black.opacity(0.12),radius:8,y:2)
                     .frame(minWidth:geo.size.width,minHeight:geo.size.height)
             }
+            .onAppear {
+                keyMonitor=NSEvent.addLocalMonitorForEvents(matching:.flagsChanged) { event in
+                    moving=event.modifierFlags.contains(.command)
+                    if hovering,lastPan == nil { (moving ? NSCursor.openHand:NSCursor.crosshair).set() }
+                    return event
+                }
+            }
+            .onDisappear { if let keyMonitor { NSEvent.removeMonitor(keyMonitor) };keyMonitor=nil }
             .gesture(MagnificationGesture().onChanged { value in
                 if pinchStart == nil { pinchStart=zoom }
                 zoom=min(6,max(1,(pinchStart ?? 1)*value))
@@ -419,6 +537,27 @@ private struct PageWithLines:View {
     private func normalized(_ point:CGPoint,in size:CGSize)->CGPoint {
         CGPoint(x:min(1,max(0,point.x/max(1,size.width))),y:min(1,max(0,point.y/max(1,size.height))))
     }
+}
+
+/// Finds the AppKit scroll view behind a SwiftUI ScrollView, so a drag can move its content.
+/// It looks it up at drag time: when the anchor is made, it is not in the window yet.
+final class ScrollHandle {
+    weak var anchor:NSView?
+    func pan(by delta:CGSize) {
+        guard let scroll=anchor?.enclosingScrollView,let document=scroll.documentView else { return }
+        let clip=scroll.contentView
+        var origin=clip.bounds.origin
+        origin.x-=delta.width
+        origin.y+=document.isFlipped ? -delta.height:delta.height
+        clip.scroll(to:clip.constrainBoundsRect(NSRect(origin:origin,size:clip.bounds.size)).origin)
+        scroll.reflectScrolledClipView(clip)
+    }
+}
+
+struct ScrollAnchor:NSViewRepresentable {
+    let handle:ScrollHandle
+    func makeNSView(context:Context)->NSView { let view=NSView();handle.anchor=view;return view }
+    func updateNSView(_ view:NSView,context:Context) { handle.anchor=view }
 }
 
 /// The text as the image shows it: titles and headings larger, a paragraph for each block of lines,
