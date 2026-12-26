@@ -43,6 +43,41 @@ final class OriginalReplacementTests:XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath:folder.path).sorted(),[".FakeTrash","IMG_1.png","IMG_2.jpg"])
     }
 
+    func testABadFileDoesNotStopTheOthers() throws {
+        // Photos run several at once; an SVG in the batch makes it run one by one.
+        for serial in [false,true] {
+            var inputs=try (1...12).map { try datedPhoto("\(serial)_\($0).jpg","2024:05:12 14:30:05") }
+            let bad=try write("\(serial)_bad.jpg","not a picture"),missing=folder.appendingPathComponent("\(serial)_missing.jpg")
+            inputs.insert(bad,at:1);inputs.insert(missing,at:3)
+            if serial { inputs.append(try write("drawing.svg","<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'><rect width='8' height='8'/></svg>")) }
+            let request=ConversionRequest(inputs:inputs,operation:.convert("png"))
+            XCTAssertEqual(ConversionEngine.parallelWidth(request,processors:10) == 1,serial)
+            var failed:[URL]=[],done:[URL]=[]
+            XCTAssertThrowsError(try ConversionEngine.runWithResult(request,delivered:{ done += $0.completedInputs },failed:{ failed += $0 }))
+            XCTAssertEqual(Set(failed),[bad,missing])
+            XCTAssertEqual(Set(done),Set(inputs).subtracting([bad,missing]))
+            XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath:folder.path).contains { $0.hasPrefix(".Nar-") })
+        }
+    }
+
+    func testAFullDiskStopsTheBatch() {
+        XCTAssertTrue(ConversionEngine.isDiskFull(NSError(domain:NSCocoaErrorDomain,code:NSFileWriteOutOfSpaceError)))
+        XCTAssertTrue(ConversionEngine.isDiskFull(NarError.failed("av_interleaved_write_frame(): No space left on device")))
+        XCTAssertFalse(ConversionEngine.isDiskFull(NarError.failed("Invalid data")))
+    }
+
+    func testADiskWithoutATrashKeepsBothFilesAndGoesOn() throws {
+        struct NoTrash:Error {}
+        let photos=try (1...3).map { try datedPhoto("IMG_\($0).jpg","2024:05:12 14:30:05") }
+        var options=OperationOptions();options.replaceOriginals=true
+        let result=try ConversionEngine.runWithResult(.init(inputs:photos,operation:.convert("png"),options:options),trash:{ _ in throw NoTrash() },delivered:{ _ in })
+        XCTAssertEqual(Set(result.keptOriginals),Set(photos))
+        XCTAssertEqual(Set(result.completedInputs),Set(photos))
+        XCTAssertTrue(result.replacements.isEmpty)
+        XCTAssertEqual(Set(result.outputs.map(\.lastPathComponent)),["IMG_1.png","IMG_2.png","IMG_3.png"])
+        XCTAssertTrue((photos+result.outputs).allSatisfy { FileManager.default.fileExists(atPath:$0.path) })
+    }
+
     func testSeveralPhotosAreConvertedAtOnceAndEachIsSaved() throws {
         let originals=try (1...12).map { try datedPhoto("IMG_\($0).jpg","2024:05:12 14:30:05") }
         var options=OperationOptions();options.replaceOriginals=true

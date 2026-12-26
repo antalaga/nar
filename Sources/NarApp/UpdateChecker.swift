@@ -15,8 +15,15 @@ import NarCore
     let skippedKey="skippedUpdateVersion"
     var currentVersion:String { Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "Development" }
 
+    /// Nar can stay open for weeks, so it looks each hour if a day has passed. A sleeping Mac catches up when it wakes.
+    private var timer:Timer?
+
     /// Checks at most once a day. A skipped version still shows the menu-bar dot.
     func start() {
+        if timer == nil {
+            let timer=Timer(timeInterval:3_600,repeats:true) { _ in Task { @MainActor in UpdateChecker.shared.start() } }
+            timer.tolerance=600;RunLoop.main.add(timer,forMode:.common);self.timer=timer
+        }
         guard UserDefaults.standard.object(forKey:Self.automaticKey) as? Bool ?? true else { return }
         if let last=UserDefaults.standard.object(forKey:lastCheckKey) as? Date,Date().timeIntervalSince(last)<86_400 { return }
         Task {
@@ -31,9 +38,10 @@ import NarCore
     func check() async -> Result {
         guard !checking else { return .failed("Nar is already checking for updates.") }
         checking=true;defer{checking=false}
-        UserDefaults.standard.set(Date(),forKey:lastCheckKey)
         do {
             let release=try await fetch()
+            // Only an answer counts. Without a connection Nar tries again in an hour.
+            UserDefaults.standard.set(Date(),forKey:lastCheckKey)
             if UpdateVersion.isNewer(release.version,than:currentVersion) {
                 available=release
                 return .update(release)

@@ -26,6 +26,7 @@ extension AppState {
         var settings = options
         settings.replaceOriginals = replaceOriginals
         settings.revealInFinder = UserDefaults.standard.bool(forKey: "reveal")
+        if case .move = operation { settings.revealInFinder = false }
         if !working && waiting.isEmpty { error = nil }
         queue.enqueue(.init(inputs: inputs ?? self.inputs, operation: operation, options: settings))
         if !working && error != nil { onJobError?() }
@@ -74,14 +75,22 @@ extension AppState {
         failure: Error? = nil, stopped: Bool = false, failed: [URL] = []
     ) {
         stopProgressUpdates()
-        outputs = result.outputs
+        lastJobStopped = stopped
         let request = job.request
+        if case .move = request.operation {
+            // The selection and any open Float follow the files to their new place.
+            let moved = Dictionary(zip(result.completedInputs, result.outputs), uniquingKeysWith: { $1 })
+            inputs = inputs.map { moved[$0] ?? $0 }
+            for shelf in floatShelves { shelf.follow(moved) }
+        }
+        outputs = result.outputs
         let done = result.completedInputs.count
         let total = request.inputs.count
         let unchanged = result.unchanged.count
         var summary = "\(done) of \(total) finished"
         if unchanged > 0 { summary += " · \(unchanged) unchanged" }
         if !failed.isEmpty { summary += " · \(failed.count) failed" }
+        if !result.keptOriginals.isEmpty { summary += " · \(result.keptOriginals.count) originals kept" }
         let remaining = total - done - failed.count
         if remaining > 0 { summary += " · \(remaining) unfinished" }
         if failure == nil, case .tool(.compress) = request.operation {
@@ -103,7 +112,7 @@ extension AppState {
         remember(record)
         if let failure, !stopped {
             failedJobID = record.id
-            error = failure.localizedDescription + (total > 1 ? " " + summary : "")
+            error = total > 1 ? Self.batchProblem(summary, failed: failed, failure: failure) : failure.localizedDescription
         } else if done > 0 {
             var message = notice(for: result, operation: request.operation, bytesBefore: before, id: record.id)
             if stopped {
@@ -114,6 +123,14 @@ extension AppState {
             }
             onSuccess?(message)
         }
+    }
+
+    /// What happened to the batch, which files failed, and the first line of the first reason.
+    static func batchProblem(_ summary: String, failed: [URL], failure: Error) -> String {
+        var names = failed.prefix(3).map(\.lastPathComponent).joined(separator: ", ")
+        if failed.count > 3 { names += " and \(failed.count - 3) more" }
+        let reason = failure.localizedDescription.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        return summary + (names.isEmpty ? "" : "\nFailed: " + names) + "\n" + reason
     }
 
     func remember(_ item: JobRecord) {
@@ -192,6 +209,7 @@ extension AppState {
         token = CancellationToken()
         acceptsProgress = true
         failedJobID = nil
+        lastJobStopped = false
         error = nil
         outputs = []
         progress = 0
@@ -217,6 +235,12 @@ extension AppState {
     func notice(for result: ConversionResult, operation: NarCore.Operation, bytesBefore: Int64, id: UUID)
         -> SuccessNotice
     {
+        if case .move = operation {
+            let kept = !result.keptOriginals.isEmpty
+            var notice = SuccessNotice.action(kept ? "Copied. Nar could not delete the original." : "Files moved.", files: result.outputs)
+            if result.outputs.count == 1 { notice.detail = result.outputs[0].lastPathComponent }
+            return notice
+        }
         var compressed = false
         if case .tool(.compress) = operation { compressed = true }
         if result.outputs.isEmpty, !result.unchanged.isEmpty {
@@ -255,6 +279,11 @@ extension AppState {
         }
         var notice = SuccessNotice(
             title: title, detail: detail, files: result.outputs, detailIsFileName: detailIsFileName)
+        if replaced.isEmpty, !result.keptOriginals.isEmpty {
+            notice.title = "Saved. Both files are there."
+            notice.detail = "The original could not go to the Trash."
+            notice.detailIsFileName = false
+        }
         if !replaced.isEmpty { notice.undo = { [weak self] in self?.undoJob(id) } }
         return notice
     }

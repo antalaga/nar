@@ -171,6 +171,44 @@ public enum OutputFiles {
             return target
         }
     }
+    /// Moves `source` as above. To another disk it copies first, with progress from 0 to 1, and removes the original only
+    /// when the copy is complete, so Stop or an error leaves the original as it was.
+    /// `originalRemoved` is false when the copy is in place but the original could not be deleted.
+    public static func move(_ source:URL,into directory:URL,token:CancellationToken,progress:@escaping (Double)->Void) throws -> (url:URL,originalRemoved:Bool) {
+        if sameDisk(source,directory) { return (try move(source,into:directory),true) }
+        return try moveByCopy(source,into:directory,token:token,progress:progress)
+    }
+    static func moveByCopy(_ source:URL,into directory:URL,token:CancellationToken,progress:@escaping (Double)->Void) throws -> (url:URL,originalRemoved:Bool) {
+        let manager=FileManager.default
+        let staging=directory.appendingPathComponent(".nar-\(UUID().uuidString)",isDirectory:true)
+        try manager.createDirectory(at:staging,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+        defer { try? manager.removeItem(at:staging) }
+        let staged=staging.appendingPathComponent(source.lastPathComponent)
+        try FileCopy(total:size(source),token:token,progress:progress).copy(source,to:staged)
+        try token.check()
+        let placed=try move(staged,into:directory)
+        do { try manager.removeItem(at:source) } catch { return (placed,false) }
+        return (placed,true)
+    }
+    /// True when a move is only a rename. A link counts where the link is, not where it points.
+    public static func sameDisk(_ source:URL,_ directory:URL)->Bool {
+        var a=stat(),b=stat()
+        guard lstat(source.path,&a) == 0,stat(directory.path,&b) == 0 else { return true }
+        return a.st_dev == b.st_dev
+    }
+    /// Compares folder identity, so a symlinked path or a missing trailing slash still matches.
+    public static func sameFolder(_ a:URL,_ b:URL)->Bool {
+        guard let x=try? a.resolvingSymlinksInPath().resourceValues(forKeys:[.fileResourceIdentifierKey]).fileResourceIdentifier,
+              let y=try? b.resolvingSymlinksInPath().resourceValues(forKeys:[.fileResourceIdentifierKey]).fileResourceIdentifier else { return false }
+        return x.isEqual(y)
+    }
+    private static func size(_ url:URL)->Int64 {
+        func bytes(_ url:URL)->Int64 { ((try? FileManager.default.attributesOfItem(atPath:url.path))?[.size] as? NSNumber)?.int64Value ?? 0 }
+        var info=stat()
+        guard lstat(url.path,&info) == 0,info.st_mode & S_IFMT == S_IFDIR,
+              let items=FileManager.default.enumerator(at:url,includingPropertiesForKeys:nil) else { return bytes(url) }
+        return items.reduce(0) { $0+(($1 as? URL).map(bytes) ?? 0) }
+    }
     /// Where `path` lives after the moves in `moved` (old path to new path). A
     /// moved folder carries the paths inside it; only whole components match.
     public static func relocated(_ path:String,moved:[String:String]) -> String {

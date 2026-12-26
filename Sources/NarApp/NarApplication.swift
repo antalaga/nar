@@ -225,9 +225,16 @@ struct SettingsRoot:View {
         let loginLaunch=(NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword:keyAELaunchedAsLogInItem)?.booleanValue ?? false) || ProcessInfo.processInfo.systemUptime<600
         silentLaunchDeadline=loginLaunch ? Date().addingTimeInterval(20):nil
         updateChecker.onNewVersion={ [weak self] release in
-            guard let self,self.silentLaunchDeadline == nil else { return }
-            self.presentUpdate(release)
+            // Never on top of another app: the message waits until Nar is in front.
+            guard let self else { return }
+            if NSApp.isActive { self.presentUpdate(release) } else { self.pendingUpdate=release }
         }
+        NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification).sink { [weak self] _ in
+            DispatchQueue.main.async {
+                guard let self,let release=self.pendingUpdate else { return }
+                self.pendingUpdate=nil;self.presentUpdate(release)
+            }
+        }.store(in:&updateObservations)
         updateChecker.start()
         NotificationCenter.default.publisher(for:.checkForUpdates).sink { [weak self] _ in self?.checkForUpdates() }.store(in:&updateObservations)
         if !loginLaunch,!CommandLine.arguments.contains("--background") { showSettings() }
@@ -272,14 +279,17 @@ struct SettingsRoot:View {
     }
     func updateDockPresence() {
         // A running job keeps Nar in the Dock too, so its progress is one click away even when the card is hidden.
-        let open=state.working || NSApp.windows.contains(where:Self.isOpenNarWindow)
-        let policy:NSApplication.ActivationPolicy=open ? .regular:.accessory
+        let hasWindow=NSApp.windows.contains(where:Self.isOpenNarWindow)
+        let policy:NSApplication.ActivationPolicy=state.working || hasWindow ? .regular:.accessory
         guard NSApp.activationPolicy() != policy else { return }
         NSApp.setActivationPolicy(policy)
-        if open { NSApp.activate(ignoringOtherApps:true) }
+        // A job alone does not take the person away from the app they work in.
+        if hasWindow { NSApp.activate(ignoringOtherApps:true) }
     }
     /// Settings is Nar's one window. Opening Nar.app while it runs brings it up.
     var silentLaunchDeadline:Date?
+    /// A new version found while the person was in another app.
+    private var pendingUpdate:UpdateChecker.Release?
     @objc func showSettings() {
         if !state.working && state.error == nil { progressToast.dismiss() }
         if settings == nil { settings=makeWindow(title:"Nar Settings",size:NSSize(width:760,height:680),view:SettingsRoot(state:state)) }

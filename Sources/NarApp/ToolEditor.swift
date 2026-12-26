@@ -233,9 +233,10 @@ struct ToolEditor:View {
             .onDisappear { disposeMedia();pdfUnlock.reset();options.password="" }
             .onChange(of:state.working) { working in
                 // A finished save closes the editor. The toast says what happened and offers Undo.
+                // After Stop or an error the editor stays open, so the edits are not lost.
                 guard !working,submitted else { return }
                 submitted=false
-                if state.error == nil,let ownerWindowID,let window=NSApp.windows.first(where:{ObjectIdentifier($0)==ownerWindowID}) { window.close() }
+                if state.error == nil,!state.lastJobStopped,let ownerWindowID,let window=NSApp.windows.first(where:{ObjectIdentifier($0)==ownerWindowID}) { window.close() }
             }
     }
     /// Tools whose result can take the original's place. Tools that make several files or combine files save new files only.

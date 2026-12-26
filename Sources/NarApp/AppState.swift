@@ -10,12 +10,17 @@ import NarCore
     @Published var progressIsDeterminate=false
     var acceptsProgress=false
     @Published var progressLabel=""
-    @Published var error:String? { didSet { if oldValue != nil, error == nil { failedJobID = nil; startWaitingJob() } } }
+    @Published var error:String? { didSet { if oldValue != nil, error == nil { failedJobID = nil; startWaitingJob() }
+        // Every problem shows, also one that does not come from a job, such as a failed AirDrop.
+        if error != nil { onJobError?() }
+    } }
     @Published var queue = JobQueue()
     var waiting: [ConversionJob] { queue.waiting }
     @Published var activity: [JobRecord] = []
     @Published var failedJobID: UUID?
     var pendingStart: Task<Void, Never>?
+    /// True when the last job ended because of Stop: its editor stays open with the edits.
+    var lastJobStopped = false
     var startingWaitingJob = false
     var onJobError: (() -> Void)?
     @Published var outputs:[URL]=[]
@@ -85,12 +90,11 @@ import NarCore
             let panel=NSOpenPanel();panel.canChooseFiles=false;panel.canChooseDirectories=true;panel.canCreateDirectories=true;panel.prompt=L10n.text("Move Here")
             NSApp.activate(ignoringOtherApps:true)
             if panel.runModal() == .OK,let directory=panel.url {
+                if !urls.allSatisfy({ OutputFiles.sameDisk($0,directory) }) { moveToOtherDisk(urls,directory);break }
                 var moved:[URL:URL]=[:],failure:Error?
-                do { for source in urls {
-                    let target=directory.appendingPathComponent(source.lastPathComponent)
-                    if target.standardizedFileURL == source.standardizedFileURL || sameFolder(source.deletingLastPathComponent(),directory) { continue }
-                    moved[source]=try OutputFiles.move(source,into:directory)
-                } } catch { failure=error }
+                for source in urls where !OutputFiles.sameFolder(source.deletingLastPathComponent(),directory) {
+                    do { moved[source]=try OutputFiles.move(source,into:directory) } catch { if failure == nil { failure=error } }
+                }
                 // Point the selection at the moved files first: changing it clears the previous result, not this one.
                 inputs=inputs.map{moved[$0] ?? $0}
                 if let failure { self.error=failure.localizedDescription } else { reportSuccess(.action("Files moved.",files:urls.map{moved[$0] ?? $0})) }
@@ -120,22 +124,21 @@ import NarCore
                 existing.append(urls);existing.setExpanded(true);existing.showWindow(nil);reportSuccess(.action("Added to Float.",files:urls));return
             }
             let shelf=FloatShelfController(urls:urls)
+            shelf.onMoveToOtherDisk={ [weak self] urls,folder in self?.moveToOtherDisk(urls,folder) }
             shelf.onClose={ [weak self,weak shelf] in guard let shelf else { return };self?.floatShelves.removeAll{$0 === shelf} }
             floatShelves.append(shelf);shelf.showWindow(nil);reportSuccess(.action("Added to Float.",files:urls))
         }
+    }
+    /// A move to another disk copies every byte, so it runs as a job with progress and Stop.
+    func moveToOtherDisk(_ urls:[URL],_ folder:URL) {
+        var options=OperationOptions();options.outputDirectory=folder
+        execute(.move,options:options,inputs:urls)
     }
     func reportSuccess(_ notice:SuccessNotice) { error=nil;onSuccess?(notice) }
     func recordWebDownload(_ files:[URL],site:String) {
         remember(JobRecord(title: site, detail: "Download", files: files))
         reportSuccess(.filesReady(files))
     }
-}
-
-// Compares folder identity, so a symlinked path or a missing trailing slash still matches.
-private func sameFolder(_ a:URL,_ b:URL)->Bool {
-    guard let x=try? a.resolvingSymlinksInPath().resourceValues(forKeys:[.fileResourceIdentifierKey]).fileResourceIdentifier,
-          let y=try? b.resolvingSymlinksInPath().resourceValues(forKeys:[.fileResourceIdentifierKey]).fileResourceIdentifier else { return false }
-    return x.isEqual(y)
 }
 
 extension AppState:NSSharingServiceDelegate {

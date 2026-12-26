@@ -7,13 +7,18 @@ public enum ConversionEngine {
     }
     /// Runs the job. With `replaceOriginals`, each one-file result takes its original's place and the original goes to the Trash.
     /// With `delivered`, a job that treats each file on its own saves each result as soon as it is ready and reports it
-    /// there; those results stay if a later file fails or the job is cancelled. Without it, the job saves all or nothing.
+    /// there; those results stay if another file fails or the job is cancelled. A file that fails does not stop the
+    /// others: `failed` gets it, and the first error is thrown at the end. Without `delivered`, the job saves all or nothing.
     public static func runWithResult(_ request: ConversionRequest, token: CancellationToken = .init(), trash: (URL) throws -> URL = OriginalReplacement.moveToTrash, delivered: ((ConversionResult)->Void)? = nil, failed: (([URL])->Void)? = nil, progress: @escaping ProgressHandler = {_,_ in}) throws -> ConversionResult {
         guard !request.inputs.isEmpty else { throw NarError.invalidInput("Choose at least one file.") }
-        for url in request.inputs { guard url.isFileURL,FileManager.default.fileExists(atPath:url.path) else { failed?([url]); throw NarError.invalidInput("File not found: \(url.lastPathComponent)") } }
+        if case .move=request.operation { return try moveFiles(request,token:token,delivered:delivered,failed:failed,progress:progress) }
+        if delivered == nil || request.inputs.count == 1 {
+            for url in request.inputs { do { try requireFile(url) } catch { failed?([url]);throw error } }
+        }
         try token.check()
         let groups:[[URL]]
         if case .tool(let tool)=request.operation,[ToolKind.createPDF,.mergePDF,.createCollage,.joinVideos,.readQRCode].contains(tool) {
+            for url in request.inputs { do { try requireFile(url) } catch { failed?([url]);throw error } }
             groups=[request.inputs]
         } else { groups=request.inputs.map{[$0]} }
         let oneByOne=delivered != nil && groups.count>1
@@ -24,11 +29,11 @@ public enum ConversionEngine {
         var transaction=ExportTransaction()
         defer { transaction.cleanUp() }
         var pending:[(inputs:[URL],count:Int)]=[]
-        var result=ConversionResult(outputs:[])
+        var result=ConversionResult(outputs:[]),failure:Error?
         for (index,inputs) in groups.enumerated() {
             try token.check()
-            var completed = false
-            defer { if !completed && !token.isCancelled { failed?(inputs) } }
+            do {
+            for url in inputs { try requireFile(url) }
             let destination=request.options.outputDirectory ?? inputs[0].deletingLastPathComponent()
             let area=try transaction.makeArea(destination:destination)
             var options=request.options;options.outputDirectory=area.directory
@@ -43,9 +48,16 @@ public enum ConversionEngine {
                 result.append(saved);delivered?(saved)
                 transaction.cleanUp();transaction=ExportTransaction();pending=[]
             }
-            completed = true
             progress(Double(index+1)/Double(groups.count)*0.98,"\(oneByOne ? "Saved":"Prepared") \(index+1) of \(groups.count) files")
+            } catch {
+                if token.isCancelled { throw error }
+                failed?(inputs)
+                guard oneByOne,!isDiskFull(error) else { throw error }
+                if failure == nil { failure=error }
+                transaction.cleanUp();transaction=ExportTransaction();pending=[]
+            }
         }
+        if let failure { throw failure }
         if !oneByOne {
             progress(0.98,"Saving your files…")
             do { result=try save(transaction,pending,request:request,token:token,trash:trash) }
@@ -55,6 +67,48 @@ public enum ConversionEngine {
             }
             delivered?(result)
         }
+        progress(1,"Done")
+        return result
+    }
+
+    private static func requireFile(_ url:URL) throws {
+        guard url.isFileURL,FileManager.default.fileExists(atPath:url.path) else { throw NarError.invalidInput("File not found: \(url.lastPathComponent)") }
+    }
+
+    /// With a full disk every other file would fail too, so the job stops there.
+    static func isDiskFull(_ error:Error)->Bool {
+        let error=error as NSError
+        if error.domain == NSCocoaErrorDomain,error.code == NSFileWriteOutOfSpaceError { return true }
+        if error.domain == NSPOSIXErrorDomain,error.code == Int(ENOSPC) { return true }
+        if let cause=error.userInfo[NSUnderlyingErrorKey] as? Error,isDiskFull(cause) { return true }
+        return error.localizedDescription.contains("No space left on device")
+    }
+
+    /// Moves each file to the chosen folder. A file that cannot move does not stop the others.
+    private static func moveFiles(_ request:ConversionRequest,token:CancellationToken,delivered:((ConversionResult)->Void)?,failed:(([URL])->Void)?,progress:@escaping ProgressHandler) throws -> ConversionResult {
+        guard let folder=request.options.outputDirectory else { throw NarError.invalidInput("Choose a folder.") }
+        var result=ConversionResult(outputs:[]),failure:Error?
+        let count=Double(request.inputs.count)
+        for (index,source) in request.inputs.enumerated() {
+            try token.check()
+            let label="Moving \(source.lastPathComponent)…"
+            progress(Double(index)/count,label)
+            do {
+                var one=ConversionResult(outputs:[source])
+                if !OutputFiles.sameFolder(source.deletingLastPathComponent(),folder) {
+                    let moved=try OutputFiles.move(source,into:folder,token:token) { progress((Double(index)+$0)/count,label) }
+                    one.outputs=[moved.url]
+                    if !moved.originalRemoved { one.keptOriginals=[source] }
+                }
+                one.completedInputs=[source]
+                result.append(one);delivered?(one)
+            } catch {
+                if token.isCancelled { throw error }
+                failed?([source])
+                if failure == nil { failure=error }
+            }
+        }
+        if let failure { throw failure }
         progress(1,"Done")
         return result
     }
@@ -69,6 +123,7 @@ public enum ConversionEngine {
         case .tool(let tool):
             guard [.compress,.removeMetadata,.extractArchive].contains(tool) else { return 1 }
             stripsMetadata=tool == .removeMetadata
+        case .move: return 1
         }
         // A video made into sound or a GIF, or a copy without metadata, leaves cores free.
         let lightVideo=stripsMetadata || target == "gif" || ["mp3","m4a","wav","flac","ogg","opus","aiff","wma"].contains(target)
@@ -101,16 +156,17 @@ public enum ConversionEngine {
     /// moves each finished result into place, so names and originals are still handled one at a time.
     private static func runInParallel(_ request:ConversionRequest,width:Int,token:CancellationToken,trash:(URL) throws -> URL,delivered:(ConversionResult)->Void,failed:(([URL])->Void)?,progress:@escaping ProgressHandler) throws -> ConversionResult {
         let inputs=request.inputs,done=Finished()
-        var next=0,running=0,saved=0,failure:Error?
+        var next=0,running=0,saved=0,failure:Error?,diskFull=false
         // The bar counts finished files and the parts done of the files in work.
         let shares=Shares(count:inputs.count)
         var result=ConversionResult(outputs:[])
         progress(0,"Processing \(inputs.count) files…")
         while true {
-            while failure == nil,!token.isCancelled,running<width,next<inputs.count {
+            while !diskFull,!token.isCancelled,running<width,next<inputs.count {
                 let input=inputs[next],index=next;next += 1
                 let transaction=ExportTransaction()
                 do {
+                    try requireFile(input)
                     let area=try transaction.makeArea(destination:request.options.outputDirectory ?? input.deletingLastPathComponent())
                     var options=request.options;options.outputDirectory=area.directory
                     let staged=ConversionRequest(inputs:[input],operation:request.operation,options:options)
@@ -120,7 +176,11 @@ public enum ConversionEngine {
                             if value.isFinite,value>=0 { progress(shares.set(index,to:value),"Processing \(inputs.count) files…") }
                         } } }))
                     }
-                } catch { transaction.cleanUp();failed?([input]);failure=error }
+                } catch {
+                    transaction.cleanUp();failed?([input])
+                    if failure == nil { failure=error }
+                    diskFull=isDiskFull(error)
+                }
             }
             if running == 0 { break }
             let item=done.take();running -= 1
@@ -134,6 +194,7 @@ public enum ConversionEngine {
             } catch {
                 if !token.isCancelled { failed?([item.input]) }
                 if failure == nil { failure=error }
+                if isDiskFull(error) { diskFull=true }
             }
         }
         try token.check()
@@ -187,18 +248,32 @@ public enum ConversionEngine {
         }
         // Past this point these results cannot be cancelled: they are saved, and each swap is one quick step.
         var result=ConversionResult(outputs:[]),offset=0
+        // A disk without a Trash, such as many network disks, keeps the original next to the result.
+        var stays=false
+        func trashOrStay(_ url:URL) throws -> URL {
+            do { return try trash(url) }
+            catch { stays=(try? FileManager.default.attributesOfItem(atPath:url.path)) != nil;throw error }
+        }
         for (inputs,count) in groups {
+            stays=false
             let made=Array(outputs[offset..<offset+count]);offset += count
             guard inputs.count == 1,count >= 1 else { result.outputs += made;continue }
             if count > 1 {
                 // Many results from one original, such as one image per PDF page: they stay next to
                 // where the original was, and the original goes to the Trash like any other conversion.
-                let trashed=try trash(inputs[0])
-                result.replacements.append(Replacement(original:inputs[0],trashed:trashed,output:made[0],others:Array(made.dropFirst())))
+                do {
+                    let trashed=try trashOrStay(inputs[0])
+                    result.replacements.append(Replacement(original:inputs[0],trashed:trashed,output:made[0],others:Array(made.dropFirst())))
+                } catch where stays { result.keptOriginals.append(inputs[0]) }
                 result.outputs += made;continue
             }
-            if let replacement=try OriginalReplacement.replace(inputs[0],with:made[0],renamePattern:renamePattern,trash:trash) { result.replacements.append(replacement);result.outputs.append(replacement.output) }
-            else { result.unchanged.append(inputs[0]) }
+            do {
+                if let replacement=try OriginalReplacement.replace(inputs[0],with:made[0],renamePattern:renamePattern,trash:trashOrStay) { result.replacements.append(replacement);result.outputs.append(replacement.output) }
+                else { result.unchanged.append(inputs[0]) }
+            } catch where stays {
+                result.keptOriginals.append(inputs[0])
+                result.outputs.append(renamePattern.map { OriginalReplacement.rename(made[0],original:inputs[0],pattern:$0) } ?? made[0])
+            }
         }
         result.completedInputs = groups.flatMap { $0.inputs }
         return result
@@ -243,6 +318,7 @@ public enum ConversionEngine {
                 outputs=try ImageEngine.tool(tool,inputs:request.inputs,options:request.options,token:token)
             default: outputs=try MediaEngine.tool(tool,inputs:request.inputs,options:request.options,token:token,progress:progress)
             }
+        case .move: throw NarError.unsupported("Move does not make new files.")
         }
         try token.check();try OutputFiles.validate(outputs)
         return outputs

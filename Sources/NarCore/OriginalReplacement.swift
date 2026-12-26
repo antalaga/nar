@@ -48,8 +48,10 @@ public struct ConversionResult:Sendable {
     public var replacements:[Replacement]=[]
     /// Originals that were already as good as the result, so Nar kept them and saved nothing.
     public var unchanged:[URL]=[]
+    /// Originals that should have gone but could not, such as on a disk without a Trash. The result is saved and both files stay.
+    public internal(set) var keptOriginals:[URL]=[]
     public init(outputs:[URL],replacements:[Replacement]=[],unchanged:[URL]=[]) { self.outputs=outputs;self.replacements=replacements;self.unchanged=unchanged }
-    public mutating func append(_ other:ConversionResult) { completedInputs += other.completedInputs;outputs += other.outputs;replacements += other.replacements;unchanged += other.unchanged }
+    public mutating func append(_ other:ConversionResult) { completedInputs += other.completedInputs;outputs += other.outputs;replacements += other.replacements;unchanged += other.unchanged;keptOriginals += other.keptOriginals }
 }
 
 /// The clock time when a photo or video was taken, in the time of the place where it was taken.

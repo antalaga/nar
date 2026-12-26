@@ -11,6 +11,8 @@ enum FloatShelfEdge:String,CaseIterable { case top,right,bottom,left }
 /// a click opens it, a drag carries all files, and the dotted grip moves it.
 @MainActor final class FloatShelfController:NSWindowController,NSWindowDelegate,NSCollectionViewDataSource,NSCollectionViewDelegate,@preconcurrency QLPreviewPanelDataSource,@preconcurrency QLPreviewPanelDelegate,NSMenuItemValidation,NSMenuDelegate {
     var onClose:(()->Void)?
+    /// A move that must copy to another disk goes to Nar's job queue.
+    var onMoveToOtherDisk:(([URL],URL)->Void)?
     private(set) var isExpanded=true
     private(set) var attachedEdge:FloatShelfEdge?
     var urls:[URL] { items.map(\.url) }
@@ -414,6 +416,8 @@ enum FloatShelfEdge:String,CaseIterable { case top,right,bottom,left }
         let panel=NSOpenPanel();panel.canChooseFiles=false;panel.canChooseDirectories=true;panel.canCreateDirectories=true;panel.prompt=L10n.text("Move Here")
         panel.beginSheetModal(for:window) { [weak self] response in
             guard response == .OK,let folder=panel.url,let self else { return }
+            let urls=self.items.filter { targets.contains($0.id) }.map(\.url)
+            if let send=self.onMoveToOtherDisk,!urls.allSatisfy({ OutputFiles.sameDisk($0,folder) }) { send(urls,folder);return }
             if let failure=self.move(targets,to:folder) { self.showProblem(failure.localizedDescription) }
         }
     }
@@ -428,6 +432,15 @@ enum FloatShelfEdge:String,CaseIterable { case top,right,bottom,left }
             catch { failure=error;break }
         }
         reload();return failure
+    }
+    /// Points Float at files that a job moved.
+    func follow(_ moved:[URL:URL]) {
+        // The same file can have two spellings, such as /tmp and /private/tmp.
+        func key(_ url:URL)->String { url.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(url.lastPathComponent).path }
+        let places=Dictionary(moved.map { (key($0.key),$0.value) },uniquingKeysWith:{ $1 })
+        guard items.contains(where:{ places[key($0.url)] != nil }) else { return }
+        for index in items.indices { if let url=places[key(items[index].url)] { items[index].releaseScope();items[index]=ShelfFile(url:url) } }
+        reload()
     }
     @objc private func chooseFiles() {
         let panel=NSOpenPanel();panel.canChooseDirectories=true;panel.canChooseFiles=true;panel.allowsMultipleSelection=true;panel.prompt=L10n.text("Add to Float")

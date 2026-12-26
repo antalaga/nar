@@ -32,6 +32,45 @@ final class OutputFilesMoveTests:XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath:ours.path))
     }
 
+    /// The path for another disk: copy, then remove the original.
+    func testMoveByCopyKeepsAFolderCompleteAndTakesAFreeName() throws {
+        let destination=root.appendingPathComponent("Other disk",isDirectory:true)
+        try FileManager.default.createDirectory(at:destination.appendingPathComponent("Album"),withIntermediateDirectories:true)
+        let file=try source("a.bin",String(repeating:"x",count:3_000_000)),album=file.deletingLastPathComponent().appendingPathComponent("Album")
+        try FileManager.default.createDirectory(at:album.appendingPathComponent("Inside"),withIntermediateDirectories:true)
+        try FileManager.default.moveItem(at:file,to:album.appendingPathComponent("Inside/a.bin"))
+        try FileManager.default.createSymbolicLink(atPath:album.appendingPathComponent("link").path,withDestinationPath:"nowhere")
+        var values:[Double]=[]
+        let moved=try OutputFiles.moveByCopy(album,into:destination,token:.init()) { values.append($0) }
+        XCTAssertTrue(moved.originalRemoved)
+        XCTAssertEqual(moved.url.lastPathComponent,"Album 2")
+        XCTAssertEqual(try Data(contentsOf:moved.url.appendingPathComponent("Inside/a.bin")).count,3_000_000)
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath:moved.url.appendingPathComponent("link").path),"nowhere")
+        XCTAssertFalse(FileManager.default.fileExists(atPath:album.path))
+        XCTAssertEqual(values,values.sorted());XCTAssertGreaterThan(values.last ?? 0,0.9)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath:destination.path).sorted(),["Album","Album 2"])
+    }
+
+    func testStopDuringMoveByCopyLeavesTheOriginal() throws {
+        let destination=root.appendingPathComponent("Other disk",isDirectory:true)
+        try FileManager.default.createDirectory(at:destination,withIntermediateDirectories:true)
+        let file=try source("big.bin",String(repeating:"x",count:60_000_000)),token=CancellationToken()
+        XCTAssertThrowsError(try OutputFiles.moveByCopy(file,into:destination,token:token) { _ in token.cancel() })
+        XCTAssertEqual(try Data(contentsOf:file).count,60_000_000)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath:destination.path),[])
+    }
+
+    func testMoveJobGoesOnAfterAMissingFile() throws {
+        let destination=root.appendingPathComponent("Destination",isDirectory:true)
+        try FileManager.default.createDirectory(at:destination,withIntermediateDirectories:true)
+        let missing=root.appendingPathComponent("Missing.txt"),file=try source("b.txt","b")
+        var options=OperationOptions();options.outputDirectory=destination
+        var failed:[URL]=[],done=ConversionResult(outputs:[])
+        XCTAssertThrowsError(try ConversionEngine.runWithResult(.init(inputs:[missing,file],operation:.move,options:options),delivered:{ done.append($0) },failed:{ failed += $0 }))
+        XCTAssertEqual(failed,[missing]);XCTAssertEqual(done.completedInputs,[file])
+        XCTAssertEqual(done.outputs.map(\.lastPathComponent),["b.txt"])
+    }
+
     func testMoveKeepsNamesExistingItemsAndDanglingLinks() throws {
         let destination=root.appendingPathComponent("Destination",isDirectory:true)
         try FileManager.default.createDirectory(at:destination,withIntermediateDirectories:true)
