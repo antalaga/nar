@@ -57,9 +57,6 @@ def main():
     WORK.mkdir(parents=True, exist_ok=True)
     for item in SOURCES: acquire(item)
     node = os.environ.get("NAR_NODE") or shutil.which("node")
-    if not node:
-        candidate = Path.home() / ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node"
-        if candidate.is_file(): node = str(candidate)
     if not node: raise RuntimeError("Set NAR_NODE to a Node 22+ executable for this build step.")
     subprocess.run([node, str(ROOT / "scripts/pages-make-seed.mjs")], cwd=ROOT, check=True)
     bundle = ROOT / "Resources/PagesInterop.js"
