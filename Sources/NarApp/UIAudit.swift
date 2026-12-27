@@ -6,15 +6,17 @@ import NarCore
 struct UIAuditOptions {
     static let scenes=["download","settings.general","settings.wheel","settings.formats","settings.ai","settings.about","chat.setup","chat.conversation","wheel.pdf-multiple","editor.crop-image","editor.annotate-image","editor.frame-image"]
     var output:URL
-    static let supportedScenes=scenes+["pdf.password","jobs.queue"]+photoScenes+videoScenes+["editor.audio","setup.tools","wheel.windows","wheel.text","wheel.web","wheel.folder","folder.metadata"]+wheelScenes+textScenes
+    // One array of arrays: Xcode 16 cannot check a long chain of + in time.
+    static let supportedScenes:[String]=[scenes,photoScenes,videoScenes,wheelScenes,textScenes,otherScenes].flatMap { $0 }
+    static let otherScenes:[String]=["pdf.password","jobs.queue","editor.audio","setup.tools","wheel.windows","wheel.text","wheel.web","wheel.folder","folder.metadata"]
     /// The four text windows with a sample answer. They do not use an AI service.
-    static let textScenes=TextAction.allCases.map { "text."+$0.rawValue }+["text.correct-clean","text.correct-style","text.error"]
+    static let textScenes:[String]=TextAction.allCases.map { "text."+$0.rawValue }+["text.correct-clean","text.correct-style","text.error"]
     /// The wheel for one photo with each group open and one slice lit, for the README.
     static let wheelScenes=["wheel.convert","wheel.change","wheel.send","wheel.info"]
     /// Review scenes for the photo tools; run them with --scenes.
     static let photoScenes=["editor.collage","editor.edit-image","editor.redact-image","editor.compress-image","editor.metadata-image","reader.text"]
     /// Review scenes for the video tools. They need ffmpeg to make the sample video.
-    static let videoScenes=["editVideo","trimVideo","cropVideo","redactVideo","splitVideo","videoSnapshots","changeVideoSpeed","compress","removeMetadata","muteVideo"].map { "editor.video-"+$0 }
+    static let videoScenes:[String]=["editVideo","trimVideo","cropVideo","redactVideo","splitVideo","videoSnapshots","changeVideoSpeed","compress","removeMetadata","muteVideo"].map { "editor.video-"+$0 }
     var scenes=Self.scenes
     var appearances=["light","dark"]
     var languages=["en"]
