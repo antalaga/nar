@@ -12,6 +12,7 @@ public struct MediaStream: Sendable, Equatable {
     public let bitsPerSample: Int?
     public let bitsPerRawSample: Int?
     public let sampleFormat: String?
+    public let pixelFormat: String?
     public let bitRate: Int?
     public let frameRate: Double?
     public let isAttachedPicture: Bool
@@ -86,7 +87,7 @@ extension MediaEngine {
                 sampleRate: count(item["sample_rate"], upTo: Int(Int32.max)),
                 bitsPerSample: integer(item["bits_per_sample"]),
                 bitsPerRawSample: integer(item["bits_per_raw_sample"]),
-                sampleFormat: item["sample_fmt"] as? String, bitRate: integer(item["bit_rate"]),
+                sampleFormat: item["sample_fmt"] as? String, pixelFormat: item["pix_fmt"] as? String, bitRate: integer(item["bit_rate"]),
                 frameRate: fraction(item["avg_frame_rate"] as? String)
                     ?? fraction(item["r_frame_rate"] as? String),
                 isAttachedPicture: integer(disposition["attached_pic"]) == 1, rotation: rotation,

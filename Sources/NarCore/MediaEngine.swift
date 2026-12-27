@@ -80,6 +80,8 @@ public enum MediaEngine {
         try validateQuality(options.quality)
         try validateMediaPreferences(options)
         let output = try outputURL(input, ext: ext, options: options)
+        let copies = try canCopyVideo(input, info: info, ext: ext, options: options, token: token)
+        let chip = !copies && prefersVideoChip(info, ext: ext, options: options)
         var arguments = ["-i", input.path]
         if audioFormats.contains(ext) {
             try requireAudio(info)
@@ -105,16 +107,30 @@ public enum MediaEngine {
                 arguments += videoEncoding(ext, quality: options.quality, audioBitrate: options.audioBitrate * 1000, sourceAudio: info.audio)
             }
         }
-        if options.preserveMetadata {
-            arguments += ["-map_metadata", "0"]
-            // Ogg keeps Vorbis/Opus comments on the audio stream; other containers write file-level tags.
-            if info.format.split(separator: ",").contains("ogg"), info.audio?.metadata.isEmpty == false { arguments += ["-map_metadata", "0:s:a:0"] }
-            // Apple devices store location, make, model and capture date as QuickTime keys. The MP4/MOV
-            // muxer writes only its fixed tag list unless those keys are requested; -movflags is set once.
-            if info.metadata.keys.contains(where: { $0.hasPrefix("com.apple.quicktime.") }), let flags = arguments.firstIndex(of: "-movflags") { arguments[flags + 1] += "+use_metadata_tags" }
-        } else { arguments += ["-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1"] }
-        arguments += metadataArguments(options.metadata)
-        try render(arguments, to: output, token: token, duration: info.duration, progress: progress)
+        // The same command for the quick ways: only the video part differs.
+        let quick = copies ? copyingVideo(arguments, info: info, options: options) : chip ? usingVideoChip(arguments, quality: options.quality) : nil
+        func finished(_ start: [String]) -> [String] {
+            var arguments = start
+            if options.preserveMetadata {
+                arguments += ["-map_metadata", "0"]
+                // Ogg keeps Vorbis/Opus comments on the audio stream; other containers write file-level tags.
+                if info.format.split(separator: ",").contains("ogg"), info.audio?.metadata.isEmpty == false { arguments += ["-map_metadata", "0:s:a:0"] }
+                // Apple devices store location, make, model and capture date as QuickTime keys. The MP4/MOV
+                // muxer writes only its fixed tag list unless those keys are requested; -movflags is set once.
+                if info.metadata.keys.contains(where: { $0.hasPrefix("com.apple.quicktime.") }), let flags = arguments.firstIndex(of: "-movflags") { arguments[flags + 1] += "+use_metadata_tags" }
+            } else { arguments += ["-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1"] }
+            return arguments + metadataArguments(options.metadata)
+        }
+        if let quick {
+            do {
+                try render(finished(quick), to: output, token: token, duration: info.duration, progress: progress)
+                return [output]
+            } catch NarError.failed(let reason) where !reason.contains("No space left") && !FileManager.default.fileExists(atPath: output.path) {
+                // An unusual file, or a Mac without this encoder: the normal way always works.
+                try token.check()
+            }
+        }
+        try render(finished(arguments), to: output, token: token, duration: info.duration, progress: progress)
         return [output]
     }
 
@@ -903,6 +919,56 @@ public enum MediaEngine {
         var fallback = arguments
         fallback[bitrate] = "-q:a"; fallback[bitrate + 1] = decimal(quality)
         return fallback
+    }
+
+    /// MOV, MP4 and MKV can hold the same H.264 video. When nothing about the picture changes, Nar copies it:
+    /// no quality is lost and it takes a moment. "Smaller File" still makes the video smaller.
+    private static func canCopyVideo(_ input: URL, info: MediaInfo, ext: String, options: OperationOptions, token: CancellationToken) throws -> Bool {
+        guard ["mp4", "mov", "m4v", "mkv"].contains(ext), input.pathExtension.lowercased() != ext, options.quality >= 0.8,
+              options.width == nil, options.height == nil,
+              let video = info.video, video.codec == "h264", video.pixelFormat == "yuv420p", video.index == info.streams.first(where: { $0.kind == "video" })?.index,
+              options.videoMaxHeight <= 0 || (video.height ?? .max) <= options.videoMaxHeight,
+              ext != "mkv" || video.rotation == 0,
+              !Set(info.format.split(separator: ",").map(String.init)).isDisjoint(with: ["mov", "mp4", "matroska"]) else { return false }
+        // A video trimmed without saving again still holds the frames before its start. A copy would carry them along.
+        let first = try ProcessRunner.run(Dependencies.executable("ffprobe"), ["-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1", "-show_entries", "packet=flags", "-of", "csv=p=0", input.path], token: token)
+        let flags = String(decoding: first.output, as: UTF8.self)
+        return flags.contains("K") && !flags.contains("D")
+    }
+
+    private static func copyingVideo(_ encoding: [String], info: MediaInfo, options: OperationOptions) -> [String] {
+        var arguments = withoutVideoEncoder(encoding)
+        if let filter = arguments.firstIndex(of: "-vf") { arguments.removeSubrange(filter...(filter + 1)) }
+        arguments += ["-c:v", "copy"]
+        // Cameras can store data inside the video itself.
+        if !options.preserveMetadata { arguments += ["-bsf:v", "filter_units=remove_types=6"] }
+        if info.audio?.codec == "aac", let rate = info.audio?.bitRate, rate <= options.audioBitrate * 1100, let codec = arguments.firstIndex(of: "-c:a") {
+            // Take out the audio encoder and its settings, up to the container flags.
+            let end = arguments[codec...].firstIndex { ["-movflags", "-c:v"].contains($0) } ?? arguments.endIndex
+            arguments.replaceSubrange(codec..<end, with: ["-c:a", "copy"])
+        }
+        return arguments
+    }
+
+    /// Measured with VMAF on 4K footage: the chip reaches the same picture quality as x264 about four times faster, in a
+    /// somewhat larger file. Smaller videos are quick without it, so there the smaller file wins.
+    private static func prefersVideoChip(_ info: MediaInfo, ext: String, options: OperationOptions) -> Bool {
+        guard ["mp4", "mov", "m4v", "mkv"].contains(ext), options.quality >= 0.8, options.width == nil, options.height == nil,
+              options.videoMaxHeight <= 0 || options.videoMaxHeight > 1088, let video = info.video else { return false }
+        return (video.width ?? 0) * (video.height ?? 0) > 1920 * 1200
+    }
+
+    private static func usingVideoChip(_ encoding: [String], quality: Double) -> [String] {
+        let level = min(85, Int((72 + (quality - 0.8) / 0.15 * 8).rounded()))
+        return withoutVideoEncoder(encoding) + ["-c:v", "h264_videotoolbox", "-q:v", String(level), "-profile:v", "high", "-g", "240", "-pix_fmt", "yuv420p"]
+    }
+
+    private static func withoutVideoEncoder(_ encoding: [String]) -> [String] {
+        var arguments = encoding
+        for option in ["-c:v", "-preset", "-crf", "-pix_fmt"] {
+            if let index = arguments.firstIndex(of: option) { arguments.removeSubrange(index...(index + 1)) }
+        }
+        return arguments
     }
 
     private static func videoEncoding(_ ext: String, quality: Double, copyAudio: Bool = false, audioBitrate: Int = 192000, sourceAudio: MediaStream? = nil) -> [String] {

@@ -73,7 +73,7 @@ public struct TextPage:Sendable,Identifiable {
     public var id=UUID()
     public let sourceName:String
     public let page:Int?
-    public let image:CGImage
+    public internal(set) var image:CGImage
     public var lines:[TextLine]
     public var findings:[TextFinding]
     public var codes: [TextFinding] { findings.filter { $0.kind == .code } }
@@ -252,10 +252,7 @@ public enum TextReaderEngine {
                     for pageIndex in 0..<document.pageCount {
                         try token.check()
                         guard let page=document.page(at:pageIndex) else { continue }
-                        let box=page.bounds(for:.cropBox),size=abs(page.rotation)%180==90 ? CGSize(width:box.height,height:box.width):box.size,scale=min(3,4096/max(size.width,size.height))
-                        let thumbnail=page.thumbnail(of:NSSize(width:max(1,size.width*scale),height:max(1,size.height*scale)),for:.cropBox)
-                        guard let image=thumbnail.cgImage(forProposedRect:nil,context:nil,hints:nil) else { throw NarError.failed("Could not render PDF page \(pageIndex+1).") }
-                        report.pages.append(try readImage(image,name:input.lastPathComponent,page:pageIndex+1,accurate:accurate,token:token))
+                        report.pages.append(try autoreleasepool { try readPage(page,name:input.lastPathComponent,number:pageIndex+1,accurate:accurate,token:token) })
                         progress((Double(index)+Double(pageIndex+1)/Double(max(1,document.pageCount)))/Double(max(1,inputs.count)),"\(input.lastPathComponent), page \(pageIndex+1)")
                     }
                 } else {
@@ -304,7 +301,12 @@ public enum TextReaderEngine {
         // A stray dot or arrow is not text.
         lines = withoutCutScraps(lines).filter { $0.text.contains { $0.isLetter || $0.isNumber } }
         if accurate { lines = try completeTitles(lines, in: flat, token: token) }
-        lines = outsideCodes(lines, findings)
+        return textPage(image, name: name, page: page, lines: lines, codes: findings)
+    }
+
+    /// Puts lines and codes together, and finds links, email addresses and phone numbers.
+    static func textPage(_ image: CGImage, name: String, page: Int?, lines: [TextLine], codes: [TextFinding]) -> TextPage {
+        var lines = outsideCodes(lines, codes), findings = codes
         lines.sort { $0.box.midY < $1.box.midY }
         var seen = Set<String>()
         findings += detectedItems(in: lines.map(\.text).joined(separator: "\n")).filter {

@@ -282,12 +282,14 @@ final class WheelView:NSView {
     }
     /// During a drag, DragMonitor takes the scroll first to change the menu; any other scroll closes the wheel.
     override func scrollWheel(with event:NSEvent) { onCancel?() }
+    private var dragged=DragContents()
     private func incoming(_ sender:NSDraggingInfo)->Bool {
         if text != nil {
             guard sender.draggingPasteboard.string(forType:.string) != nil else { return false }
             updateSelection(convert(sender.draggingLocation,from:nil));return true
         }
-        let urls=WebLinkPayload.urls(from:sender.draggingPasteboard)
+        dragged.read(sender.draggingPasteboard,wantsText:false)
+        let urls=dragged.urls
         guard !urls.isEmpty else { return false }
         // Many dragged files cover the petals. Over the wheel, macOS gathers them into one small stack at the
         // pointer (as over the Dock); they spread out again when the drag leaves the wheel.
@@ -310,7 +312,8 @@ final class WheelAccessibilityItem:NSAccessibilityElement {
 }
 
 @MainActor final class DragMonitor {
-    private var timer:Timer?
+    private var watch:Int?
+    private var contents=DragContents()
     private var shown=false
     private var lastMode:WheelMode?
     private var downOrigin=NSPoint.zero
@@ -336,8 +339,9 @@ final class WheelAccessibilityItem:NSAccessibilityElement {
     init(onEnd:@escaping()->Void,onActivate:@escaping([URL],WheelMode,NSPoint)->Void) {
         self.onEnd=onEnd
         self.onActivate=onActivate
-        timer=Timer(timeInterval:0.025,repeats:true) { [weak self] _ in Task { @MainActor in self?.tick() } }
-        RunLoop.main.add(timer!,forMode:.common)
+        watch=PointerWatch.shared.add(began:{ [weak self] point,prompt in
+            self?.downOrigin=point;self?.session.began(changeCount:NSPasteboard(name:.drag).changeCount,prompt:prompt)
+        },tick:{ [weak self] in self?.tick() })
         // Over Finder the global monitor sees the scroll; over Nar's own wheel the local one does,
         // and swallows it so the wheel does not treat it as a cancel. Neither needs a permission.
         if let global=NSEvent.addGlobalMonitorForEvents(matching:.scrollWheel,handler:{ [weak self] event in MainActor.assumeIsolated { _=self?.scrolled(event) } }) { scrollMonitors.append(global) }
@@ -392,11 +396,12 @@ final class WheelAccessibilityItem:NSAccessibilityElement {
         }
     }
     private func tick() {
-        let down=NSEvent.pressedMouseButtons & 1 != 0 || CGEventSource.buttonState(.combinedSessionState,button:.left)
+        let down=PointerWatch.shared.down
         let globalFlags=NSEvent.ModifierFlags(rawValue:UInt(CGEventSource.flagsState(.combinedSessionState).rawValue))
         let flags=NSEvent.modifierFlags.union(globalFlags).intersection([.shift,.command,.control,.option])
         let board=NSPasteboard(name:.drag)
-        let fresh=session.containsFreshDrag(isDown:down,changeCount:board.changeCount,now:ProcessInfo.processInfo.systemUptime)
+        let fresh=session.isFresh(changeCount:board.changeCount)
+        if !down { session.ended(changeCount:board.changeCount) }
         #if DEBUG
         let trace="drag down=\(down) flags=\(flags.rawValue) pasteboard=\(board.changeCount) shown=\(shown)"
         if trace != traceState {
@@ -408,19 +413,20 @@ final class WheelAccessibilityItem:NSAccessibilityElement {
         #endif
         guard down,UserDefaults.standard.bool(forKey:"enabled") else {
             if shown { onEnd() }
-            shown=false;lastMode=nil;downOrigin=NSEvent.mouseLocation
+            shown=false;lastMode=nil
             chosenMode=nil;lastFlagMode=nil;dragURLs=nil;dragText=nil;textWanted=false;forward=0;stepper.reset();return
         }
         let point=NSEvent.mouseLocation
         guard hypot(point.x-downOrigin.x,point.y-downOrigin.y)>4,fresh else { return }
         // Selected text opens the text actions, when an AI service is in use: with a wheel key held,
         // or with a scroll, the same two ways as files.
-        if onText != nil,AIConnectionStore.shared.hasActiveService,let text=WebLinkPayload.selectedText(from:board) {
+        contents.read(board,wantsText:onText != nil && AIConnectionStore.shared.hasActiveService)
+        if let text=contents.text {
             dragText=text
             guard !shown,Self.mode(for:flags) != nil || textWanted else { return }
             shown=true;lastMode = .actions;onText?(text,point);return
         }
-        let urls=WebLinkPayload.urls(from:board)
+        let urls=contents.urls
         guard !urls.isEmpty else { return }
         dragURLs=urls
         let flagMode=Self.mode(for:flags)

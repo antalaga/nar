@@ -28,9 +28,12 @@ enum WindowPlacementGlyph {
         /// A scroll during the drag asks for the wheel, like a held ⇧ or ⌘ (and like a file drag).
         var scrolled=false
     }
-    private var timer:Timer?
+    private var watch:Int?
     private var target:Target?
     private var wasDown=false
+    private var downPoint=NSPoint.zero
+    /// The window is looked up once, when the pointer first moves. A plain click never asks another app.
+    private var lookedUp=false
     private var fileSession=DragPasteboardSession()
     private var wheelPanel:NSPanel?
     private var wheel:WheelView?
@@ -47,10 +50,11 @@ enum WindowPlacementGlyph {
 
     init(fileWheelIsVisible:@escaping()->Bool) {
         self.fileWheelIsVisible=fileWheelIsVisible
-        timer=Timer(timeInterval:0.025,repeats:true) { [weak self] _ in
-            Task { @MainActor in self?.tick() }
-        }
-        RunLoop.main.add(timer!,forMode:.common)
+        watch=PointerWatch.shared.add(began:{ [weak self] point,prompt in
+            guard let self else { return }
+            downPoint=point;lookedUp=false;placementTask?.cancel();stepper.reset();target=nil
+            fileSession.began(changeCount:NSPasteboard(name:.drag).changeCount,prompt:prompt)
+        },tick:{ [weak self] in self?.tick() })
         // Over other apps the global monitor sees the scroll; over Nar's own windows the local one does.
         if let global=NSEvent.addGlobalMonitorForEvents(matching:.scrollWheel,handler:{ [weak self] event in MainActor.assumeIsolated { _=self?.scrolled(event) } }) { scrollMonitors.append(global) }
         if let local=NSEvent.addLocalMonitorForEvents(matching:.scrollWheel,handler:{ [weak self] event in
@@ -60,7 +64,7 @@ enum WindowPlacementGlyph {
     }
 
     func stop() {
-        placementTask?.cancel();timer?.invalidate();timer=nil;cancel();target=nil
+        placementTask?.cancel();if let watch { PointerWatch.shared.remove(watch) };watch=nil;cancel();target=nil
         scrollMonitors.forEach(NSEvent.removeMonitor);scrollMonitors=[]
     }
 
@@ -87,9 +91,9 @@ enum WindowPlacementGlyph {
     }
 
     private func tick() {
-        let down=NSEvent.pressedMouseButtons & 1 != 0 || CGEventSource.buttonState(.combinedSessionState,button:.left)
-        let freshFile=fileSession.containsFreshDrag(isDown:down,changeCount:NSPasteboard(name:.drag).changeCount,
-                                                    now:ProcessInfo.processInfo.systemUptime)
+        let down=PointerWatch.shared.down,dragCount=NSPasteboard(name:.drag).changeCount
+        let freshFile=fileSession.isFresh(changeCount:dragCount)
+        if !down { fileSession.ended(changeCount:dragCount) }
         let point=NSEvent.mouseLocation
         let now=ProcessInfo.processInfo.systemUptime
         if now>=nextAccessibilityCheck { accessibilityTrusted=AXIsProcessTrusted();nextAccessibilityCheck=now+1 }
@@ -113,7 +117,11 @@ enum WindowPlacementGlyph {
             } else { cancel();target=nil }
             return
         }
-        if !wasDown { placementTask?.cancel();stepper.reset();target=capture(at:point) }
+        if !lookedUp,!freshFile,point != downPoint {
+            lookedUp=true
+            // The window follows the pointer, so it is under the pointer now or still where the button went down.
+            target=capture(at:point) ?? capture(at:downPoint)
+        }
         guard var candidate=target else { return }
         if CGEventSource.keyState(.combinedSessionState,key:53) {
             candidate.intent.cancel();target=candidate;cancel();return
