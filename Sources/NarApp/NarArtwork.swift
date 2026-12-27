@@ -1,130 +1,142 @@
 import AppKit
 
-/// Shared vector artwork: the app, menu bar, installer icon and brand exports
-/// all draw the same half pomegranate ("nar") with its crown, ruby seeds,
-/// pale pith, two leaves and a few loose seeds.
+/// Nar's logo. The app, the menu bar, the app icon and the pictures for GitHub all draw it from here.
+/// The tile, the skin, the crown and the size are those of Nar Player's logo, so the two apps look like
+/// one family. The inside is Nar's own: round seeds in rows and cream veins, with no play sign.
+/// Points are in the 1024 square of Nar Player's icon, with y down. After a change, run the command in
+/// scripts/make-icon.swift.
 enum NarArtwork {
     static let gold=NSColor(srgbRed:0.89,green:0.72,blue:0.35,alpha:1)
     static let ink=NSColor(srgbRed:0.20,green:0.25,blue:0.14,alpha:1)
-    private static let ruby=NSColor(srgbRed:0.86,green:0.10,blue:0.23,alpha:1)
-    private static let deepRuby=NSColor(srgbRed:0.52,green:0.04,blue:0.14,alpha:1)
-    private static let pith=NSColor(srgbRed:1.0,green:0.91,blue:0.74,alpha:1)
-    private static let center=CGPoint(x:0.50,y:0.60)
-    private static let radius:CGFloat=0.35
-    /// Map a point drawn around a fruit of radius 0.265 centred at (0.665, 0.665) onto this one.
-    private static func hp(_ x:CGFloat,_ y:CGFloat)->CGPoint {
-        let k=radius/0.265
-        return CGPoint(x:center.x+(x-0.665)*k,y:center.y+(y-0.665)*k)
+    private static let center=CGPoint(x:512,y:570)
+    /// The square around the fruit and its crown, for the logo without a tile.
+    private static let markSquare=CGRect(x:152,y:158,width:720,height:720)
+    private static func rgb(_ hex:Int,_ alpha:CGFloat=1)->CGColor {
+        CGColor(srgbRed:CGFloat(hex>>16&255)/255,green:CGFloat(hex>>8&255)/255,blue:CGFloat(hex&255)/255,alpha:alpha)
     }
-    private static func rgb(_ r:CGFloat,_ g:CGFloat,_ b:CGFloat,_ a:CGFloat=1)->CGColor { CGColor(srgbRed:r,green:g,blue:b,alpha:a) }
-    private static func gradient(_ colors:[CGColor],_ locations:[CGFloat])->CGGradient { CGGradient(colorsSpace:CGColorSpace(name:CGColorSpace.sRGB),colors:colors as CFArray,locations:locations)! }
+    private static func gradient(_ stops:[(CGFloat,CGColor)])->CGGradient {
+        CGGradient(colorsSpace:CGColorSpace(name:CGColorSpace.sRGB),colors:stops.map(\.1) as CFArray,locations:stops.map(\.0))!
+    }
+    private static func circle(_ point:CGPoint,_ radius:CGFloat)->CGRect { CGRect(x:point.x-radius,y:point.y-radius,width:2*radius,height:2*radius) }
+    private static func fill(_ c:CGContext,_ path:CGPath,_ colors:CGGradient,from start:CGPoint,to end:CGPoint) {
+        c.saveGState();c.addPath(path);c.clip();c.drawLinearGradient(colors,start:start,end:end,options:[.drawsBeforeStartLocation,.drawsAfterEndLocation]);c.restoreGState()
+    }
 
-    /// One pointed sepal from a base point to a tip, bowed a little to look like a petal.
-    private static func petal(base:CGPoint,tip:CGPoint,width:CGFloat)->CGPath {
-        let dx=tip.x-base.x,dy=tip.y-base.y,len=max(0.001,hypot(dx,dy)),nx = -dy/len,ny=dx/len
-        let mid=CGPoint(x:base.x+dx*0.5,y:base.y+dy*0.5)
-        let p=CGMutablePath();p.move(to:CGPoint(x:base.x-nx*width*0.5,y:base.y-ny*width*0.5))
-        p.addQuadCurve(to:tip,control:CGPoint(x:mid.x-nx*width,y:mid.y-ny*width))
-        p.addQuadCurve(to:CGPoint(x:base.x+nx*width*0.5,y:base.y+ny*width*0.5),control:CGPoint(x:mid.x+nx*width,y:mid.y+ny*width));p.closeSubpath();return p
+    // MARK: Shapes shared with Nar Player
+
+    private static let tile=CGPath(roundedRect:CGRect(x:100,y:100,width:824,height:824),cornerWidth:185,cornerHeight:185,transform:nil)
+    /// The two sepals behind the crown.
+    private static let backSepals:CGPath={
+        let p=CGMutablePath()
+        p.move(to:CGPoint(x:462,y:302));p.addQuadCurve(to:CGPoint(x:434,y:172),control:CGPoint(x:418,y:224));p.addQuadCurve(to:CGPoint(x:500,y:302),control:CGPoint(x:486,y:206));p.closeSubpath()
+        p.move(to:CGPoint(x:562,y:302));p.addQuadCurve(to:CGPoint(x:590,y:172),control:CGPoint(x:606,y:224));p.addQuadCurve(to:CGPoint(x:524,y:302),control:CGPoint(x:538,y:206));p.closeSubpath()
+        return p
+    }()
+    private static let crown:CGPath={
+        let p=CGMutablePath()
+        p.move(to:CGPoint(x:352,y:216))
+        p.addCurve(to:CGPoint(x:437,y:284),control1:CGPoint(x:408,y:222),control2:CGPoint(x:438,y:250))
+        p.addCurve(to:CGPoint(x:366,y:340),control1:CGPoint(x:436,y:312),control2:CGPoint(x:408,y:324))
+        p.addLine(to:CGPoint(x:512,y:420));p.addLine(to:CGPoint(x:658,y:340))
+        p.addCurve(to:CGPoint(x:587,y:284),control1:CGPoint(x:616,y:324),control2:CGPoint(x:588,y:312))
+        p.addCurve(to:CGPoint(x:672,y:216),control1:CGPoint(x:586,y:250),control2:CGPoint(x:616,y:222))
+        p.addCurve(to:CGPoint(x:560,y:250),control1:CGPoint(x:622,y:196),control2:CGPoint(x:582,y:210))
+        p.addQuadCurve(to:CGPoint(x:512,y:168),control:CGPoint(x:546,y:200))
+        p.addQuadCurve(to:CGPoint(x:464,y:250),control:CGPoint(x:478,y:200))
+        p.addCurve(to:CGPoint(x:352,y:216),control1:CGPoint(x:442,y:210),control2:CGPoint(x:402,y:196));p.closeSubpath()
+        return p
+    }()
+    /// A shape with its 8 point round edge: the shape itself, then the edge.
+    private static func round(_ path:CGPath)->[CGPath] { [path,path.copy(strokingWithWidth:8,lineCap:.round,lineJoin:.round,miterLimit:4)] }
+    private static func skin(_ c:CGContext,shadow:CGFloat) {
+        for path in round(backSepals) { fill(c,path,gradient([(0,rgb(0xD9704A)),(1,rgb(0x8E1C33))]),from:CGPoint(x:512,y:168),to:CGPoint(x:512,y:306)) }
+        c.saveGState()
+        if shadow>0 { c.setShadow(offset:CGSize(width:0,height:-12*shadow),blur:28*shadow,color:rgb(0,0.28)) }
+        c.beginTransparencyLayer(auxiliaryInfo:nil)
+        let colors=gradient([(0,rgb(0xF8A877)),(0.2,rgb(0xEE6A6C)),(0.42,rgb(0xEC5A72)),(1,rgb(0xC41C43))])
+        for path in round(crown)+[CGPath(ellipseIn:circle(center,294),transform:nil)] { fill(c,path,colors,from:CGPoint(x:470,y:170),to:CGPoint(x:560,y:860)) }
+        c.endTransparencyLayer();c.restoreGState()
+        c.setFillColor(rgb(0xFCEBD0));c.fillEllipse(in:circle(center,266))
     }
-    private static func crown()->[CGPath] {
-        let b=[(0.60,0.43),(0.63,0.425),(0.665,0.42),(0.70,0.425),(0.73,0.43)]
-        let t=[(0.52,0.335),(0.575,0.285),(0.655,0.262),(0.745,0.288),(0.80,0.34)]
-        return zip(b,t).map { petal(base:hp($0.0,$0.1),tip:hp($1.0,$1.1),width:0.055) }
+
+    // MARK: Nar's own inside
+
+    private static let cream=rgb(0xFFE8BD)
+    private static func seed(_ c:CGContext,_ point:CGPoint,_ r:CGFloat) {
+        c.saveGState();c.addEllipse(in:circle(point,r));c.clip()
+        c.drawRadialGradient(gradient([(0,rgb(0xFF5E78)),(0.55,rgb(0xDC1B42)),(1,rgb(0xA80E31))]),startCenter:CGPoint(x:point.x-r*0.3,y:point.y-r*0.36),startRadius:0,endCenter:point,endRadius:r*1.12,options:[.drawsAfterEndLocation])
+        c.restoreGState()
+        c.setFillColor(rgb(0xFFFFFF,0.6));c.fillEllipse(in:CGRect(x:point.x-r*0.52,y:point.y-r*0.62,width:r*0.42,height:r*0.52))
     }
-    private static func leaf(base:CGPoint,tip:CGPoint,bulge:CGFloat)->CGPath {
-        let dx=tip.x-base.x,dy=tip.y-base.y,len=max(0.001,hypot(dx,dy)),nx = -dy/len,ny=dx/len
-        let mid=CGPoint(x:base.x+dx*0.5,y:base.y+dy*0.5)
-        let p=CGMutablePath();p.move(to:base)
-        p.addQuadCurve(to:tip,control:CGPoint(x:mid.x+nx*bulge*2,y:mid.y+ny*bulge*2))
-        p.addQuadCurve(to:base,control:CGPoint(x:mid.x-nx*bulge*2,y:mid.y-ny*bulge*2));p.closeSubpath();return p
-    }
-    private static func seed(_ c:CGContext,_ x:CGFloat,_ y:CGFloat,_ r:CGFloat) {
-        c.setFillColor(deepRuby.cgColor);c.fillEllipse(in:CGRect(x:x-r,y:y-r,width:2*r,height:2*r))
-        c.setFillColor(ruby.cgColor);c.fillEllipse(in:CGRect(x:x-r*0.86,y:y-r*0.86,width:1.72*r,height:1.72*r))
-        c.setFillColor(NSColor.white.withAlphaComponent(0.6).cgColor);c.fillEllipse(in:CGRect(x:x-r*0.55,y:y-r*0.66,width:r*0.5,height:r*0.62))
-    }
-    private static func sparkle(_ c:CGContext,_ x:CGFloat,_ y:CGFloat,_ r:CGFloat,_ color:CGColor) {
-        let p=CGMutablePath();p.move(to:CGPoint(x:x,y:y-r));p.addQuadCurve(to:CGPoint(x:x+r,y:y),control:CGPoint(x:x+r*0.15,y:y-r*0.15))
-        p.addQuadCurve(to:CGPoint(x:x,y:y+r),control:CGPoint(x:x+r*0.15,y:y+r*0.15));p.addQuadCurve(to:CGPoint(x:x-r,y:y),control:CGPoint(x:x-r*0.15,y:y+r*0.15))
-        p.addQuadCurve(to:CGPoint(x:x,y:y-r),control:CGPoint(x:x-r*0.15,y:y-r*0.15));c.setFillColor(color);c.addPath(p);c.fillPath()
-    }
-    /// Seed positions inside the fruit: a staggered grid kept off the rim.
-    private static func seeds(spacing:CGFloat,margin:CGFloat)->[CGPoint] {
-        var points=[CGPoint](),row=0,y=center.y-radius+0.05
-        while y<center.y+radius {
-            var x=center.x-radius+(row%2==0 ? 0.04:0.04+spacing/2)
-            while x<center.x+radius {
-                if hypot(x-center.x,y-center.y)<radius-margin { points.append(CGPoint(x:x,y:y)) }
-                x+=spacing
+    /// Seeds in rows, each row moved by half a step.
+    private static func seeds(step:CGFloat,limit:CGFloat)->[CGPoint] {
+        var points:[CGPoint]=[]
+        for row in -6...6 {
+            let y=center.y+CGFloat(row)*step*0.9,shift=row%2 == 0 ? 0:step/2
+            for column in -7...7 {
+                let x=center.x+CGFloat(column)*step+shift
+                if hypot(x-center.x,y-center.y)<limit { points.append(CGPoint(x:x,y:y)) }
             }
-            y+=spacing*0.9;row+=1
         }
         return points
     }
+    /// The cream wedge under the crown, and the veins that grow from its point.
+    private static let wedge:CGPath={
+        let p=CGMutablePath();p.move(to:CGPoint(x:436,y:300));p.addLine(to:CGPoint(x:588,y:300))
+        p.addQuadCurve(to:CGPoint(x:522,y:540),control:CGPoint(x:566,y:426));p.addQuadCurve(to:CGPoint(x:502,y:540),control:CGPoint(x:512,y:556))
+        p.addQuadCurve(to:CGPoint(x:436,y:300),control:CGPoint(x:458,y:426));p.closeSubpath();return p
+    }()
+    private static func inside(_ c:CGContext,simple:Bool) {
+        c.setFillColor(rgb(0x7A0A25));c.fillEllipse(in:circle(center,simple ? 226:242))
+        c.saveGState();c.addEllipse(in:circle(center,266));c.clip()
+        if simple { for point in seeds(step:124,limit:190) { seed(c,point,54) } }
+        else { for point in seeds(step:58,limit:218) { seed(c,point,26) } }
+        c.addPath(wedge);c.setFillColor(cream);c.fillPath()
+        if !simple {
+            c.setStrokeColor(cream);c.setLineWidth(17);c.setLineCap(.round)
+            for (end,bend) in [(CGPoint(x:404,y:684),CGPoint(x:436,y:590)),(CGPoint(x:512,y:742),CGPoint(x:512,y:640)),(CGPoint(x:620,y:684),CGPoint(x:588,y:590))] {
+                c.move(to:CGPoint(x:512,y:534));c.addQuadCurve(to:end,control:bend);c.strokePath()
+            }
+        }
+        c.restoreGState()
+    }
 
-    static func draw(in rect:NSRect,happy:Bool=false,monochrome:Bool=false) {
+    // MARK: The logo
+
+    private static func draw(_ square:CGRect,in rect:NSRect,_ body:(CGContext)->Void) {
         guard let c=NSGraphicsContext.current?.cgContext else { return }
-        c.saveGState();defer{c.restoreGState()}
-        c.translateBy(x:rect.minX,y:rect.maxY);c.scaleBy(x:rect.width,y:-rect.height)
-        c.setLineJoin(.round);c.setLineCap(.round)
-        let fruit=CGRect(x:center.x-radius,y:center.y-radius,width:2*radius,height:2*radius)
-        if monochrome { drawMonochrome(c,fruit);return }
-
-        // Leaves sit behind the fruit.
-        for item in [(CGPoint(x:0.80,y:0.46),CGPoint(x:0.97,y:0.20),CGFloat(0.05)),(CGPoint(x:0.84,y:0.80),CGPoint(x:1.0,y:0.92),CGFloat(0.04))] {
-            let path=leaf(base:item.0,tip:item.1,bulge:item.2)
-            c.saveGState();c.addPath(path);c.clip()
-            c.drawLinearGradient(gradient([rgb(0.40,0.58,0.27),rgb(0.64,0.80,0.46)],[0,1]),start:item.0,end:item.1,options:[])
-            c.restoreGState()
-            c.setStrokeColor(rgb(0.30,0.46,0.20,0.7));c.setLineWidth(0.008);c.move(to:item.0);c.addLine(to:CGPoint(x:item.0.x+(item.1.x-item.0.x)*0.85,y:item.0.y+(item.1.y-item.0.y)*0.85));c.strokePath()
+        c.saveGState();defer { c.restoreGState() }
+        c.translateBy(x:rect.minX,y:rect.maxY);c.scaleBy(x:rect.width/square.width,y:-rect.height/square.height);c.translateBy(x:-square.minX,y:-square.minY)
+        body(c)
+    }
+    /// The logo without a tile. Small sizes have fewer, larger seeds.
+    static func draw(in rect:NSRect) { draw(markSquare,in:rect) { skin($0,shadow:0);inside($0,simple:rect.width<40) } }
+    /// The app icon: the logo on the dark tile.
+    static func drawIcon(in rect:NSRect) {
+        let scale=rect.width/1024
+        draw(CGRect(x:0,y:0,width:1024,height:1024),in:rect) { c in
+            c.saveGState();c.setShadow(offset:CGSize(width:0,height:-12*scale),blur:28*scale,color:rgb(0,0.28));c.addPath(tile);c.setFillColor(rgb(0x260E19));c.fillPath();c.restoreGState()
+            fill(c,tile,gradient([(0,rgb(0x45182C)),(0.55,rgb(0x260E19)),(1,rgb(0x150A0F))]),from:CGPoint(x:512,y:100),to:CGPoint(x:512,y:924))
+            c.saveGState();c.addPath(tile);c.clip()
+            c.drawRadialGradient(gradient([(0,rgb(0xE3294A,0.34)),(1,rgb(0xE3294A,0))]),startCenter:CGPoint(x:512,y:560),startRadius:0,endCenter:CGPoint(x:512,y:560),endRadius:470,options:[])
+            skin(c,shadow:scale);inside(c,simple:rect.width<=32);c.restoreGState()
+            c.addPath(tile);c.setStrokeColor(rgb(0xFFFFFF,0.16));c.setLineWidth(4);c.strokePath()
         }
-
-        // Crown, peach at the tips.
-        for path in crown() {
-            c.setFillColor(rgb(0.93,0.42,0.36));c.addPath(path);c.fillPath()
-            c.saveGState();c.addPath(path);c.clip()
-            c.drawLinearGradient(gradient([rgb(0.93,0.42,0.36,0),rgb(1.0,0.72,0.52,0.95)],[0,1]),start:hp(0.66,0.43),end:hp(0.66,0.27),options:[])
-            c.restoreGState()
+    }
+    /// The menu bar version: one color, with the seeds and the crown cut out.
+    private static func drawMonochrome(in rect:NSRect) {
+        draw(markSquare,in:rect) { c in
+            c.setFillColor(rgb(0));for path in round(crown) { c.addPath(path);c.fillPath() };c.fillEllipse(in:circle(center,294))
+            c.setBlendMode(.clear);for point in seeds(step:136,limit:200) { c.fillEllipse(in:circle(point,50)) };c.setBlendMode(.normal)
         }
-
-        // Skin, pale rim, seeds, pith.
-        c.saveGState();c.addEllipse(in:fruit);c.clip()
-        c.drawLinearGradient(gradient([rgb(1.0,0.45,0.55),rgb(0.82,0.10,0.26)],[0,1]),start:CGPoint(x:fruit.minX,y:fruit.minY),end:CGPoint(x:fruit.maxX,y:fruit.maxY),options:[])
-        c.restoreGState()
-        c.setFillColor(rgb(1.0,0.94,0.84));c.fillEllipse(in:fruit.insetBy(dx:0.026,dy:0.026))
-        c.setFillColor(deepRuby.cgColor);c.fillEllipse(in:fruit.insetBy(dx:0.062,dy:0.062))
-        for point in seeds(spacing:0.074,margin:0.105) { seed(c,point.x,point.y,0.035) }
-        c.saveGState();c.addEllipse(in:fruit.insetBy(dx:0.026,dy:0.026));c.clip()
-        c.setFillColor(pith.cgColor)
-        let wedge=CGMutablePath();wedge.move(to:hp(0.595,0.40));wedge.addLine(to:hp(0.735,0.40))
-        wedge.addQuadCurve(to:hp(0.675,0.64),control:hp(0.715,0.52));wedge.addQuadCurve(to:hp(0.595,0.40),control:hp(0.625,0.52))
-        c.addPath(wedge);c.fillPath()
-        c.setStrokeColor(pith.cgColor);c.setLineWidth(0.02)
-        for end in [hp(0.575,0.745),hp(0.775,0.74),hp(0.67,0.80)] { let start=hp(0.675,0.62);c.move(to:start);c.addQuadCurve(to:end,control:CGPoint(x:(start.x+end.x)/2,y:start.y+0.04));c.strokePath() }
-        c.restoreGState()
-
-        // Loose seeds and sparkles for a sweet finish.
-        for point in [CGPoint(x:0.09,y:0.90),CGPoint(x:0.19,y:0.965),CGPoint(x:0.80,y:0.975)] { seed(c,point.x,point.y,0.024) }
-        sparkle(c,0.10,0.28,0.05,rgb(1.0,0.80,0.45,0.95));sparkle(c,0.19,0.17,0.025,rgb(1.0,0.80,0.45,0.9))
     }
 
-    /// Menu-bar version: one-colour silhouette. Seeds are cut out of the fruit.
-    private static func drawMonochrome(_ c:CGContext,_ fruit:CGRect) {
-        c.setFillColor(NSColor.black.cgColor);c.setStrokeColor(NSColor.black.cgColor)
-        for path in crown() { c.addPath(path);c.fillPath() }
-        c.fillEllipse(in:fruit)
-        c.setBlendMode(.clear)
-        for point in seeds(spacing:0.105,margin:0.10) { c.fillEllipse(in:CGRect(x:point.x-0.04,y:point.y-0.04,width:0.08,height:0.08)) }
-        c.setBlendMode(.normal)
-    }
-
-    static func mark(size:CGFloat,happy:Bool=false)->NSImage {
-        NSImage(size:NSSize(width:size,height:size),flipped:false) { rect in draw(in:rect,happy:happy);return true }
+    static func mark(size:CGFloat)->NSImage {
+        NSImage(size:NSSize(width:size,height:size),flipped:false) { rect in draw(in:rect);return true }
     }
     static func menuIcon(updateAvailable:Bool=false)->NSImage {
         let image=NSImage(size:NSSize(width:20,height:20),flipped:false) { rect in
-            draw(in:rect.insetBy(dx:0.5,dy:0.5),monochrome:true)
+            drawMonochrome(in:rect.insetBy(dx:0.5,dy:0.5))
             if updateAvailable { NSColor.black.setFill();NSBezierPath(ovalIn:NSRect(x:15,y:15,width:4,height:4)).fill() }
             return true
         }

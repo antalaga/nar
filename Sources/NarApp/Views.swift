@@ -391,7 +391,7 @@ private struct AboutSettingsView:View {
     private var version:String { Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "Development" }
     var body:some View {
         VStack(spacing:14) {
-            NarMark(size:96,happy:true)
+            NarMark(size:96)
             Text("Nar").font(.system(size:32,weight:.bold,design:.rounded))
             Text("Version \(version)").foregroundStyle(.secondary)
         }.padding(.top,30).frame(maxWidth:.infinity)

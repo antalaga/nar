@@ -145,9 +145,8 @@ struct NarGroupBoxStyle:GroupBoxStyle {
 
 struct NarMark:View {
     var size:CGFloat=44
-    var happy=false
     var body:some View {
-        Image(nsImage:NarArtwork.mark(size:size*2,happy:happy)).resizable().interpolation(.high).frame(width:size,height:size).accessibilityHidden(true)
+        Image(nsImage:NarArtwork.mark(size:size*2)).resizable().interpolation(.high).frame(width:size,height:size).accessibilityHidden(true)
     }
 }
 

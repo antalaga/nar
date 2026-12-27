@@ -1,34 +1,28 @@
+// Draws Nar's logo from Sources/NarApp/NarArtwork.swift and writes Resources/NarIcon.icns and the
+// pictures in Resources/Brand. Run from the repository root:
+// swiftc -swift-version 5 -parse-as-library scripts/make-icon.swift Sources/NarApp/NarArtwork.swift -o .build/make-icon && .build/make-icon
 import AppKit
 
 @main struct MakeNarIcon {
+    static func png(_ pixels:Int,_ draw:(NSRect)->Void)->Data {
+        let rep=NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:pixels,pixelsHigh:pixels,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0)!.retagging(with:.sRGB)!
+        NSGraphicsContext.saveGraphicsState();NSGraphicsContext.current=NSGraphicsContext(bitmapImageRep:rep)
+        draw(NSRect(x:0,y:0,width:pixels,height:pixels));NSGraphicsContext.restoreGraphicsState()
+        return rep.representation(using:.png,properties:[:])!
+    }
     static func main() throws {
-        let output=URL(fileURLWithPath:CommandLine.arguments[1]);try FileManager.default.createDirectory(at:output,withIntermediateDirectories:true)
-        func bitmap(_ width:Int,_ height:Int,_ draw:(NSRect)->Void)->NSBitmapImageRep {
-            let rep=NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:width,pixelsHigh:height,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0)!
-            NSGraphicsContext.saveGraphicsState();NSGraphicsContext.current=NSGraphicsContext(bitmapImageRep:rep);draw(NSRect(x:0,y:0,width:width,height:height));NSGraphicsContext.restoreGraphicsState();return rep
-        }
-        for happy in [false,true] { let mark=bitmap(256,256) { rect in NarArtwork.draw(in:rect,happy:happy) };try mark.representation(using:.png,properties:[:])!.write(to:output.appendingPathComponent(happy ? "NarMarkHappy.png":"NarMark.png")) }
-        let icon=bitmap(1024,1024) { _ in
-            let background=NSBezierPath(roundedRect:NSRect(x:48,y:48,width:928,height:928),xRadius:205,yRadius:205)
-            NSGradient(starting:NSColor(srgbRed:1.0,green:0.97,blue:0.93,alpha:1),ending:NSColor(srgbRed:0.95,green:0.86,blue:0.78,alpha:1))!.draw(in:background,angle:-90)
-            NarArtwork.draw(in:NSRect(x:122,y:122,width:780,height:780),happy:true)
-        }
-        let png=icon.representation(using:.png,properties:[:])!;try png.write(to:output.appendingPathComponent("NarIcon.png"))
-        let iconset=output.appendingPathComponent("NarIcon.iconset");try FileManager.default.createDirectory(at:iconset,withIntermediateDirectories:true)
-        let image=NSImage(data:png)!
+        let resources=URL(fileURLWithPath:FileManager.default.currentDirectoryPath).appendingPathComponent("Resources"),brand=resources.appendingPathComponent("Brand")
+        let iconset=FileManager.default.temporaryDirectory.appendingPathComponent("NarIcon-\(UUID().uuidString).iconset")
+        try FileManager.default.createDirectory(at:iconset,withIntermediateDirectories:true)
+        defer { try? FileManager.default.removeItem(at:iconset) }
         for size in [16,32,128,256,512] { for factor in [1,2] {
-            let pixels=size*factor;let rep=bitmap(pixels,pixels) { rect in NSGraphicsContext.current?.imageInterpolation = .high;image.draw(in:rect) }
-            try rep.representation(using:.png,properties:[:])!.write(to:iconset.appendingPathComponent("icon_\(size)x\(size)\(factor==2 ? "@2x":"").png"))
+            try png(size*factor) { NarArtwork.drawIcon(in:$0) }.write(to:iconset.appendingPathComponent("icon_\(size)x\(size)\(factor == 2 ? "@2x":"").png"))
         } }
-        let banner=bitmap(1280,640) { rect in
-            NSColor(srgbRed:0.976,green:0.965,blue:0.930,alpha:1).setFill();rect.fill()
-            NarArtwork.draw(in:NSRect(x:75,y:115,width:390,height:410),happy:true)
-            let font=NSFont.systemFont(ofSize:118,weight:.bold);let rounded=NSFont(descriptor:font.fontDescriptor.withDesign(.rounded)!,size:118)!
-            ("Nar" as NSString).draw(at:NSPoint(x:515,y:315),withAttributes:[.font:rounded,.foregroundColor:NSColor(srgbRed:0.17,green:0.27,blue:0.19,alpha:1)])
-            ("Your files, a little sweeter." as NSString).draw(at:NSPoint(x:523,y:265),withAttributes:[.font:NSFont.systemFont(ofSize:32,weight:.medium),.foregroundColor:NSColor(srgbRed:0.30,green:0.40,blue:0.29,alpha:1)])
-            ("Convert. Edit. Organize. Download." as NSString).draw(at:NSPoint(x:523,y:208),withAttributes:[.font:NSFont.systemFont(ofSize:23),.foregroundColor:NSColor(srgbRed:0.43,green:0.47,blue:0.39,alpha:1)])
-        }
-        try banner.representation(using:.png,properties:[:])!.write(to:output.appendingPathComponent("NarSocial.png"))
-        print(output.path)
+        try png(1024) { NarArtwork.drawIcon(in:$0) }.write(to:brand.appendingPathComponent("NarIcon.png"))
+        try png(1024) { NarArtwork.draw(in:$0) }.write(to:brand.appendingPathComponent("NarMark.png"))
+        let task=Process();task.executableURL=URL(fileURLWithPath:"/usr/bin/iconutil")
+        task.arguments=["-c","icns",iconset.path,"-o",resources.appendingPathComponent("NarIcon.icns").path]
+        try task.run();task.waitUntilExit()
+        print(task.terminationStatus == 0 ? "Wrote Resources/NarIcon.icns":"iconutil failed")
     }
 }

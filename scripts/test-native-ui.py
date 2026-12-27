@@ -77,9 +77,9 @@ def main():
     assert gallery["passed"]
     assert len(gallery["validatorChecks"]) >= 18
     expected_scenes = {"download", "settings.general", "settings.wheel", "settings.formats",
-        "settings.tools", "settings.about", "settings.ai",
-        "chat.setup", "chat.conversation", "wheel.pdf-multiple",
-        "editor.crop-image", "editor.annotate-image", "editor.frame-image"}
+                       "settings.ai", "settings.about", "chat.setup", "chat.conversation",
+                       "wheel.pdf-multiple", "editor.crop-image", "editor.annotate-image",
+                       "editor.frame-image"}
     captures = gallery["captures"]
     assert {c["scene"] for c in captures} == expected_scenes
     assert all(c["language"] == "en" for c in captures)
