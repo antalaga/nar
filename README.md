@@ -64,7 +64,7 @@ Hold **⇧** to convert, **⌘** for tools, **⌃** for actions. The wheel shows
 <details>
 <summary><strong>What Nar can do</strong></summary>
 
-- **Images:** convert JPG, PNG, WEBP, HEIC, TIFF, AVIF, BMP, SVG and PDF. Crop, annotate, frame, redact, resize, compress and edit metadata.
+- **Images:** convert JPG, PNG, WEBP, HEIC, TIFF, AVIF, BMP, SVG and PDF. Open Photoshop and camera RAW photos too. Crop, annotate, frame, redact, resize, compress and edit metadata.
 - **PDF:** convert, merge, split, compress, unlock, turn pages into images and read text.
 - **Audio and video:** convert, trim, crop, change speed, normalise, mute and redact.
 - **Documents:** convert Word, Pages, spreadsheets, slides, EPUB and text.

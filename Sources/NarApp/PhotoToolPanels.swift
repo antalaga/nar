@@ -350,7 +350,7 @@ extension ToolEditor {
                 try checkGeneration(generation,token:token)
                 options.videoRedactions += found;options.redactions += found.map(\.rect)
                 detectionNote=found.isEmpty ? Self.noneFound[target]:found.count == 1 ? "Hid 1 area.":"Hid \(found.count) areas."
-            } catch { if generation==editorGeneration,!token.isCancelled,!(error is CancellationError) { previewError=error.localizedDescription } }
+            } catch { if generation==editorGeneration,!token.isCancelled,!(error is CancellationError) { previewError=ErrorText.plain(error,file:input) } }
             if generation==editorGeneration { detecting=nil;detectProgress=nil }
         }
     }
@@ -367,7 +367,7 @@ extension ToolEditor {
                 let added=regions.map(\.rect).filter { !options.redactions.contains($0) }
                 options.redactions += added
                 detectionNote=added.isEmpty ? Self.noneFound[target]:added.count == 1 ? "Hid 1 area.":"Hid \(added.count) areas."
-            } catch { if generation==editorGeneration,!token.isCancelled { previewError=error.localizedDescription } }
+            } catch { if generation==editorGeneration,!token.isCancelled { previewError=ErrorText.plain(error,file:input) } }
             if generation==editorGeneration { detecting=nil }
         }
     }

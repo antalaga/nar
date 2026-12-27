@@ -20,8 +20,10 @@ public struct JobQueue: Sendable {
 
     public init() {}
 
-    public mutating func enqueue(_ request: ConversionRequest) {
-        waiting.append(ConversionJob(request))
+    @discardableResult public mutating func enqueue(_ request: ConversionRequest) -> UUID {
+        let job = ConversionJob(request)
+        waiting.append(job)
+        return job.id
     }
 
     public mutating func takeNext(busy: Bool, paused: Bool) -> ConversionJob? {

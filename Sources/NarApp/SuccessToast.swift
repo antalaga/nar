@@ -54,6 +54,10 @@ struct SuccessNotice {
             let remaining=max(0,duration-(ProcessInfo.processInfo.systemUptime-shownAt))
             do { try await Task.sleep(nanoseconds:UInt64(remaining*1_000_000_000)) }
             catch { return }
+            // It stays while the pointer is on it, and a moment longer.
+            while let toast,toast.frame.contains(NSEvent.mouseLocation) {
+                do { try await Task.sleep(nanoseconds:1_500_000_000) } catch { return }
+            }
             guard !Task.isCancelled,let self,let toast,self.panel === toast else { return }
             self.fadeOut(toast)
         }

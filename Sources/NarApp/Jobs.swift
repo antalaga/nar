@@ -18,22 +18,26 @@ private final class SavedSoFar: @unchecked Sendable {
 }
 
 extension AppState {
-    func execute(
+    /// The job's id, so an editor can follow its own save through the queue.
+    @discardableResult func execute(
         _ operation: NarCore.Operation, options: OperationOptions = .init(),
         inputs: [URL]? = nil, replaceOriginals: Bool = false
-    ) {
-        guard termination.allowsNewWork else { return }
+    ) -> UUID? {
+        guard termination.allowsNewWork else { return nil }
         var settings = options
         settings.replaceOriginals = replaceOriginals
         settings.revealInFinder = UserDefaults.standard.bool(forKey: "reveal")
         if case .move = operation { settings.revealInFinder = false }
         if !working && waiting.isEmpty { error = nil }
-        queue.enqueue(.init(inputs: inputs ?? self.inputs, operation: operation, options: settings))
+        let id = queue.enqueue(.init(inputs: inputs ?? self.inputs, operation: operation, options: settings))
         if !working && error != nil { onJobError?() }
         if !working && pendingStart == nil && error == nil {
             startNext()
         }
+        return id
     }
+    /// True while the job waits or runs.
+    func isPending(_ id: UUID?) -> Bool { id != nil && (runningJob == id || waiting.contains { $0.id == id }) }
 
     private func startNext() {
         guard termination.allowsNewWork,
@@ -41,6 +45,7 @@ extension AppState {
         else { return }
         let request = job.request
         beginJob(request.operation.title)
+        runningJob = job.id
         let cancel = token
         activeInputs = request.inputs
         if case .tool(let tool) = request.operation { activeTool = tool }
@@ -75,7 +80,6 @@ extension AppState {
         failure: Error? = nil, stopped: Bool = false, failed: [URL] = []
     ) {
         stopProgressUpdates()
-        lastJobStopped = stopped
         let request = job.request
         if case .move = request.operation {
             // The selection and any open Float follow the files to their new place.
@@ -106,13 +110,15 @@ extension AppState {
             replacements: result.replacements)
         if let failure {
             let names = failed.prefix(3).map(\.lastPathComponent).joined(separator: ", ")
-            record.problem = stopped ? "Stopped" : (total > 1 && !names.isEmpty ? names + " — " : "") + failure.localizedDescription
+            record.problem = stopped ? "Stopped" : (total > 1 && !names.isEmpty ? names + " — " : "") + ErrorText.plain(failure, file: total == 1 ? request.inputs.first : nil)
             if request.options.password.isEmpty { record.retry = job.remaining(after: result) }
         }
         remember(record)
+        if failure == nil { savedJob = job.id }
         if let failure, !stopped {
             failedJobID = record.id
-            error = total > 1 ? Self.batchProblem(summary, failed: failed, failure: failure) : failure.localizedDescription
+            errorDetails = failure.localizedDescription
+            error = total > 1 ? Self.batchProblem(summary, failed: failed, failure: failure) : ErrorText.plain(failure, file: request.inputs.first)
         } else if done > 0 {
             var message = notice(for: result, operation: request.operation, bytesBefore: before, id: record.id)
             if stopped {
@@ -129,7 +135,7 @@ extension AppState {
     static func batchProblem(_ summary: String, failed: [URL], failure: Error) -> String {
         var names = failed.prefix(3).map(\.lastPathComponent).joined(separator: ", ")
         if failed.count > 3 { names += " and \(failed.count - 3) more" }
-        let reason = failure.localizedDescription.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        let reason = ErrorText.plain(failure, file: failed.count == 1 ? failed[0] : nil)
         return summary + (names.isEmpty ? "" : "\nFailed: " + names) + "\n" + reason
     }
 
@@ -149,12 +155,17 @@ extension AppState {
             replaceOriginals: request.options.replaceOriginals)
     }
 
+    /// The newest save that can still be undone: its original is in the Trash.
+    var lastUndo: JobRecord? {
+        activity.first { job in job.replacements.last.map { FileManager.default.fileExists(atPath: $0.trashed.path) } ?? false }
+    }
+
     func undoJob(_ id: UUID) {
         guard let index = activity.firstIndex(where: { $0.id == id }),
             !activity[index].replacements.isEmpty
         else { return }
         if working {
-            let inputs = Set(activeInputs)
+            let inputs = Set(activeInputs + waiting.flatMap(\.request.inputs))
             if activity[index].replacements.contains(where: {
                 inputs.contains($0.output) || !inputs.isDisjoint(with: $0.others)
             }) {
@@ -187,6 +198,7 @@ extension AppState {
 
     func finishJob() {
         stopProgressUpdates()
+        runningJob = nil
         working = false
         if error != nil { onJobError?() }
         startWaitingJob()
@@ -209,7 +221,7 @@ extension AppState {
         token = CancellationToken()
         acceptsProgress = true
         failedJobID = nil
-        lastJobStopped = false
+        errorDetails = ""
         error = nil
         outputs = []
         progress = 0

@@ -260,7 +260,7 @@ public enum TextReaderEngine {
                 }
             } catch {
                 try token.check()
-                report.errors.append("\(input.lastPathComponent): \(error.localizedDescription)")
+                report.errors.append("\(input.lastPathComponent): \(ErrorText.plain(error))")
             }
             progress(Double(index+1)/Double(max(1,inputs.count)),input.lastPathComponent)
         }

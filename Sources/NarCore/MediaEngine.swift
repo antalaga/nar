@@ -858,6 +858,13 @@ public enum MediaEngine {
         do {
             do {
                 try ffmpeg(arguments + [temporary.path], token: token, duration: duration, progress: progress)
+            } catch NarError.failed(let diagnostic) where diagnostic.contains("Unknown encoder 'libvorbis'") {
+                // Some FFmpeg builds have no Vorbis encoder. OGG holds Opus sound just as well.
+                try token.check()
+                try? FileManager.default.removeItem(at: temporary)
+                var opus = arguments
+                for index in opus.indices where opus[index] == "libvorbis" { opus[index] = "libopus" }
+                try ffmpeg(opus + ["-ar", "48000", temporary.path], token: token, duration: duration, progress: progress)
             } catch NarError.failed(let diagnostic) {
                 guard diagnostic.contains("libvorbis"), diagnostic.contains("encoder setup failed"), let fallback = vorbisQualityFallback(arguments) else { throw NarError.failed(diagnostic) }
                 try token.check()

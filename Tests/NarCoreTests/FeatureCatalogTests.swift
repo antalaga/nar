@@ -50,4 +50,26 @@ final class FeatureCatalogTests: XCTestCase {
             XCTAssertEqual(info.duration, 0.6, accuracy: 0.15)
         }
     }
+
+    func testMoreFormatsAreOffered() {
+        func files(_ ext: String) -> [URL] { [URL(fileURLWithPath: "/tmp/nar-sample.\(ext)")] }
+        for ext in ["doc", "odt"] { XCTAssertTrue(FeatureCatalog.formats(for: files(ext)).contains("docx"), ext) }
+        for ext in ["cr2", "NEF", "dng", "psd"] {
+            XCTAssertEqual(FileCategory.detect(files(ext)[0]), .image, ext)
+            XCTAssertTrue(FeatureCatalog.formats(for: files(ext)).contains("jpg"), ext)
+            XCTAssertFalse(FeatureCatalog.tools(for: files(ext)).contains(.editImage), ext)
+        }
+        XCTAssertTrue(FeatureCatalog.formats(for: files("m4v")).contains("mp4"))
+        XCTAssertTrue(FeatureCatalog.formats(for: files("aac")).contains("mp3"))
+        for ext in ["m4v", "webm"] { XCTAssertTrue(FeatureCatalog.tools(for: files(ext)).contains(.trimVideo), ext) }
+        for ext in ["aac", "ogg"] { XCTAssertTrue(FeatureCatalog.tools(for: files(ext)).contains(.trimAudio), ext) }
+    }
+
+    func testOGGIsSavedWithoutAVorbisEncoder() throws {
+        let directory = try OutputFiles.temporaryDirectory(); defer { try? FileManager.default.removeItem(at: directory) }
+        let sound = directory.appendingPathComponent("a.wav")
+        try ProcessRunner.run(Dependencies.executable("ffmpeg"), ["-v", "error", "-f", "lavfi", "-i", "sine=sample_rate=44100:duration=1", sound.path])
+        let output = try XCTUnwrap(MediaEngine.convert(sound, to: "ogg", options: .init(), token: .init()).first)
+        XCTAssertTrue(["vorbis", "opus"].contains(try MediaEngine.inspect(output).audio?.codec ?? ""))
+    }
 }

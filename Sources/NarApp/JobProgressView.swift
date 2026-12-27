@@ -55,7 +55,7 @@ struct JobProgressView:View {
                     if onHide != nil,!state.working { CardWindowButtons(close:{ state.error=nil }) }
                     HStack(alignment:.top,spacing:10) {
                         Image(systemName:"exclamationmark.circle.fill").foregroundStyle(.orange)
-                        VStack(alignment:.leading,spacing:4) { Text("Nar could not finish this task.").font(.system(size:12,weight:.semibold,design:.rounded));LText(error).font(.system(size:11)).foregroundStyle(.secondary).lineLimit(4).textSelection(.enabled) }
+                        VStack(alignment:.leading,spacing:4) { Text("Nar could not finish this task.").font(.system(size:12,weight:.semibold,design:.rounded));LText(error).font(.system(size:11)).foregroundStyle(.secondary).lineLimit(4).textSelection(.enabled).help(state.errorDetails) }
                         Spacer()
                         if let id = state.failedJobID, let job = state.activity.first(where: { $0.id == id }), !state.working {
                             if !job.replacements.isEmpty { Button("Undo") { state.undoJob(id) } }

@@ -150,6 +150,7 @@ struct SettingsRoot:View {
         let mainMenu=NSMenu();let appMenu=NSMenu()
         // Nar's only window is Settings; the wheel does the work.
         appMenu.addItem(withTitle:"Settings…",action:#selector(showSettings),keyEquivalent:",")
+        appMenu.addItem(withTitle:Self.undoTitle,action:#selector(undoLastSave),keyEquivalent:"")
         appMenu.addItem(.separator());appMenu.addItem(withTitle:"Quit Nar",action:#selector(quit),keyEquivalent:"q")
         for item in appMenu.items { item.target=self };let appItem=NSMenuItem();appItem.submenu=appMenu;mainMenu.addItem(appItem)
         let edit=NSMenu(title:"Edit")
@@ -339,6 +340,7 @@ struct SettingsRoot:View {
         status.button?.image=NarArtwork.menuIcon()
         let statusMenu=NSMenu()
         let settingsItem=NSMenuItem(title:L10n.text("Settings…"),action:#selector(showSettings),keyEquivalent:"");settingsItem.target=self;statusMenu.addItem(settingsItem)
+        let undoItem=NSMenuItem(title:L10n.text(Self.undoTitle),action:#selector(undoLastSave),keyEquivalent:"");undoItem.target=self;statusMenu.insertItem(undoItem,at:0)
         let checkItem=NSMenuItem(title:L10n.text("Check for Updates…"),action:#selector(checkForUpdates),keyEquivalent:"");checkItem.target=self;statusMenu.addItem(checkItem);updateMenuItem=checkItem
         statusMenu.addItem(.separator())
         let quitItem=NSMenuItem(title:L10n.text("Quit Nar"),action:#selector(quit),keyEquivalent:"");quitItem.target=self;statusMenu.addItem(quitItem)
@@ -378,6 +380,8 @@ struct SettingsRoot:View {
         if let release=updateChecker.available { updateMenuItem?.title=L10n.text("Update to")+" "+release.version+"…" }
         else { updateMenuItem?.title=L10n.text("Check for Updates…") }
     }
+    static let undoTitle="Undo Last Save"
+    @objc func undoLastSave() { if let job=state.lastUndo { state.undoJob(job.id) } }
     @objc func quit() { NSApp.terminate(nil) }
     func showProgress() {
         guard state.working else {
@@ -471,6 +475,11 @@ struct SettingsRoot:View {
 extension AppDelegate:NSMenuItemValidation {
     func validateMenuItem(_ menuItem:NSMenuItem)->Bool {
         if menuItem.action == #selector(checkForUpdates) { return !updateChecker.checking }
+        if menuItem.action == #selector(undoLastSave) {
+            let changes=state.lastUndo?.replacements ?? []
+            menuItem.title=changes.count == 1 ? "Undo Save of “\(changes[0].original.lastPathComponent)”":changes.isEmpty ? Self.undoTitle:"Undo Save of \(changes.count) Files"
+            return !changes.isEmpty
+        }
         if menuItem.action == #selector(quit) { return !state.working && !toolSetupWorking }
         return true
     }

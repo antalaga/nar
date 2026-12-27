@@ -19,8 +19,11 @@ import NarCore
     @Published var activity: [JobRecord] = []
     @Published var failedJobID: UUID?
     var pendingStart: Task<Void, Never>?
-    /// True when the last job ended because of Stop: its editor stays open with the edits.
-    var lastJobStopped = false
+    /// The job at work, and the last one that finished well. An editor closes after its own save.
+    @Published var runningJob: UUID?
+    var savedJob: UUID?
+    /// The full text from the tool that failed. The error card shows it as a tooltip.
+    var errorDetails = ""
     var startingWaitingJob = false
     var onJobError: (() -> Void)?
     @Published var outputs:[URL]=[]
@@ -168,9 +171,9 @@ enum ConversionOriginal {
     static var sendsToTrash:Bool { (UserDefaults.standard.string(forKey:key) ?? trash) != keep }
     /// The choice covers photos, videos and music. Documents (PDF, Word, Pages, EPUB, spreadsheets,
     /// slides, text) always keep their original: the result is saved next to it with the same name
-    /// and the new extension.
+    /// and the new extension. So do camera RAW and Photoshop files: a photo made from them holds less.
     static func sendsToTrash(for inputs:[URL])->Bool {
-        sendsToTrash && !inputs.isEmpty && inputs.allSatisfy { [.image,.video,.audio].contains(FileCategory.detect($0)) }
+        sendsToTrash && !inputs.isEmpty && inputs.allSatisfy { [.image,.video,.audio].contains(FileCategory.detect($0)) && !["raw","psd"].contains(FeatureCatalog.normalizedExtension($0)) }
     }
 }
 

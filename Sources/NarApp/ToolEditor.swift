@@ -124,8 +124,9 @@ struct ToolEditor:View {
     @State var detecting:ImageEngine.RedactionTarget?
     @State var detectProgress:Double?
     @State var rendering=false
-    /// Set by a save from this window, so the window can close once the job is done.
-    @State var submitted=false
+    /// The save from this window. It can wait for other jobs; the window closes once it is done.
+    @State var submittedJob:UUID?
+    var submitted:Bool { submittedJob != nil }
     @State var pdfEditor=PDFPageEditorState()
     @StateObject var pdfUnlock=PDFUnlockModel()
     @Environment(\.dismiss) private var dismiss
@@ -163,15 +164,15 @@ struct ToolEditor:View {
                     Group {
                         if visual || compressImage {
                             VStack(alignment:.leading,spacing:10) {
-                                Group { if tool == .createCollage { collageCanvas } else { imagePreview } }.disabled(isLoading || !readyToApply)
+                                Group { if tool == .createCollage { collageCanvas } else { imagePreview } }.disabled(isLoading || !readyToApply || submitted)
                                 previewCaption
                             }.padding(20)
                         } else if video {
-                            videoPane.disabled(isLoading || !readyToApply)
+                            videoPane.disabled(isLoading || !readyToApply || submitted)
                         } else if audioEditor {
-                            audioPane.disabled(isLoading || !readyToApply)
+                            audioPane.disabled(isLoading || !readyToApply || submitted)
                         } else {
-                            ScrollView { VStack(alignment:.leading,spacing:12) { mediaPreview.disabled(isLoading || !readyToApply);previewCaption }.padding(24) }
+                            ScrollView { VStack(alignment:.leading,spacing:12) { mediaPreview.disabled(isLoading || !readyToApply || submitted);previewCaption }.padding(24) }
                         }
                     }.frame(minWidth:450,maxWidth:.infinity,maxHeight:.infinity).background(NarPalette.inset.opacity(0.55)).uiAuditProbe("editor.preview")
                     Divider()
@@ -181,18 +182,25 @@ struct ToolEditor:View {
                         if !sideBySide { Text(verbatim:inputs.count>1 ? L10n.uppercase("\(inputs.count) files"):input?.lastPathComponent ?? "").font(.system(size:10,weight:.bold,design:.rounded)).tracking(0.8).foregroundStyle(.secondary).lineLimit(2) }
                         if isLoading { ProgressView("Opening…").controlSize(.small).font(.caption) }
                         if tool == .organizePDF,pdfUnlock.needsPassword { PDFUnlockView(model:pdfUnlock,busy:isLoading || state.working) { loadRevision=UUID() } }
-                        controls.disabled(isLoading || !readyToApply)
+                        controls.disabled(isLoading || !readyToApply || submitted)
                         if let previewError { HStack(alignment:.top) { Image(systemName:"exclamationmark.circle.fill").foregroundStyle(.orange);LText(previewError).font(.callout).fixedSize(horizontal:false,vertical:true);Spacer();Button { self.previewError=nil } label:{Image(systemName:"xmark")}.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Dismiss") } }
                     }.padding(24).frame(maxWidth:sideBySide ? .infinity:720,alignment:.leading)
                 }.frame(width:sideBySide ? 360:nil).frame(maxWidth:sideBySide ? nil:.infinity,maxHeight:.infinity).uiAuditProbe("editor.options")
             }.uiAuditProbe("editor.body")
-            if state.activeTool==tool,state.activeInputs==inputs,(state.working || state.error != nil) {
+            if submitted,state.runningJob != submittedJob {
+                HStack(spacing:10) {
+                    ProgressView().controlSize(.small)
+                    LText("Waiting for the other task…").font(.system(size:13,weight:.semibold,design:.rounded))
+                    Spacer()
+                    Button("Cancel") { if let submittedJob { state.queue.remove(submittedJob) } }.buttonStyle(NarButtonStyle(.secondary,compact:true))
+                }.padding(17).narFloatingCard().padding(.horizontal,20).padding(.vertical,10)
+            } else if state.activeTool==tool,state.activeInputs==inputs,(state.working || state.error != nil) {
                 JobProgressView(state:state).padding(.horizontal,20).padding(.vertical,10)
             }
             Divider()
             HStack(spacing:10) {
-                Button { reset() } label:{Label("Reset",systemImage:"arrow.counterclockwise")}.buttonStyle(NarButtonStyle(.quiet)).uiAuditProbe("editor.reset").accessibilityIdentifier("editor.reset").disabled(isLoading)
-                if photoEditor { Button { undoEdit() } label:{Label("Undo",systemImage:"arrow.uturn.backward")}.buttonStyle(NarButtonStyle(.quiet)).disabled(history.isEmpty || isLoading).help(L10n.text("Undo the last change (⌘Z)")) }
+                Button { reset() } label:{Label("Reset",systemImage:"arrow.counterclockwise")}.buttonStyle(NarButtonStyle(.quiet)).uiAuditProbe("editor.reset").accessibilityIdentifier("editor.reset").disabled(isLoading || submitted)
+                if photoEditor { Button { undoEdit() } label:{Label("Undo",systemImage:"arrow.uturn.backward")}.buttonStyle(NarButtonStyle(.quiet)).disabled(history.isEmpty || isLoading || submitted).help(L10n.text("Undo the last change (⌘Z)")) }
                 Spacer()
                 if canReplace {
                     Button { apply(copy:true) } label:{ LText("Save as Copy") }.buttonStyle(NarButtonStyle(.secondary)).accessibilityIdentifier("editor.copy").disabled(!canApply).help(L10n.text("Keep the original and save a new file (⇧⌘S)"))
@@ -219,7 +227,7 @@ struct ToolEditor:View {
             .task(id:compressionKey) { await estimateCompression() }
             .onChange(of:previewKey) { _ in if processedPlayback { playOriginal(play:false) } }
             .background(WindowIdentityReader { ownerWindowID=$0 })
-            .background(EditorKeyboardShortcuts(enabled:!isLoading && readyToApply && !state.working,closesOnEscape:true,onCommand:handleShortcut))
+            .background(EditorKeyboardShortcuts(enabled:!isLoading && readyToApply && !submitted,closesOnEscape:true,onCommand:handleShortcut))
             .onReceive(NotificationCenter.default.publisher(for:NSWindow.willCloseNotification)) { notification in if let window=notification.object as? NSWindow,ownerWindowID==ObjectIdentifier(window) { disposeMedia() } }
             .onReceive(NotificationCenter.default.publisher(for:.AVPlayerItemDidPlayToEndTime).receive(on:DispatchQueue.main)) { notification in if let item=notification.object as? AVPlayerItem,item === player?.currentItem { playerReachedEnd=true } }
             .onChange(of:width) {
@@ -231,12 +239,13 @@ struct ToolEditor:View {
             .onChange(of:options.splitPoints) { _ in options.discardedClips=[];selectedSplitClip=nil }
             .onDeleteCommand { if canvasSelection != nil { deleteSelection() } else { discardSelectedClip() } }
             .onDisappear { disposeMedia();pdfUnlock.reset();options.password="" }
-            .onChange(of:state.working) { working in
+            .task(id:submittedJob) {
                 // A finished save closes the editor. The toast says what happened and offers Undo.
                 // After Stop or an error the editor stays open, so the edits are not lost.
-                guard !working,submitted else { return }
-                submitted=false
-                if state.error == nil,!state.lastJobStopped,let ownerWindowID,let window=NSApp.windows.first(where:{ObjectIdentifier($0)==ownerWindowID}) { window.close() }
+                guard let job=submittedJob else { return }
+                while state.isPending(job) { do { try await Task.sleep(nanoseconds:50_000_000) } catch { return } }
+                submittedJob=nil
+                if state.savedJob == job,let ownerWindowID,let window=NSApp.windows.first(where:{ObjectIdentifier($0)==ownerWindowID}) { window.close() }
             }
     }
     /// Tools whose result can take the original's place. Tools that make several files or combine files save new files only.
@@ -272,7 +281,7 @@ struct ToolEditor:View {
         }
     }
     var canApply:Bool {
-        guard !state.working,!isLoading,readyToApply,input != nil else { return false }
+        guard !submitted,!isLoading,readyToApply,input != nil else { return false }
         switch tool {
         case .cropVideo where turnsVideo && !cropInteracting && (options.crop == nil || fullCrop):return true
         case .cropImage,.cropVideo:
@@ -663,7 +672,7 @@ struct ToolEditor:View {
             // Removing the background can fail on a photo with no clear subject. Say so instead of showing the old preview.
             guard generation==editorGeneration,!Task.isCancelled else { return }
             if case .cancelled=error { return }
-            previewError=error.localizedDescription
+            previewError=ErrorText.plain(error,file:input)
         } catch { /* A later edit cancels an obsolete preview; Apply reports export errors. */ }
     }
     var annotationStyle:ImageAnnotation {
@@ -693,7 +702,7 @@ struct ToolEditor:View {
             // A setting changed while the preview was being made: it no longer shows the current settings.
             guard generation==editorGeneration,!token.isCancelled,key==previewKey else { try? FileManager.default.removeItem(at:url.deletingLastPathComponent());return }
             player?.pause();if let old=channelPreviewURL { try? FileManager.default.removeItem(at:old.deletingLastPathComponent()) };channelPreviewURL=url;playerReachedEnd=false;player=AVPlayer(url:url);processedPlayback=true;player?.play()
-        } catch { if generation==editorGeneration,!token.isCancelled { previewError=error.localizedDescription } } }
+        } catch { if generation==editorGeneration,!token.isCancelled { previewError=ErrorText.plain(error,file:input) } } }
     }
     var mediaShortcutHint:String {
         let fine=video ? "⇧←/→ 1 frame":"⇧←/→ 0.1s"
@@ -725,7 +734,7 @@ struct ToolEditor:View {
         options.equalClips=nil;options.splitPoints.append(playhead);options.splitPoints.sort()
     }
     func handleShortcut(_ command:EditorKeyboardCommand)->Bool {
-        guard !isLoading,readyToApply,!state.working else { return false }
+        guard !isLoading,readyToApply,!submitted else { return false }
         if command == .save { guard canApply else { return false };apply();return true }
         if command == .saveCopy { guard canApply else { return false };apply(copy:true);return true }
         if command == .deleteSelection,videoEditor,let index=selectedTextIndex { options.videoTexts.remove(at:index);selectedText=nil;return true }
@@ -811,7 +820,7 @@ struct ToolEditor:View {
             processedDuration=(try? MediaEngine.inspect(preview.playbackURL).duration)
             player?.pause();if let old=channelPreviewURL { try? FileManager.default.removeItem(at:old.deletingLastPathComponent()) };channelPreviewURL=preview.playbackURL;playerReachedEnd=false;player=AVPlayer(url:preview.playbackURL);processedPlayback=true;player?.play()
             if kind == .normalizeAudio { let url=preview.playbackURL;let peaks=try await Task.detached { try MediaPreviewEngine.waveformPeaks(url,token:token) }.value;try checkGeneration(generation,token:token);if key==previewKey { processedWaveform=peaks } }
-        } catch { if generation==editorGeneration,!token.isCancelled { previewError=error.localizedDescription } }
+        } catch { if generation==editorGeneration,!token.isCancelled { previewError=ErrorText.plain(error,file:input) } }
             if generation==editorGeneration,!token.isCancelled { processedPreviewBusy=false }
         }
     }
@@ -830,7 +839,7 @@ struct ToolEditor:View {
             let preview=try await withTaskCancellationHandler(operation:{ try await MediaPreviewEngine.visualizationPreview(input,options:settings,token:token) },onCancel:{token.cancel()})
             if Task.isCancelled || token.isCancelled || generation != editorGeneration { preview.removeTemporaryFiles();return }
             player?.pause();if let old=channelPreviewURL { try? FileManager.default.removeItem(at:old.deletingLastPathComponent()) };channelPreviewURL=preview.playbackURL;playerReachedEnd=false;player=AVPlayer(url:preview.playbackURL);playhead=0;visualizationReady=true
-        } catch { if generation==editorGeneration,!Task.isCancelled,!token.isCancelled { previewError=error.localizedDescription } }
+        } catch { if generation==editorGeneration,!Task.isCancelled,!token.isCancelled { previewError=ErrorText.plain(error,file:input) } }
     }
     func disposeMedia() {
         editorGeneration=UUID();readyToApply=false;seekRevision=UUID();seeking=false;isPlaying=false

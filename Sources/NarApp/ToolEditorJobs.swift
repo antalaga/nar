@@ -267,7 +267,7 @@ extension ToolEditor {
             history = []
         } catch {
             if generation == editorGeneration, !token.isCancelled, !Task.isCancelled {
-                previewError = error.localizedDescription
+                previewError = ErrorText.plain(error,file:input)
             }
         }
     }
@@ -383,8 +383,7 @@ extension ToolEditor {
                 return
             }
             previewError = nil
-            submitted = true
-            state.execute(.tool(tool), options: settings, inputs: inputs, replaceOriginals: replace)
+            submittedJob = state.execute(.tool(tool), options: settings, inputs: inputs, replaceOriginals: replace)
             return
         }
         var applied = options
@@ -441,15 +440,13 @@ extension ToolEditor {
             }
         }
         previewError = nil
-        submitted = true
-        state.execute(.tool(tool), options: applied, inputs: inputs, replaceOriginals: replace)
+        submittedJob = state.execute(.tool(tool), options: applied, inputs: inputs, replaceOriginals: replace)
     }
     func saveOrganizedPDF(replace: Bool) {
         guard canApply, !pdfEditor.pages.isEmpty else { return }
         var settings = options
         settings.pdfPageOrder = pdfEditor.sourceIndexes
         settings.pdfPageRotations = pdfEditor.rotations
-        submitted = true
-        state.execute(.tool(.organizePDF), options: settings, inputs: inputs, replaceOriginals: replace)
+        submittedJob = state.execute(.tool(.organizePDF), options: settings, inputs: inputs, replaceOriginals: replace)
     }
 }

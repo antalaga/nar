@@ -195,18 +195,18 @@ struct FormatPreferenceItem:Identifiable,Hashable {
     static let generalID="general"
     let id:String
     let group:String
-    var title:String { switch id { case "gz":return "GZIP";case "md":return "Markdown";case "textclipping":return "Text Clipping";default:return id.uppercased() } }
-    var isInputOnly:Bool { ["svg","ppt","xls","rtf","rtfd","textclipping","rar"].contains(id) }
+    var title:String { switch id { case "gz":return "GZIP";case "md":return "Markdown";case "textclipping":return "Text Clipping";case "raw":return "Camera RAW";default:return id.uppercased() } }
+    var isInputOnly:Bool { ["svg","psd","raw","ppt","xls","doc","odt","rtf","rtfd","textclipping","rar","aac","m4v"].contains(id) }
     var isOutputOnly:Bool { FeatureCatalog.conversionMatrix[id] == nil }
     /// Shown only for formats Nar can open but not save, or save but not open.
     var compatibilityLabel:String? { isInputOnly ? "Nar can open this format, but cannot save to it.":isOutputOnly ? "Nar can save to this format, but cannot open it.":nil }
     var symbol:String { switch group { case "Images":return "photo";case "Audio":return "waveform";case "Video":return "film";case "Archives":return "archivebox";case "Spreadsheets":return "tablecells";case "Subtitles":return "captions.bubble";default:return "doc.text" } }
     static let groups:[(String,[String])]=[
-        ("Images",["jpg","png","webp","heic","tiff","svg","avif","bmp"]),
-        ("Documents",["pdf","docx","pages","ppt","pptx","txt","md","rtf","rtfd","textclipping","html","epub"]),
+        ("Images",["jpg","png","webp","heic","tiff","svg","avif","bmp","psd","raw"]),
+        ("Documents",["pdf","docx","doc","odt","pages","ppt","pptx","txt","md","rtf","rtfd","textclipping","html","epub"]),
         ("Spreadsheets",["xlsx","xls","ods","csv","tsv"]),
-        ("Audio",["mp3","m4a","wav","flac","ogg","opus","aiff","wma"]),
-        ("Video",["mp4","mov","mkv","webm","avi","wmv","gif"]),
+        ("Audio",["mp3","m4a","aac","wav","flac","ogg","opus","aiff","wma"]),
+        ("Video",["mp4","mov","m4v","mkv","webm","avi","wmv","gif"]),
         ("Archives",["zip","tar","gz","rar"]),
         ("Subtitles",["srt","vtt"])
     ]
