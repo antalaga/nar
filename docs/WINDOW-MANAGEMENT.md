@@ -1,6 +1,6 @@
 # Window management
 
-Nar can arrange a window while its native title bar or resize border is being dragged. Tap **Shift or Command**, move over a wheel slice and release the mouse. Releasing the modifier keeps the wheel open. Releasing over the center/outside the wheel leaves placement unchanged. **Escape** dismisses the wheel until the next gesture.
+Nar can arrange a window while its native title bar or resize border is being dragged. Tap **Command** or scroll, move over a wheel slice and release the mouse. Releasing the modifier keeps the wheel open. Releasing over the center/outside the wheel leaves placement unchanged. **Escape** dismisses the wheel until the next gesture.
 
 The eight layouts are:
 
@@ -27,7 +27,7 @@ Some apps enforce minimum dimensions or disallow programmatic resizing. If the r
 ## Verification
 
 - Swift regression tests cover all eight layouts, odd/Retina/negative screen coordinates, ordinary content drags, fresh-file precedence and Escape cancellation.
-- The explicit macOS `--window-management-smoke <manager-pid> <output-directory>` mode runs from the installed Nar identity after access is granted. It admits only a manager running that same executable and a newly launched disposable Nar fixture. It tests all eight physical Shift/Command drags, releasing the modifier before mouse-up, and Escape cancellation. Input is released on failure or interruption; the fixture closes and the pointer is restored. Missing access fails before posting any input.
+- The explicit macOS `--window-management-smoke <manager-pid> <output-directory>` mode runs from the installed Nar identity after access is granted. It admits only a manager running that same executable and a newly launched disposable Nar fixture. It tests all eight physical Command drags, releasing the modifier before mouse-up, and Escape cancellation. Input is released on failure or interruption; the fixture closes and the pointer is restored. Missing access fails before posting any input.
 - macOS 0.7.6 (37) live verification passed ten checks in each of two fixture runs: ordinary windows and windows with a 1,000-point minimum width. Each run covered all eight layouts, including Maximize, a resize-border drag and Escape. Maximize filled the 1,920 × 963-point usable area at screen y = 30.
 - The 0.7.5 macOS 27.0.1 baseline passed nine checks: all seven physical Shift/Command title-bar drags, a resize-border drag, modifier release before mouse-up, and Escape in the separate disposable fixture process. Visible work area was 1920 × 963 points, starting at screen y = 30. Permission remained enabled after replacing the locally signed app with the next build.
 - Other display configurations are covered by geometry regressions; they have not all been exercised on physical displays. App-specific minimum sizes can still prevent a requested layout.

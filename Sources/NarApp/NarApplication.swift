@@ -139,7 +139,7 @@ struct SettingsRoot:View {
 
     func applicationDidFinishLaunching(_ notification:Notification) {
         NarAppearance.apply()
-        UserDefaults.standard.register(defaults:["enabled":true,"reveal":true,"sound":true,"convertKey":"shift","toolsKey":"command","actionsKey":"control","wheelScale":1.0,"windowManagementEnabled":false,"automaticUpdateCheck":true,"showMenuBarIcon":false])
+        UserDefaults.standard.register(defaults:["enabled":true,"reveal":true,"sound":true,"wheelScale":1.0,"windowManagementEnabled":false,"automaticUpdateCheck":true,"showMenuBarIcon":false])
         // Settings left behind by removed switches would otherwise apply with no way to change them.
         for key in ["reduceAnimations","hiddenStatusMenuItems","history","hasCompletedWelcome"] { UserDefaults.standard.removeObject(forKey:key) }
         // The wheel color setting became the app color. Keep a color picked before.
@@ -185,7 +185,8 @@ struct SettingsRoot:View {
             NSApp.dockTile.badgeLabel=self.state.progressIsDeterminate ? "\(Int((progress*100).rounded()))%":"…"
         }.store(in:&updateObservations)
         wheel=WheelController(state:state)
-        monitor=DragMonitor(onEnd:{ [weak self] in self?.wheel.endDrag() }) { [weak self] urls,mode,point in self?.wheel.show(inputs:urls,mode:mode,at:point) }
+        monitor=DragMonitor(onEnd:{ [weak self] in self?.wheel.endDrag() }) { [weak self] urls,point in self?.wheel.show(inputs:urls,group:nil,at:point) }
+        monitor.onScroll = { [weak self] step in self?.wheel.wheel?.openNextGroup(step) }
         monitor.onText = { [weak self] text,point in self?.wheel.showText(text,at:point) }
         state.onTextAction = { action,text in TextActionWindow.show(text:text,action:action) }
         windowManagement=WindowManagementController(fileWheelIsVisible:{ [weak self] in self?.wheel.panel?.isVisible == true })
@@ -193,13 +194,12 @@ struct SettingsRoot:View {
             let alert=NSAlert();alert.messageText=L10n.text("Window arrangement");alert.informativeText=L10n.text(message)
             alert.addButton(withTitle:L10n.text("OK"));alert.runModal()
         }
-        state.onOpenWheel = { [weak self] in self?.wheel.show(inputs:self?.state.inputs ?? [],mode:.tools,at:NSEvent.mouseLocation,keyboard:true) }
+        state.onOpenWheel = { [weak self] in self?.wheel.show(inputs:self?.state.inputs ?? [],group:.change,at:NSEvent.mouseLocation,keyboard:true) }
         state.onWebDownload = { [weak self] url,mode in self?.showWebDownload(url,mode:mode) }
         registerDownloadShortcut()
         state.toolSetup.canStart={ [weak self] in self?.state.termination.allowsNewWork ?? true }
         state.toolSetup.onWorkingChange={ [weak self] working in guard let self else{return};self.toolSetupWorking=working;if !working { DispatchQueue.main.async { [weak self] in self?.terminateIfWorkStopped() } } }
         state.onShowTool = { [weak self] tool in self?.showTool(tool) }
-        state.onPlay = { [weak self] urls in Narplayer.open(urls) { self?.state.error=$0 } }
         state.onChat = { [weak self] urls in self?.showChat(urls) }
         state.onInfo = { [weak self] urls in self?.showInfo(urls) }
         state.onEPUBOptions = { [weak self] in guard let self else { return };let window=self.makeToolWindow(title:"Convert to EPUB",size:NSSize(width:540,height:470),view:EPUBOptionsView(state:self.state,inputs:self.state.inputs));self.state.retainToolWindow(window);window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true) }

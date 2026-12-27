@@ -37,10 +37,9 @@ import NarCore
     var onWebDownload:((URL?,WebDownloadMode)->Void)?
     @Published var webShortcutAvailable=false
     var onShowTool:((ToolKind)->Void)?
-    /// The media and Office tools, shared by Settings › Tools and quit handling.
+    /// The media and Office tools, shared by Settings › Formats and quit handling.
     let toolSetup=ToolSetupModel()
     /// Opens the player for photos, videos and sound.
-    var onPlay:(([URL])->Void)?
     /// Opens a Chat About This window for these items.
     var onChat:(([URL])->Void)?
     var onInfo:(([URL])->Void)?
@@ -76,8 +75,6 @@ import NarCore
         // Not a tool job: its error must not show in the editor of the last one.
         if !working { activeTool=nil;activeInputs=[] }
         switch action {
-        case .open:
-            onPlay?(urls)
         case .chat:
             onChat?(urls)
         case .info:
@@ -102,25 +99,10 @@ import NarCore
                 inputs=inputs.map{moved[$0] ?? $0}
                 if let failure { self.error=failure.localizedDescription } else { reportSuccess(.action("Files moved.",files:urls.map{moved[$0] ?? $0})) }
             }
-        case .terminal:
-            let directory=((try? urls[0].resourceValues(forKeys:[.isDirectoryKey]).isDirectory) ?? false) ? urls[0] : urls[0].deletingLastPathComponent()
-            let bundleID=DefaultApps.terminal,name=DefaultApps.name(bundleID)
-            guard let app=DefaultApps.url(bundleID) else { error="\(name) is not installed. Choose another terminal in Settings.";break }
-            // Some terminals always start in the home folder. For them Nar copies a cd command to paste.
-            let opensFolder=DefaultApps.opensFolders(bundleID,at:app)
-            if !opensFolder {
-                let quoted="'"+directory.path.replacingOccurrences(of:"'",with:"'\\''")+"'"
-                NSPasteboard.general.clearContents();NSPasteboard.general.setString("cd "+quoted,forType:.string)
-            }
-            let configuration=NSWorkspace.OpenConfiguration();configuration.activates=true
-            let opened:@Sendable (NSRunningApplication?,Error?)->Void={ [weak self] _,error in
-                Task { @MainActor in
-                    if let error { self?.error=error.localizedDescription }
-                    else { self?.reportSuccess(.action(opensFolder ? "Opened in \(name).":"Opened \(name). The cd command is copied: paste it to go to the folder.",files:[directory])) }
-                }
-            }
-            if opensFolder { NSWorkspace.shared.open([directory],withApplicationAt:app,configuration:configuration,completionHandler:opened) }
-            else { NSWorkspace.shared.openApplication(at:app,configuration:configuration,completionHandler:opened) }
+        case .trash:
+            guard urls.allSatisfy({ FileManager.default.fileExists(atPath:$0.path) }) else { error="The file is no longer there.";break }
+            // The notice has Undo, which puts the files back.
+            if case .failure(let failure)=moveToTrash(urls) { error=failure.message }
         case .float:
             // An open Float takes the new files, unless Settings asks for a new Float each time.
             if (UserDefaults.standard.string(forKey:"floatWheelBehavior") ?? "addToExisting")=="addToExisting",let existing=floatShelves.reversed().first(where:{$0.window?.isVisible == true}) {
@@ -156,12 +138,11 @@ extension AppState:NSSharingServiceDelegate {
 }
 
 enum FileAction:String,CaseIterable {
-    /// Open shows photos, videos and music in Nar's player.
     /// Chat opens a conversation with the AI about the chosen files and folders.
-    /// Metadata (size, counts, dates) is offered in the tools wheel, not with the actions.
-    case open,chat,info,airDrop,float,move,copyPath,terminal
-    var title:String { switch self { case .info:return "Metadata";case .open:return "Open";case .chat:return "Chat About This";case .airDrop:return "AirDrop";case .float:return "Float";case .move:return "Move";case .copyPath:return "Copy Path";case .terminal:return "Terminal" } }
-    var symbol:String { switch self { case .info:return "tag";case .open:return "play.rectangle";case .chat:return "bubble.left.and.text.bubble.right";case .airDrop:return "dot.radiowaves.left.and.right";case .float:return "rectangle.on.rectangle";case .move:return "folder";case .copyPath:return "link";case .terminal:return "terminal" } }
+    /// Metadata (size, counts, dates) opens for files Nar cannot edit, and for folders.
+    case chat,info,airDrop,float,move,trash,copyPath
+    var title:String { switch self { case .info:return "Metadata";case .chat:return "Chat About This";case .airDrop:return "AirDrop";case .float:return "Float";case .move:return "Move";case .copyPath:return "Copy Path";case .trash:return "Trash" } }
+    var symbol:String { switch self { case .info:return "tag";case .chat:return "bubble.left.and.text.bubble.right";case .airDrop:return "dot.radiowaves.left.and.right";case .float:return "rectangle.on.rectangle";case .move:return "folder";case .copyPath:return "link";case .trash:return "trash" } }
 }
 
 /// What a conversion does with the original: the Settings choice. Moving it to the Trash is the default.

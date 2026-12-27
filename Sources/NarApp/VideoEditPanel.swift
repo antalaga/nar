@@ -322,7 +322,6 @@ extension ToolEditor {
             }
             if let index=selectedTextIndex {
                 PanelSection(title:"Selected text") {
-                    LText("Double-click the text on the video to change it.").font(.system(size:11)).foregroundStyle(.secondary)
                     Picker("Font",selection:textValue(\.font,index)) { ForEach(VideoTextRenderer.fonts,id:\.id) { font in Text(verbatim:font.name).tag(font.id) } }.labelsHidden()
                     slider("Size",value:Binding(get:{ textValue(\.size,index).wrappedValue*100 },set:{ textValue(\.size,index).wrappedValue=$0/100 }),range:2...20,unit:"%",reset:6)
                     HStack(spacing:2) {

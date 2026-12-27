@@ -387,7 +387,7 @@ enum ChatMode:String,CaseIterable,Identifiable {
             "- tool: needs \"tool\", a tool id listed below. It opens that tool's window.",
             "- rename: needs \"name\" (the new name). Give one file in \"files\" when several items were chosen.",
             "- delete: moves the items to the Trash. The user can undo it.",
-            "- reveal (show in Finder), copyPath, float, move, airDrop, terminal: need only \"files\".",
+            "- reveal (show in Finder), copyPath, float, move, airDrop: need only \"files\".",
             "\"files\" uses names exactly as Nar listed them; leave it out for all chosen items. Never put the line in a code block.",
             "",
             "What Nar can do with each item:"
@@ -465,7 +465,6 @@ enum ChatMode:String,CaseIterable,Identifiable {
         case .float:return ("Put \(target) on Float","rectangle.on.rectangle")
         case .move:return ("Move \(target)…","folder")
         case .airDrop:return ("Send \(target) with AirDrop","dot.radiowaves.left.and.right")
-        case .terminal:return ("Open \(target) in Terminal","terminal")
         }
     }
 
@@ -565,7 +564,6 @@ enum ChatMode:String,CaseIterable,Identifiable {
         case .float:state.perform(.float,urls:urls);return .done(L10n.text("Added"))
         case .move:state.perform(.move,urls:urls);return .done(L10n.text("Done"))
         case .airDrop:state.perform(.airDrop,urls:urls);return .done(L10n.text("Opened"))
-        case .terminal:state.perform(.terminal,urls:urls);return .done(L10n.text("Opened"))
         }
     }
 }

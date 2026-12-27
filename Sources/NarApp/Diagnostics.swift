@@ -14,7 +14,6 @@ import NarCore
             "macOS \(ProcessInfo.processInfo.operatingSystemVersionString)",
             "Media tools: \(tools.mediaReady ? "installed":"not installed")",
             "Office tools: \(tools.officeReady ? "installed":"not installed")",
-            "Narplayer: \(Narplayer.isInstalled ? "installed":"not installed")",
             "AI: \(ai.activeKind?.title ?? "off")",
             "Updates: off"
         ].joined(separator:"\n")

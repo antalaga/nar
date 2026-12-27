@@ -37,7 +37,6 @@ extension ToolEditor {
                     Toggle(isOn:$targetEnabled) { LText("Fit a file size").font(.system(size:12)) }.toggleStyle(.switch).controlSize(.small)
                     if targetEnabled {
                         HStack { TextField("Target",value:$targetValue,format:.number).frame(width:90);Picker("Unit",selection:$targetMode) { Text(verbatim:"MB").tag("MB");Text(verbatim:"KB").tag("KB");LText("% smaller").tag("percent") }.labelsHidden().frame(width:110);Spacer() }
-                        LText("Nar lowers the quality until the file fits.").font(.system(size:11)).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -61,7 +60,6 @@ extension ToolEditor {
                     if before>0,compressionEstimate>=before { LText(inputs.count>1 ? "Already small. Nar keeps these files as they are.":"Already small. Nar keeps the file as it is.").foregroundStyle(.secondary) }
                     else if before>0 { Text(verbatim:L10n.text("\((1-Double(compressionEstimate)/Double(before)).formatted(.percent.precision(.fractionLength(0)).locale(locale))) smaller")).fontWeight(.semibold).foregroundStyle(NarPalette.goldInk) }
                 }
-                else if !estimating,category == .pdf || (targetEnabled && category != .image) { LText("Nar shows the new size after saving.").foregroundStyle(.secondary) }
             }.font(.system(size:12))
             if inputs.count>1 { LText("\(inputs.count) files").font(.system(size:11)).foregroundStyle(.secondary) }
         }.frame(maxWidth:.infinity,alignment:.leading).accessibilityElement(children:.combine)
@@ -123,9 +121,7 @@ extension ToolEditor {
                     if let crop=options.crop { HStack { number("X",value:Binding(get:{Int(crop.x)},set:{options.crop?.x=Double($0)}));number("Y",value:Binding(get:{Int(crop.y)},set:{options.crop?.y=Double($0)})) } }
                 }
             }
-            if photoEditor,options.crop == nil { LText("Drag on the photo to choose the area to keep. Then drag an edge or corner to adjust it. Double-click inside to zoom in.").font(.system(size:11)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true) }
             if photoEditor,!fullCrop { Button { aspect="Free";clearCrop();previewZoom=1 } label:{ LText("Keep the whole photo") } }
-            if tool == .cropImage { LText("Drag inside the frame to move it. Hold Shift to keep the shape. Return saves.").font(.system(size:11)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true) }
         }
     }
 
@@ -244,7 +240,7 @@ extension ToolEditor {
             }
             if annotationUsesText {
                 PanelSection(title:"Font") {
-                    LText("Click the photo to add text, then type. Double-click a text to change it.").font(.system(size:11)).foregroundStyle(.secondary)
+                    LText("Click the photo to add text.").font(.system(size:11)).foregroundStyle(.secondary)
                     Picker("Font",selection:markValue(\.fontFamily,default:$annotationFontFamily)) { LText("System").tag("system");LText("Rounded").tag("rounded");LText("Serif").tag("serif");LText("Monospaced").tag("monospaced") }.labelsHidden()
                 }
             }
@@ -504,7 +500,6 @@ extension ToolEditor {
                     VStack(alignment:.leading,spacing:12) { LText("Add a field").font(.headline);TextField("Field",text:$newMetadataKey);TextField("Value",text:$newMetadataValue);Button("Add") { metadata[newMetadataKey]=newMetadataValue;addingMetadataField=false }.disabled(newMetadataKey.isEmpty || (usesImageMetadata && !ImageMetadataEngine.isWritable(newMetadataKey))) }.padding(18).frame(width:300)
                 } }
             }
-            if isGIFMetadata { LText("Frame timing and repeat count stay the same.").font(.caption).foregroundStyle(.secondary) }
         }
     }
     var singleMetadataControls:some View {

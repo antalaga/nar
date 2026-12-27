@@ -98,8 +98,10 @@ final class ExportTransaction {
         // lstat-based: a dangling link still occupies its name and moveItem refuses it.
         let occupied={ (url:URL) in (try? self.manager.attributesOfItem(atPath:url.path)) != nil }
         let isFile=(try? source.resourceValues(forKeys:[.isDirectoryKey]).isDirectory) != true
-        let stem=isFile ? source.deletingPathExtension().lastPathComponent:source.lastPathComponent
-        let ext=isFile ? source.pathExtension.lowercased():""
+        // "Trip.tar.gz" has a double extension: the number goes before it, as in "Trip 2.tar.gz".
+        let double=isFile && source.lastPathComponent.lowercased().hasSuffix(".tar.gz")
+        let stem=double ? String(source.lastPathComponent.dropLast(7)):isFile ? source.deletingPathExtension().lastPathComponent:source.lastPathComponent
+        let ext=double ? "tar.gz":isFile ? source.pathExtension.lowercased():""
         var destination:URL,number=1
         repeat {
             let tail=(number==1 ? "":" \(number)")+(ext.isEmpty ? "":".\(ext)")

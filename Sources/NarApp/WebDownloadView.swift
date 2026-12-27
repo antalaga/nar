@@ -160,7 +160,7 @@ struct WebDownloadView:View {
                     WindowDragRegion()
                     HStack(spacing:12) {
                         Image(systemName:"arrow.down.circle.fill").font(.system(size:26)).foregroundStyle(Color.nar)
-                        VStack(alignment:.leading,spacing:4) { Text("Download from the web").font(.system(size:21,weight:.bold,design:.rounded));Text("Paste a link to a video, audio file, or image.").font(.caption).foregroundStyle(.secondary) }
+                        Text("Download from the web").font(.system(size:21,weight:.bold,design:.rounded))
                         Spacer()
                     }.allowsHitTesting(false)
                 }.frame(height:50)
@@ -198,7 +198,6 @@ struct WebDownloadView:View {
                                     Button("None") { model.selectPhotos([]) }
                                 }
                                 if info.skippedVideoCount>0 { LText("\(info.skippedVideoCount) video items are not included. Only photos will be saved.").font(.caption).foregroundStyle(.secondary) }
-                                Text("Saved in post order in a new Instagram folder.").font(.caption).foregroundStyle(.secondary)
                                 ForEach(info.photos) { photo in
                                     Toggle(isOn:Binding(get:{model.selectedPhotos.contains(photo.id)},set:{ selected in
                                         var ids=model.selectedPhotos;if selected { ids.insert(photo.id) } else { ids.remove(photo.id) };model.selectPhotos(ids)
@@ -285,7 +284,6 @@ struct WebDownloadView:View {
                         } label:{ LText("Details").font(.caption) }
                     }
                     if state.working,!model.downloading { Text("Another task is running. Your link is ready when it finishes.").font(.caption).foregroundStyle(.secondary) }
-                    LText(model.shortcutAvailable ? "Public links only. Copy a link and press ⌃⇧D, or drag it with ⌘.":"Public links only. Drag a link with ⌘ to download it.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                 }.padding(24)
             }
             Divider()

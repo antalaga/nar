@@ -232,8 +232,11 @@ public enum FeatureCatalog {
         let ext = pathExtension.lowercased()
         return ["jpeg":"jpg", "tif":"tiff", "heif":"heic", "aif":"aiff", "markdown":"md", "htm":"html", "gzip":"gz", "tgz":"gz"][ext] ?? (rawPhotos.contains(ext) ? "raw":ext)
     }
+    /// What a selection with a folder in it can become: one archive with everything in it.
+    public static let folderFormats = ["zip", "tar", "gz"]
+    public static func hasFolder(_ inputs: [URL]) -> Bool { inputs.contains(where: isOrdinaryFolder) }
     public static func formats(for inputs: [URL]) -> [String] {
-        guard inputs.allSatisfy({ !isOrdinaryFolder($0) }) else { return [] }
+        guard !hasFolder(inputs) else { return folderFormats }
         return formats(forExtensions:inputs.map(normalizedExtension))
     }
     public static func tools(for inputs: [URL]) -> [ToolKind] {

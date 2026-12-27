@@ -94,6 +94,7 @@ extension ToolEditor {
                     Button { markEnd() } label:{ Image(systemName:"arrow.left.to.line") }.help(L10n.text("End here (O)")).accessibilityLabel(L10n.text("End here"))
                     Button { playSelectedRange() } label:{ Image(systemName:"play.square") }.help(L10n.text("Play only the part you keep (⇧Space)")).accessibilityLabel(L10n.text("Play part"))
                 }
+                Button { saveFrame() } label:{ Image(systemName:"camera") }.help(L10n.text("Save this frame of the original video as a photo")).accessibilityLabel(L10n.text("Save frame")).disabled(isLoading || duration <= 0)
                 if videoSection == .text { Button { addText() } label:{ Label { LText("Add text") } icon:{ Image(systemName:"plus") } } }
                 Button { processedPreview() } label:{ Label { LText(previewBusy ? "Preparing…":"Preview result") } icon:{ Image(systemName:"eye") } }.disabled(previewBusy || !canApply)
             }
@@ -198,11 +199,11 @@ extension ToolEditor {
         canvasSelection=nil
     }
     func clearAreas() { options.redactions=[];options.videoRedactions=[];canvasSelection=nil;detectionNote=nil }
-    var videoAreaList:some View {
-        PanelSection(title:"Hidden areas",trailing:options.videoRedactions.isEmpty ? nil:"\(options.videoRedactions.count)") {
-            if options.videoRedactions.isEmpty {
-                LText("Drag on the video to hide an area, or use a button above.").font(.system(size:11)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-            } else {
+    @ViewBuilder var videoAreaList:some View {
+        if options.videoRedactions.isEmpty {
+            LText("Drag on the video to hide an area.").font(.system(size:11)).foregroundStyle(.secondary)
+        } else {
+            PanelSection(title:"Hidden areas",trailing:"\(options.videoRedactions.count)") {
                 ScrollView {
                     VStack(spacing:6) {
                         ForEach(Array(options.videoRedactions.enumerated()),id:\.offset) { i,area in
@@ -283,23 +284,30 @@ extension ToolEditor {
         player.currentItem?.audioTimePitchAlgorithm = .spectral
         if isPlaying { player.rate=Float(speed) }
     }
+    /// Edit Video: saves the frame at the playhead next to the video. It can wait for another job.
+    func saveFrame() {
+        guard let input else { return }
+        var frame=OperationOptions();frame.snapshotTimes=[min(max(0,playhead),duration)]
+        state.execute(.tool(.videoSnapshots),options:frame,inputs:[input])
+    }
     func addSnapshot() {
         guard !options.snapshotTimes.contains(where:{ abs($0-playhead)<0.01 }) else { return }
         options.snapshotTimes.append(playhead);options.snapshotTimes.sort()
     }
     var snapshotControls:some View {
         VStack(alignment:.leading,spacing:24) {
-            PanelSection(title:"Frames",trailing:options.snapshotTimes.isEmpty ? nil:"\(options.snapshotTimes.count)") {
-                if options.snapshotTimes.isEmpty { LText("Move to a frame and choose Add frame.").font(.system(size:11)).foregroundStyle(.secondary) }
-                if let source=playbackURL ?? input {
-                    LazyVGrid(columns:[GridItem(.adaptive(minimum:96),spacing:8)],spacing:8) {
-                        ForEach(Array(options.snapshotTimes.enumerated()),id:\.offset) { index,time in
-                            VStack(spacing:4) {
-                                VideoFrameThumbnail(source:source,time:time).frame(height:62).clipShape(RoundedRectangle(cornerRadius:7)).onTapGesture { seek(time) }
-                                HStack(spacing:2) {
-                                    Text(verbatim:timeLabel(time)).font(.system(size:10).monospacedDigit()).foregroundStyle(.secondary)
-                                    Spacer(minLength:0)
-                                    Button { options.snapshotTimes.remove(at:index) } label:{ Image(systemName:"xmark.circle.fill").foregroundStyle(.secondary) }.buttonStyle(.plain).help(L10n.text("Remove this frame"))
+            if !options.snapshotTimes.isEmpty {
+                PanelSection(title:"Frames",trailing:"\(options.snapshotTimes.count)") {
+                    if let source=playbackURL ?? input {
+                        LazyVGrid(columns:[GridItem(.adaptive(minimum:96),spacing:8)],spacing:8) {
+                            ForEach(Array(options.snapshotTimes.enumerated()),id:\.offset) { index,time in
+                                VStack(spacing:4) {
+                                    VideoFrameThumbnail(source:source,time:time).frame(height:62).clipShape(RoundedRectangle(cornerRadius:7)).onTapGesture { seek(time) }
+                                    HStack(spacing:2) {
+                                        Text(verbatim:timeLabel(time)).font(.system(size:10).monospacedDigit()).foregroundStyle(.secondary)
+                                        Spacer(minLength:0)
+                                        Button { options.snapshotTimes.remove(at:index) } label:{ Image(systemName:"xmark.circle.fill").foregroundStyle(.secondary) }.buttonStyle(.plain).help(L10n.text("Remove this frame"))
+                                    }
                                 }
                             }
                         }
@@ -314,7 +322,6 @@ extension ToolEditor {
     var splitControls:some View {
         VStack(alignment:.leading,spacing:24) {
             PanelSection(title:"Split points",trailing:options.splitPoints.isEmpty ? nil:"\(options.splitPoints.count)") {
-                if options.splitPoints.isEmpty { LText("Move to a moment and choose Split here.").font(.system(size:11)).foregroundStyle(.secondary) }
                 ForEach(Array(options.splitPoints.enumerated()),id:\.offset) { index,time in
                     HStack {
                         Image(systemName:"scissors").font(.system(size:11)).foregroundStyle(.secondary)

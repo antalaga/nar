@@ -25,7 +25,7 @@ enum WindowPlacementGlyph {
         let initialFrame:CGRect
         let origin:NSPoint
         var intent=WindowDragIntent()
-        /// A scroll during the drag asks for the wheel, like a held ⇧ or ⌘ (and like a file drag).
+        /// A scroll during the drag asks for the wheel, like a held ⌘ (and like a file drag).
         var scrolled=false
     }
     private var watch:Int?
@@ -137,7 +137,7 @@ enum WindowPlacementGlyph {
                     abs(frame.width-candidate.initialFrame.width)>2 || abs(frame.height-candidate.initialFrame.height)>2
         let accepts=candidate.intent.accepts(pointerDistance:hypot(point.x-candidate.origin.x,point.y-candidate.origin.y),
                                              frameChanged:changed,freshFileDrag:freshFile,
-                                             requested:candidate.scrolled || !flags.intersection([.shift,.command]).isEmpty)
+                                             requested:candidate.scrolled || WheelKey.isHeld(flags))
         target=candidate
         if accepts,wheelPanel?.isVisible != true { show(at:point) }
         guard wheelPanel?.isVisible == true,let wheel,let panel=wheelPanel else { return }
@@ -196,13 +196,12 @@ enum WindowPlacementGlyph {
             let panel=NSPanel(contentRect:WheelPanelStyle.frame,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
             let view=WheelPanelStyle.build(panel)
             panel.title="Nar Window Management";panel.ignoresMouseEvents=true
-            view.centerTitle="Arrange window";view.mode = .tools
-            view.items=WindowPlacement.wheel.map { WheelItem(title:$0.title,symbol:"rectangle",windowPlacement:$0) }
+            view.setItems(WindowPlacement.wheel.map { WheelItem(title:$0.title,symbol:"rectangle",windowPlacement:$0) })
             view.onCancel={ [weak self] in self?.cancel();self?.target?.intent.cancel() }
             wheelPanel=panel;wheel=view
         }
         guard let panel=wheelPanel else { cancel();return }
-        WheelPanelStyle.place(panel,at:point)
+        WheelPanelStyle.place(panel,at:point,ring:WindowPlacement.wheel.count)
         wheel?.selected=nil;wheel?.needsDisplay=true;wheel?.updateAccessibility()
         WheelPanelStyle.reveal(panel,fadeIn:true)
     }
@@ -210,7 +209,7 @@ enum WindowPlacementGlyph {
     private func currentPlacement(at point:NSPoint)->WindowPlacement? {
         guard wheelPanel?.isVisible==true,let panel=wheelPanel,let wheel else { return nil }
         let local=wheel.convert(panel.convertPoint(fromScreen:point),from:nil)
-        guard let index=wheel.items.indices.first(where:{wheel.petal($0).contains(local)}) else { return nil }
+        guard let index=wheel.geometry.index(at:local) else { return nil }
         return wheel.items[index].windowPlacement
     }
 

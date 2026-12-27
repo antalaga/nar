@@ -21,11 +21,11 @@
 <p align="center">
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="docs/images/wheels-dark.png">
-<img src="docs/images/wheels-light.png" width="480" alt="The Nar wheel for a photo. Hold Shift to convert it, Command for tools, Control for actions.">
+<img src="docs/images/wheels-light.png" width="400" alt="The Nar wheel for a photo: Convert, Change, Send and Info. Convert is open and shows the formats.">
 </picture>
 </p>
 
-<p align="center"><sub>Drag a file. Hold a key. Pick what it should become.</sub></p>
+<p align="center"><sub>Drag a file. Hold a key or scroll. Pick what to do.</sub></p>
 
 ## Why Nar
 
@@ -59,7 +59,9 @@ Nothing happens until you click. Undo brings back the original. AI is off until 
 
 ## One wheel for every file
 
-Hold **⇧** to convert, **⌘** for tools, **⌃** for actions. The wheel shows only what fits the file: formats for a photo, merge and split for PDFs, trim for a video.
+One wheel, always with the same four groups: **Convert**, **Change**, **Send** and **Info**. Point at a group and its choices open around it. They fit the file: formats for a photo, merge for PDFs, split for a video.
+
+While you drag, hold **⌘** or scroll to open the wheel. Scroll again to move from group to group.
 
 <details>
 <summary><strong>What Nar can do</strong></summary>
@@ -68,8 +70,8 @@ Hold **⇧** to convert, **⌘** for tools, **⌃** for actions. The wheel shows
 - **PDF:** convert, merge, split, compress, unlock, turn pages into images and read text.
 - **Audio and video:** convert, trim, crop, change speed, normalise, mute and redact.
 - **Documents:** convert Word, Pages, spreadsheets, slides, EPUB and text.
-- **Archives, folders and the web:** extract archives, see what fills a folder, download public media or save a page as PDF.
-- **Text:** translate, explain simpler, correct and summarize selected text.
+- **Archives, folders and the web:** extract archives, make a ZIP, TAR or GZIP from a folder, see what fills a folder, download public media or save a page as PDF.
+- **Text:** translate, explain simpler, correct (with the changed words marked, and styles such as Humanize and Formal) and summarize selected text. Each has its own window.
 </details>
 
 ## It reads, too
@@ -96,7 +98,7 @@ Ask a file what it says, or drag a sentence to translate it. Connect the service
 
 ## Plays well with Nar Player
 
-The wheel's **Open** action plays photos, videos and music in [Nar Player](https://github.com/antalaga/narplayer), a free player from the same family.
+[Nar Player](https://github.com/antalaga/narplayer) is a free player for photos, videos and music from the same family.
 
 ## Install
 
@@ -124,7 +126,7 @@ To check the download, compare its SHA-256 with `SHA256SUMS.txt` on the [Release
 <details>
 <summary><strong>Extra tools</strong></summary>
 
-Images and PDFs work as soon as you install Nar. Video, audio and Office files need free tools that Nar does not include. Open **Settings › Tools** and click **Install**.
+Images and PDFs work as soon as you install Nar. Video, audio and Office files need free tools that Nar does not include. Open **Settings › Formats** and click **Install**.
 
 | Group | What it adds | Download |
 |---|---|---|
@@ -143,9 +145,9 @@ Nar does not update itself. It tells you once when a new version exists. To upda
 <details>
 <summary><strong>Problems</strong></summary>
 
-- **A conversion fails.** Install the Media or Office tools in **Settings › Tools**.
+- **A conversion fails.** Install the Media or Office tools in **Settings › Formats**.
 - **Chat or text actions do not answer.** Connect a service and choose a model in **Settings › AI**.
-- **Open is missing from the wheel.** Open plays files in a separate free player. Get it in **Settings › Tools › Player**.
+- **A group is grey.** It has nothing to offer for that file. A folder, for example, has nothing under Change.
 - **Window arranging does not work.** Turn it on in **Settings › Wheel**, then allow Nar in **System Settings → Privacy & Security → Accessibility**.
 - **Something else.** In **Settings › About**, click **Report an issue**. **Copy Diagnostics** copies the versions and the tool state, never your files or keys.
 </details>

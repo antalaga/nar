@@ -99,7 +99,7 @@ import NarCore
         do {
             try remover(group)
             status = probe()
-            message = "Removed. Nar can download the tools again in Settings › Tools."
+            message = "Removed. Nar can download the tools again in Settings › Formats."
             NotificationCenter.default.post(name:.toolSetupChanged,object:nil)
         } catch { problem = error.localizedDescription }
     }

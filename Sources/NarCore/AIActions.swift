@@ -3,7 +3,7 @@ import Foundation
 /// A Nar action the AI suggests. Nar shows it as a button and runs it when the user clicks it,
 /// or runs it at once when the user plainly ordered it ("now").
 public struct AIActionSuggestion:Sendable,Equatable,Identifiable {
-    public enum Kind:String,Sendable,CaseIterable { case convert,tool,rename,trash,reveal,copyPath,float,move,airDrop,terminal }
+    public enum Kind:String,Sendable,CaseIterable { case convert,tool,rename,trash,reveal,copyPath,float,move,airDrop }
     public var kind:Kind
     /// Names as Nar listed them to the AI. Empty means every selected item.
     public var files:[String]

@@ -31,7 +31,7 @@ struct FolderInfoView:View {
     private func date(_ value:Date?)->String { value.map { $0.formatted(date:.abbreviated,time:.shortened) } ?? "—" }
     var body:some View {
         VStack(spacing:0) {
-        ToolWindowHeader(symbol:"tag",title:urls.count == 1 ? urls[0].lastPathComponent:"\(urls.count) "+L10n.text("items"),subtitle:(urls[0].deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath,verbatimTitle:true)
+        ToolWindowHeader(symbol:"tag",title:urls.count == 1 ? urls[0].lastPathComponent:"\(urls.count) "+L10n.text("items"),subtitle:(urls[0].deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath,verbatimTitle:true) { CopyPathButton(urls:urls) }
         Divider()
         ScrollView { VStack(alignment:.leading,spacing:18) {
             if let info=model.info {
@@ -106,5 +106,19 @@ struct FolderInfoView:View {
     }
     private func row(_ title:String,_ value:String)->some View {
         HStack { LText(title).foregroundStyle(.secondary);Spacer();Text(verbatim:value).monospacedDigit() }.font(.system(size:12))
+    }
+}
+
+/// Copies the full paths, one per line. It is in both Metadata windows.
+struct CopyPathButton:View {
+    let urls:[URL]
+    @State private var copied=false
+    var body:some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            copied=NSPasteboard.general.setString(urls.map(\.path).joined(separator:"\n"),forType:.string)
+            Task { try? await Task.sleep(nanoseconds:1_500_000_000);copied=false }
+        } label:{ Label { LText(copied ? "Copied":"Copy Path") } icon:{ Image(systemName:copied ? "checkmark":"link") } }
+        .buttonStyle(NarButtonStyle(.secondary,compact:true)).fixedSize().accessibilityIdentifier("metadata.copyPath")
     }
 }

@@ -10,6 +10,7 @@ public enum ConversionEngine {
     /// there; those results stay if another file fails or the job is cancelled. A file that fails does not stop the
     /// others: `failed` gets it, and the first error is thrown at the end. Without `delivered`, the job saves all or nothing.
     public static func runWithResult(_ request: ConversionRequest, token: CancellationToken = .init(), trash: (URL) throws -> URL = OriginalReplacement.moveToTrash, delivered: ((ConversionResult)->Void)? = nil, failed: (([URL])->Void)? = nil, progress: @escaping ProgressHandler = {_,_ in}) throws -> ConversionResult {
+        var request=request
         guard !request.inputs.isEmpty else { throw NarError.invalidInput("Choose at least one file.") }
         if case .move=request.operation { return try moveFiles(request,token:token,delivered:delivered,failed:failed,progress:progress) }
         if delivered == nil || request.inputs.count == 1 {
@@ -17,7 +18,12 @@ public enum ConversionEngine {
         }
         try token.check()
         let groups:[[URL]]
-        if case .tool(let tool)=request.operation,[ToolKind.createPDF,.mergePDF,.createCollage,.joinVideos,.readQRCode].contains(tool) {
+        if case .convert(let requested)=request.operation,FeatureCatalog.hasFolder(request.inputs) {
+            guard FeatureCatalog.folderFormats.contains(cleanFormat(requested)) else { throw NarError.unsupported("A folder can become a ZIP, TAR or GZIP archive.") }
+            // One archive holds the whole selection. The folders stay, and the archive has the folder's name.
+            request.options.replaceOriginals=false;request.options.renamePattern=nil
+            groups=[request.inputs]
+        } else if case .tool(let tool)=request.operation,[ToolKind.createPDF,.mergePDF,.createCollage,.joinVideos,.readQRCode].contains(tool) {
             for url in request.inputs { do { try requireFile(url) } catch { failed?([url]);throw error } }
             groups=[request.inputs]
         } else { groups=request.inputs.map{[$0]} }
@@ -71,6 +77,7 @@ public enum ConversionEngine {
         return result
     }
 
+    private static func cleanFormat(_ format:String)->String { format.lowercased().trimmingCharacters(in:CharacterSet(charactersIn:". ")) }
     private static func requireFile(_ url:URL) throws {
         guard url.isFileURL,FileManager.default.fileExists(atPath:url.path) else { throw NarError.invalidInput("File not found: \(url.lastPathComponent)") }
     }
@@ -284,7 +291,11 @@ public enum ConversionEngine {
         switch request.operation {
         case .convert(let requested):
             // Engines compare exact lowercase names; accept "PDF" or ".pdf" from callers such as the CLI.
-            let format=requested.lowercased().trimmingCharacters(in:CharacterSet(charactersIn:". "))
+            let format=cleanFormat(requested)
+            if FeatureCatalog.hasFolder(request.inputs) {
+                outputs=[try FolderArchive.compress(request.inputs,format:format,into:request.options.outputDirectory,token:token,progress:progress)]
+                break
+            }
             for input in request.inputs {
                 try token.check();progress(OperationProgress.indeterminate,"Processing \(input.lastPathComponent)…")
                 switch FileCategory.detect(input) {

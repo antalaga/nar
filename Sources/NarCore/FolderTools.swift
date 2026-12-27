@@ -92,16 +92,18 @@ public struct FolderInfo:Sendable {
 }
 
 public enum FolderArchive {
-    /// Puts the chosen folders and files into one ZIP next to the first of them. One folder makes
-    /// "Folder.zip"; more items make "Archive.zip". Folder names stay inside the ZIP.
-    public static func compress(_ urls:[URL],token:CancellationToken = .init(),progress:ProgressHandler={_,_ in}) throws -> URL {
+    /// Puts the chosen folders and files into one archive next to the first of them. One folder makes
+    /// "Folder.zip"; more items make "Archive.zip". Folder names stay inside the archive.
+    /// GZIP makes "Folder.tar.gz", the name other apps expect for a folder.
+    public static func compress(_ urls:[URL],format:String="zip",into directory:URL?=nil,token:CancellationToken = .init(),progress:ProgressHandler={_,_ in}) throws -> URL {
         guard let first=urls.first else { throw NarError.invalidInput("Choose a folder to compress.") }
-        let folder=first.deletingLastPathComponent()
+        let folder=directory ?? first.deletingLastPathComponent()
         let base=urls.count == 1 ? first.lastPathComponent:"Archive"
-        let output=OutputFiles.unique(for:folder.appendingPathComponent(base+".zip"),extension:"zip",directory:folder)
-        let partial=folder.appendingPathComponent(".nar-\(UUID().uuidString).zip")
+        let ext=format == "gz" ? "tar.gz":format
+        let output=OutputFiles.unique(for:folder.appendingPathComponent(base+".archive"),extension:ext,directory:folder)
+        let partial=folder.appendingPathComponent(".nar-\(UUID().uuidString).\(format)")
         do {
-            try ArchiveCodec.create(items:urls,at:partial,token:token,progress:progress)
+            try ArchiveCodec.create(items:urls,at:partial,format:format,token:token,progress:progress)
             try FileManager.default.moveItem(at:partial,to:output)
         } catch { try? FileManager.default.removeItem(at:partial);throw error }
         return output

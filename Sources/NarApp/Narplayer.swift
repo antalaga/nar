@@ -3,7 +3,7 @@ import SwiftUI
 import NarCore
 
 /// Narplayer is the player for photos, videos and music. It is a separate app (github.com/antalaga/narplayer).
-/// Nar does not include or install it. Without it, the wheel does not show Open.
+/// Nar does not include or install it; Settings › Tools opens its page.
 enum Narplayer {
     static let page=URL(string:"https://github.com/antalaga/narplayer")!
 
@@ -24,17 +24,6 @@ enum Narplayer {
     // Read from disk each time: Bundle caches its Info.plist, so it would miss an update.
     static func identifier(of app:URL)->String? { NarplayerInstaller.identifier(of:app) }
     static func version(of app:URL)->Int? { NarplayerInstaller.version(of:app) }
-
-    /// Plays the files when Narplayer is installed. The wheel hides Open when it is not.
-    @MainActor static func open(_ urls:[URL],onError:@escaping @MainActor (String)->Void) {
-        guard let app=installedURL else { onError("Narplayer is not installed. Get it from its website.");return }
-        let configuration=NSWorkspace.OpenConfiguration();configuration.activates=true
-        NSWorkspace.shared.open(urls,withApplicationAt:app,configuration:configuration) { _,error in
-            guard let error else { return }
-            let text="Narplayer could not open the files: "+error.localizedDescription
-            DispatchQueue.main.async { MainActor.assumeIsolated { onError(text) } }
-        }
-    }
 }
 
 /// The state of Narplayer for the setup screens.

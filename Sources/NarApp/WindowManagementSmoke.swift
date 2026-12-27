@@ -80,7 +80,7 @@ import Darwin
         try require(AXUIElementCopyElementAtPosition(system,Float(start.x),Float(start.y),&hit) == .success,"Fixture drag origin cannot be hit-tested.")
         var hitPID:pid_t=0;if let hit { _=AXUIElementGetPid(hit,&hitPID) }
         try require(hitPID==fixture.processIdentifier,"Fixture is covered by another app; no input was posted.")
-        let command=index%2 != 0,key:CGKeyCode=command ? 55:56,flags:CGEventFlags=command ? .maskCommand:.maskShift
+        let key:CGKeyCode=55,flags:CGEventFlags = .maskCommand
         defer { releaseInput() }
         mouse(.mouseMoved,start);mouse(.leftMouseDown,start);mouseDown=true;try await pause(100)
         for step in 1...6 { mouse(.leftMouseDragged,CGPoint(x:start.x+CGFloat(step)*5,y:start.y+CGFloat(step)*3));try await pause(35) }
@@ -120,7 +120,7 @@ import Darwin
         try require(abs(actual.width-expected.width)<3&&abs(actual.height-expected.height)<3 &&
                     (cancel || abs(actual.minX-axOrigin.x)<3&&abs(actual.minY-axOrigin.y)<3),"\(cancel ? "Escape":placement.rawValue) did not apply the expected live window bounds: \(actual)")
         try require(windowBounds(pid:managerPID,title:"Nar Window Management")==nil,"Window wheel remained open after mouse-up.")
-        log.append(["placement":cancel ? "escape":placement.rawValue,"modifier":command ? "command":"shift","gesture":resize ? "resizeBorder":"titleBar","actual":[actual.minX,actual.minY,actual.width,actual.height],"passed":true])
+        log.append(["placement":cancel ? "escape":placement.rawValue,"modifier":"command","gesture":resize ? "resizeBorder":"titleBar","actual":[actual.minX,actual.minY,actual.width,actual.height],"passed":true])
         try await pause(120)
     }
     private func mouse(_ type:CGEventType,_ location:CGPoint,flags:CGEventFlags=[]) {

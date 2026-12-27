@@ -15,17 +15,12 @@ struct SettingsView:View {
     @AppStorage("enabled") private var enabled=true
     @AppStorage("reveal") private var reveal=true
     @AppStorage("wheelScale") private var wheelScale=1.0
-    @AppStorage("conversionFanTheme") private var fanTheme="glass"
     @AppStorage(UpdateChecker.automaticKey) private var automaticUpdates=true
     @AppStorage("showMenuBarIcon") private var showMenuBarIcon=false
     @AppStorage(NarAccent.key) private var accent=NarAccent.presets[0].hex
     @AppStorage(WheelFeedback.soundKey) private var wheelSound=(UserDefaults.standard.object(forKey:"soundsAndHapticsEnabled") as? Bool) ?? true
     @AppStorage(WheelFeedback.hapticKey) private var wheelHaptics=false
     @AppStorage("floatWheelBehavior") private var floatBehavior="addToExisting"
-    @AppStorage(DefaultApps.terminalKey) private var terminalApplication="com.apple.Terminal"
-    @AppStorage(DefaultApps.mapsKey) private var mapsApplication="apple"
-    @State private var wheelOrder=WheelMenus.order
-    @State private var shortcutsRevision=0
     @State private var launch=false
     @State private var launchNeedsApproval=false
     @State private var launchError:String?
@@ -45,9 +40,7 @@ struct SettingsView:View {
                 case .general:general
                 case .wheel:wheel
                 case .formats:formats
-                case .tools:tools
                 case .ai:AIConnectionSettingsView()
-                case .text:TextActionSettingsView(section:$section)
                 case .about:about
                 }
             }
@@ -61,10 +54,10 @@ struct SettingsView:View {
             }
             Button(L10n.text("Cancel"),role:.cancel) { confirmRemove=nil }
         }
-        .onAppear { readLaunchStatus();toolSetup.refresh();if terminalApplication == "com.termius-dmg.mac" { terminalApplication="com.apple.Terminal" } }
+        .onAppear { readLaunchStatus();toolSetup.refresh() }
         .onReceive(NotificationCenter.default.publisher(for:.toolSetupChanged)) { _ in toolSetup.refresh() }
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in toolSetup.refresh() }
-        .onChange(of:section) { if $0 == .tools { toolSetup.refresh() } }
+        .onChange(of:section) { if $0 == .formats { toolSetup.refresh() } }
         .onChange(of:wheelSound) { UserDefaults.standard.set($0,forKey:"sound") }
         .onChange(of:automaticUpdates) { if $0 { UpdateChecker.shared.start() } }
         .onChange(of:showMenuBarIcon) { _ in NotificationCenter.default.post(name:.menuBarIconChanged,object:nil) }
@@ -137,43 +130,17 @@ struct SettingsView:View {
     private var wheel:some View {
         ScrollView { VStack(alignment:.leading,spacing:20) {
             NarPageHeading(title:"Wheel").padding(.bottom,4)
-            GroupBox {
-                switchRow("Use the drag wheel",$enabled)
-                    .frame(maxWidth:.infinity,alignment:.leading).padding(10)
-            }
-            GroupBox("Hold a key while dragging") {
+            GroupBox("Files") {
                 VStack(alignment:.leading,spacing:14) {
-                    ForEach(WheelShortcut.allCases) { wheel in HStack {
-                        LText(wheel.title);Spacer()
-                        Picker(LocalizedStringKey(wheel.title),selection:shortcut(wheel)) { ForEach(ModifierPreferences.available(for:wheel)) { chord in Text("\(chord.symbols)  \(chord.title)").tag(chord.rawValue) } }.labelsHidden().frame(maxWidth:240)
-                    } }
-                }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
-            }
-            GroupBox("Menu order when you scroll") {
-                VStack(alignment:.leading,spacing:8) {
-                    ForEach(Array(wheelOrder.enumerated()),id:\.element) { index,mode in
-                        HStack(spacing:10) {
-                            Text(verbatim:"\(index+1)").font(.system(size:12,weight:.semibold).monospacedDigit()).foregroundStyle(.secondary).frame(width:16)
-                            LText(WheelMenus.title(mode));Spacer()
-                            Button { moveWheel(index,by:-1) } label:{ Image(systemName:"chevron.up") }.disabled(index == 0).help(L10n.text("Move up")).accessibilityLabel(L10n.text("Move \(WheelMenus.title(mode)) up"))
-                            Button { moveWheel(index,by:1) } label:{ Image(systemName:"chevron.down") }.disabled(index == wheelOrder.count-1).help(L10n.text("Move down")).accessibilityLabel(L10n.text("Move \(WheelMenus.title(mode)) down"))
-                        }.buttonStyle(NarButtonStyle(.quiet,compact:true))
+                    switchRow("Open the wheel with ⌘ or scroll while dragging",$enabled)
+                    HStack { LText("Wheel size");Spacer();Slider(value:$wheelScale,in:0.85...1.4).frame(width:180).accessibilityLabel(L10n.text("Wheel size"));Text(Int((wheelScale*100).rounded()),format:.percent).monospacedDigit().frame(width:44,alignment:.trailing) }
+                    HStack(spacing:12) {
+                        LText("When you send files to Float");Spacer()
+                        Picker("When you send files to Float",selection:$floatBehavior) { Text("Add to the open Float").tag("addToExisting");Text("Open a new Float").tag("createNew") }.labelsHidden().frame(maxWidth:240)
                     }
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
             }
-            GroupBox("Appearance") {
-                VStack(alignment:.leading,spacing:14) {
-                    HStack { Text("Wheel style");Spacer();Picker("Wheel style",selection:$fanTheme) { Text("Glass").tag("glass");Text("Solid").tag("metallic") }.labelsHidden().pickerStyle(.segmented).frame(width:230) }
-                    HStack { Text("Wheel size");Spacer();Slider(value:$wheelScale,in:0.85...1.4).frame(width:180);Text(Int(wheelScale*100),format:.percent).monospacedDigit().frame(width:44,alignment:.trailing) }
-                }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
-            }
-            GroupBox("Float") {
-                HStack(spacing:12) {
-                    LText("When you send files to Float");Spacer()
-                    Picker("When you send files to Float",selection:$floatBehavior) { Text("Add to the open Float").tag("addToExisting");Text("Open a new Float").tag("createNew") }.labelsHidden().frame(maxWidth:240)
-                }.padding(10)
-            }
-            GroupBox("Window dragging") {
+            GroupBox("Windows") {
                 VStack(alignment:.leading,spacing:13) {
                     switchRow("Arrange windows while dragging",$windowManagementEnabled)
                     if windowManagementEnabled {
@@ -183,7 +150,7 @@ struct SettingsView:View {
                                 Spacer()
                                 Button("Allow…") { WindowManagementController.requestAccess() }.buttonStyle(NarButtonStyle(.quiet,compact:true))
                             }
-                        } else { Label(L10n.text("Permission given"),systemImage:"checkmark.circle").font(.caption).foregroundStyle(.secondary) }
+                        }
                     }
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
             }
@@ -191,60 +158,36 @@ struct SettingsView:View {
         }.padding(26).frame(maxWidth:680) }.frame(maxWidth:.infinity)
     }
 
-    // MARK: Tools
+    // MARK: Conversion tools
 
-    private var tools:some View {
-        ScrollView { VStack(alignment:.leading,spacing:20) {
-            NarPageHeading(title:"Tools").padding(.bottom,4)
-            GroupBox("Conversion tools") {
-                VStack(alignment:.leading,spacing:14) {
-                    toolRow("Media tools",toolSetup.status.mediaReady,canRemove:ExternalToolSetup.manages(.media)) {
-                        Button("Install") { toolSetup.install(.media) }.disabled(toolSetup.working)
-                    } onRemove:{ confirmRemove = .media }
-                    Divider()
-                    toolRow("Office tools",toolSetup.status.officeReady,canRemove:ExternalToolSetup.manages(.office)) {
-                        Button("Install") { toolSetup.install(.office) }.disabled(toolSetup.working)
-                    } onRemove:{ confirmRemove = .office }
-                    if toolSetup.status.mediaReady,ExternalToolSetup.managesYtDlp,!toolSetup.working {
-                        HStack {
-                            Spacer()
-                            Button("Update yt-dlp…") { toolSetup.updateYtDlp() }.buttonStyle(NarButtonStyle(.quiet,compact:true))
-                        }
+    private var conversionTools:some View {
+        GroupBox("Conversion tools") {
+            VStack(alignment:.leading,spacing:14) {
+                toolRow("Media tools",toolSetup.status.mediaReady,canRemove:ExternalToolSetup.manages(.media)) {
+                    Button("Install") { toolSetup.install(.media) }.disabled(toolSetup.working)
+                } onRemove:{ confirmRemove = .media }
+                Divider()
+                toolRow("Office tools",toolSetup.status.officeReady,canRemove:ExternalToolSetup.manages(.office)) {
+                    Button("Install") { toolSetup.install(.office) }.disabled(toolSetup.working)
+                } onRemove:{ confirmRemove = .office }
+                if toolSetup.status.mediaReady,ExternalToolSetup.managesYtDlp,!toolSetup.working {
+                    HStack {
+                        Spacer()
+                        Button("Update yt-dlp…") { toolSetup.updateYtDlp() }.buttonStyle(NarButtonStyle(.quiet,compact:true))
                     }
-                    if toolSetup.working {
-                        VStack(alignment:.leading,spacing:8) {
-                            LText(toolSetup.message).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-                            if let value=toolSetup.fraction { ProgressView(value:value) }
-                            else { ProgressView().controlSize(.small) }
-                            Button("Cancel") { toolSetup.cancel() }.buttonStyle(NarButtonStyle(.quiet,compact:true))
-                        }.frame(maxWidth:.infinity,alignment:.leading)
-                    } else if let problem=toolSetup.problem {
-                        Text(verbatim:problem).font(.caption).foregroundStyle(.orange).fixedSize(horizontal:false,vertical:true)
-                    }
-                }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
-            }
-            GroupBox("Player") {
-                NarplayerSetupRow().padding(10)
-            }
-            GroupBox("Default apps") {
-                VStack(alignment:.leading,spacing:14) {
-                    HStack(spacing:12) {
-                        LText("Open folders in");Spacer()
-                        Picker("Open folders in",selection:Binding(get:{terminalApplication},set:{ value in
-                            if value == "choose" { if let id=DefaultApps.chooseApp() { terminalApplication=id } } else { terminalApplication=value }
-                        })) {
-                            ForEach(DefaultApps.installedTerminals,id:\.id) { app in Text(verbatim:app.name).tag(app.id) }
-                            Divider()
-                            Text("Other app…").tag("choose")
-                        }.labelsHidden().frame(maxWidth:240)
-                    }
-                    HStack(spacing:12) {
-                        LText("Show photo places in");Spacer()
-                        Picker("Show photo places in",selection:$mapsApplication) { ForEach(DefaultApps.Maps.allCases,id:\.rawValue) { LText($0.title).tag($0.rawValue) } }.labelsHidden().frame(maxWidth:240)
-                    }
-                }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
-            }
-        }.padding(26).frame(maxWidth:680) }.frame(maxWidth:.infinity)
+                }
+                if toolSetup.working {
+                    VStack(alignment:.leading,spacing:8) {
+                        LText(toolSetup.message).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                        if let value=toolSetup.fraction { ProgressView(value:value) }
+                        else { ProgressView().controlSize(.small) }
+                        Button("Cancel") { toolSetup.cancel() }.buttonStyle(NarButtonStyle(.quiet,compact:true))
+                    }.frame(maxWidth:.infinity,alignment:.leading)
+                } else if let problem=toolSetup.problem {
+                    Text(verbatim:problem).font(.caption).foregroundStyle(.orange).fixedSize(horizontal:false,vertical:true)
+                }
+            }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
+        }
     }
     private func toolRow<Content:View>(_ title:String,_ ready:Bool,canRemove:Bool=false,@ViewBuilder action:()->Content,onRemove:@escaping()->Void={})->some View {
         HStack(spacing:12) {
@@ -292,19 +235,12 @@ struct SettingsView:View {
         ScrollView { VStack(alignment:.leading,spacing:20) {
             NarPageHeading(title:"Formats").padding(.bottom,4)
             FormatsSettingsPage(preferences:preferences)
+            conversionTools
         }.padding(26).frame(maxWidth:680) }.frame(maxWidth:.infinity)
-    }
-    private func moveWheel(_ index:Int,by step:Int) {
-        let target=index+step
-        guard wheelOrder.indices.contains(target) else { return }
-        wheelOrder.swapAt(index,target);WheelMenus.order=wheelOrder
     }
     /// Label on the left, switch on the right, so every setting reads the same way.
     private func switchRow(_ title:String,_ isOn:Binding<Bool>)->some View {
         HStack(spacing:12) { LText(title);Spacer();Toggle(LocalizedStringKey(title),isOn:isOn).labelsHidden() }
-    }
-    private func shortcut(_ wheel:WheelShortcut)->Binding<UInt> {
-        Binding(get:{ModifierPreferences.chord(for:wheel).rawValue},set:{if ModifierPreferences.set(.init(rawValue:$0),for:wheel) { shortcutsRevision += 1 }})
     }
     /// An unregistered ad-hoc build reports .notFound although register() works,
     /// so the toggle always stays enabled and a real failure shows its own error.
@@ -319,7 +255,7 @@ struct SettingsView:View {
 }
 
 enum SettingsSection:String,CaseIterable,Identifiable {
-    case general="General",wheel="Wheel",formats="Formats",tools="Tools",ai="AI",text="Text",about="About"
+    case general="General",wheel="Wheel",formats="Formats",ai="AI",about="About"
     var id:String { rawValue }
     }
 
@@ -413,7 +349,6 @@ private struct FormatsSettingsPage:View {
                     if preferences.general.rename {
                         if nameChoice.wrappedValue == "custom" { RenamePatternEditor(pattern:general(\.renamePattern)) }
                         else { RenameExample(pattern:preferences.general.renamePattern) }
-                        LText("Uses the date the photo or video was taken. A file without that date keeps its name.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                     }
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
             }

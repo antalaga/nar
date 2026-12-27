@@ -400,8 +400,7 @@ struct ToolEditor:View {
     var collageArrangeControls:some View {
         let settings=options.collage ?? .init(),order=settings.cellImages(count:inputs.count)
         return VStack(alignment:.leading,spacing:12) {
-            LText("Arrange").font(.headline)
-            LText("Drag a picture to move it in its cell. Drag its grip, or hold Option and drag, to swap two pictures. Pinch to zoom. Double-click to center.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            LText("Arrange").font(.headline).help(L10n.text("Drag a picture to move it. Hold Option and drag to swap two pictures."))
             if let source=collageSelection,inputs.indices.contains(source) {
                 let adjustment=collageAdjustment(source)
                 VStack(alignment:.leading,spacing:8) {
@@ -461,7 +460,6 @@ struct ToolEditor:View {
     }
     var splitEditingControls:some View {
         VStack(alignment:.leading,spacing:12) {
-            Text("Select a clip and press Delete to remove it from the result.").font(.caption).foregroundStyle(.secondary)
             ScrollView(.horizontal,showsIndicators:false) {
                 HStack(spacing:5) { ForEach(Array(splitIntervals.enumerated()),id:\.offset) { index,range in
                     Button { selectedSplitClip=index;if processedPlayback { playOriginal(play:false) };seek(range.start) } label:{
@@ -525,15 +523,17 @@ struct ToolEditor:View {
             }
             return rows
         }()
-        return HStack(alignment:.top,spacing:22) {
-            ForEach(facts,id:\.0) { fact in
+        return HStack(alignment:.center,spacing:22) {
+            HStack(alignment:.top,spacing:22) { ForEach(facts,id:\.0) { fact in
                 VStack(alignment:.leading,spacing:3) {
                     Text(verbatim:L10n.uppercase(fact.0)).font(.system(size:9,weight:.bold,design:.rounded)).tracking(0.8).foregroundStyle(.secondary)
                     Text(verbatim:fact.1).font(.system(size:fact.0.hasSuffix("size") || fact.0 == "Size" ? 22:15,weight:.semibold,design:.rounded))
                 }
             }
+            }.accessibilityElement(children:.combine)
             Spacer(minLength:0)
-        }.padding(16).frame(maxWidth:.infinity,alignment:.leading).background(NarPalette.sand.opacity(0.6),in:RoundedRectangle(cornerRadius:14)).accessibilityElement(children:.combine)
+            CopyPathButton(urls:inputs)
+        }.padding(16).frame(maxWidth:.infinity,alignment:.leading).background(NarPalette.sand.opacity(0.6),in:RoundedRectangle(cornerRadius:14))
     }
     var batchMetadataControls:some View {
         VStack(alignment:.leading,spacing:10) {
@@ -606,7 +606,6 @@ struct ToolEditor:View {
             }
             if tool == .audioToVideo {
                 if previewBusy { ProgressView("Preparing visualization…") }
-                if visualizationReady { Text("Preview uses the first 12 seconds. Export includes the full recording.").font(.caption).foregroundStyle(.secondary) }
             }
             if !(tool == .splitVideo && processedPlayback) { mediaTimeline }
             if audio && tool != .audioToVideo {
@@ -620,10 +619,7 @@ struct ToolEditor:View {
             if duration>0 { Slider(value:Binding(get:{min(playhead,playbackDuration)},set:seek),in:0...max(0.001,playbackDuration)).tint(.nar) }
             HStack { Button { seek(max(0,playhead-1/frameRate)) } label:{Image(systemName:"backward.end")}.accessibilityLabel("Previous frame").help("Previous frame");Button(action:togglePlayback) { Image(systemName:isPlaying ? "pause.fill":"play.fill") }.accessibilityLabel(isPlaying ? "Pause":"Play").help("Play / Pause (Space)");Button { seek(min(playbackDuration,playhead+1/frameRate)) } label:{Image(systemName:"forward.end")}.accessibilityLabel("Next frame").help("Next frame");Spacer();Text("\(timeLabel(playhead)) / \(timeLabel(playbackDuration))").font(.caption.monospacedDigit()) }
             if (audio && tool != .audioToVideo && tool != .trimAudio) || tool == .redactVideo { HStack { Button("Original") { playOriginal() };Button(previewBusy ? "Preparing…":"Preview Processed") { processedPreview() }.disabled(previewBusy || (tool == .redactVideo || tool == .redactAudio) && !canApply) } }
-            if tool == .redactVideo,processedPlayback { Text("Processed preview. Choose Original to edit areas.").font(.caption).foregroundStyle(.secondary) }
             if tool == .trimAudio || tool == .trimVideo { Button("Play Selected Range",action:playSelectedRange).help("Play selected range (⇧Space)") }
-            LText(mediaShortcutHint).font(.system(size:10)).foregroundStyle(.secondary)
-                .fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.leading)
         }
     }
     var playbackDuration:Double { if processedPlayback,let processedDuration { return processedDuration };return tool == .audioToVideo && visualizationReady ? min(duration,12):duration }
@@ -633,7 +629,6 @@ struct ToolEditor:View {
             if tool == .trimVideo || tool == .trimAudio {
                 MediaTimeRangeLane(duration:duration,current:playhead,ranges:[TimeRange(start:options.start,end:options.end ?? duration)],label:"Trim",source:playbackURL ?? input,thumbnails:tool == .trimVideo,onSeek:seek,onChange:{_,range in setTrimRange(range)})
             } else if tool == .redactAudio {
-                Text("Drag a range to move it; drag its edges to resize. Drag empty space to add.").font(.caption).foregroundStyle(.secondary)
                 MediaTimeRangeLane(duration:duration,current:playhead,ranges:options.audioRedactions,label:options.audioMode == "mute" ? "Mute":"Bleep",onSeek:seek,onChange:{i,r in options.audioRedactions[i]=r},onAdd:{options.audioRedactions.append($0)})
             } else if tool == .redactVideo {
                 ForEach(Array(options.videoRedactions.enumerated()),id:\.offset) { i,r in
@@ -703,11 +698,6 @@ struct ToolEditor:View {
             guard generation==editorGeneration,!token.isCancelled,key==previewKey else { try? FileManager.default.removeItem(at:url.deletingLastPathComponent());return }
             player?.pause();if let old=channelPreviewURL { try? FileManager.default.removeItem(at:old.deletingLastPathComponent()) };channelPreviewURL=url;playerReachedEnd=false;player=AVPlayer(url:url);processedPlayback=true;player?.play()
         } catch { if generation==editorGeneration,!token.isCancelled { previewError=ErrorText.plain(error,file:input) } } }
-    }
-    var mediaShortcutHint:String {
-        let fine=video ? "⇧←/→ 1 frame":"⇧←/→ 0.1s"
-        let extra=(tool == .trimAudio || tool == .trimVideo) ? " · I/O set range · ⇧Space play range":tool == .splitVideo ? " · M add split":tool == .videoSnapshots ? " · M add frame":""
-        return "Space play/pause · ←/→ 1s · \(fine)\(extra)"
     }
     /// Show the frame at the edge being changed, so the out point is as visible as the in point.
     /// Moving the whole range (both edges) keeps the playhead where it is.

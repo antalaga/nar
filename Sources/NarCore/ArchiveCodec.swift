@@ -225,22 +225,7 @@ enum ArchiveCodec {
         let a = try api.get()
         guard let writer = a.writeNew() else { throw NarError.failed("Could not initialize the archive writer.") }
         defer { _ = a.writeFree(writer) }
-        switch format {
-        case "zip":
-            try a.check(a.writeZIP(writer), handle: writer)
-            // Without this, UTF-8 names lack the ZIP UTF-8 flag and other systems read them as CP437.
-            try a.check(a.writeOptions(writer, "zip:hdrcharset=UTF-8"), handle: writer)
-        case "tar": try a.check(a.writeTar(writer), handle: writer)
-        case "gz", "gzip", "tgz":
-            try a.check(a.writeTar(writer), handle: writer)
-            try a.check(a.writeGzip(writer), handle: writer)
-        default: throw NarError.unsupported("Cannot create \(format.uppercased()) archives.")
-        }
-        if ["zip","gz","gzip","tgz"].contains(format) {
-            let level = max(0,min(9,compressionLevel))
-            let setting = format == "zip" ? (level == 0 ? "zip:compression=store" : "zip:compression-level=\(level)") : "gzip:compression-level=\(level)"
-            try a.check(setting.withCString { a.writeOptions(writer,$0) }, handle:writer)
-        }
+        try setFormat(format, level: compressionLevel, a, writer)
         try a.check(output.path.withCString { a.writeOpen(writer, $0) }, handle: writer)
         let fm = FileManager.default
         // URL enumeration can return /private/var paths while URL canonicalizing
@@ -296,28 +281,56 @@ enum ArchiveCodec {
         try a.check(a.writeClose(writer), handle: writer)
     }
 
-    /// A ZIP of the given files and folders, each under its own name. Links are stored as links.
-    static func create(items: [URL], at output: URL, compressionLevel: Int = 6, token: CancellationToken, progress: ProgressHandler = {_,_ in}) throws {
+    private static func setFormat(_ format: String, level: Int, _ a: ArchiveAPI, _ writer: OpaquePointer) throws {
+        switch format {
+        case "zip":
+            try a.check(a.writeZIP(writer), handle: writer)
+            // Without this, UTF-8 names lack the ZIP UTF-8 flag and other systems read them as CP437.
+            try a.check(a.writeOptions(writer, "zip:hdrcharset=UTF-8"), handle: writer)
+        case "tar": try a.check(a.writeTar(writer), handle: writer)
+        case "gz", "gzip", "tgz":
+            try a.check(a.writeTar(writer), handle: writer)
+            try a.check(a.writeGzip(writer), handle: writer)
+        default: throw NarError.unsupported("Cannot create \(format.uppercased()) archives.")
+        }
+        if ["zip","gz","gzip","tgz"].contains(format) {
+            let level = max(0,min(9,level))
+            let setting = format == "zip" ? (level == 0 ? "zip:compression=store" : "zip:compression-level=\(level)") : "gzip:compression-level=\(level)"
+            try a.check(setting.withCString { a.writeOptions(writer,$0) }, handle:writer)
+        }
+    }
+
+    /// An archive of the given files and folders, each under its own name. Links are stored as links.
+    /// Finder's own .DS_Store files stay out. Two items with one name become "Name" and "Name 2".
+    static func create(items: [URL], at output: URL, format: String = "zip", compressionLevel: Int = 6, token: CancellationToken, progress: ProgressHandler = {_,_ in}) throws {
         let a = try api.get()
         guard let writer = a.writeNew() else { throw NarError.failed("Could not initialize the archive writer.") }
         defer { _ = a.writeFree(writer) }
-        try a.check(a.writeZIP(writer), handle: writer)
-        try a.check(a.writeOptions(writer, "zip:hdrcharset=UTF-8"), handle: writer)
-        try a.check("zip:compression-level=\(max(0,min(9,compressionLevel)))".withCString { a.writeOptions(writer,$0) }, handle: writer)
+        try setFormat(format, level: compressionLevel, a, writer)
         try a.check(output.path.withCString { a.writeOpen(writer, $0) }, handle: writer)
         let fm = FileManager.default
         var entries: [(name: String, url: URL)] = []
+        var used: Set<String> = [], total: Int64 = 0, written: Int64 = 0, shown = -1
         for item in items {
-            entries.append((item.lastPathComponent, item))
+            var root = item.lastPathComponent, number = 2
+            while !used.insert(root.lowercased()).inserted {
+                let ext = item.pathExtension
+                root = item.deletingPathExtension().lastPathComponent + " \(number)" + (ext.isEmpty ? "" : "." + ext); number += 1
+            }
+            entries.append((root, item))
             var isDirectory: ObjCBool = false
             if fm.fileExists(atPath: item.path, isDirectory: &isDirectory), isDirectory.boolValue, let walker = fm.enumerator(atPath: item.path) {
-                for case let name as String in walker { entries.append((item.lastPathComponent + "/" + name, item.appendingPathComponent(name))) }
+                for case let name as String in walker {
+                    try token.check()
+                    if (name as NSString).lastPathComponent == ".DS_Store" { continue }
+                    if walker.fileAttributes?[.type] as? FileAttributeType == .typeRegular { total += (walker.fileAttributes?[.size] as? NSNumber)?.int64Value ?? 0 }
+                    entries.append((root + "/" + name, item.appendingPathComponent(name)))
+                }
             }
         }
         let bufferSize = 128 * 1024
-        for (index, entryInfo) in entries.enumerated() {
+        for entryInfo in entries {
             try token.check()
-            if index % 50 == 0 { progress(Double(index) / Double(max(1, entries.count)), entryInfo.name) }
             let attributes = try fm.attributesOfItem(atPath: entryInfo.url.path)
             let type = attributes[.type] as? FileAttributeType
             guard [.typeDirectory, .typeSymbolicLink, .typeRegular].contains(type) else { continue }
@@ -345,11 +358,15 @@ enum ArchiveCodec {
                     try data.withUnsafeBytes { bytes in
                         var offset = 0
                         while offset < bytes.count {
-                            let written = a.writeData(writer, bytes.baseAddress?.advanced(by: offset), bytes.count - offset)
-                            guard written > 0 else { throw a.failure(writer) }
-                            offset += written
+                            let count = a.writeData(writer, bytes.baseAddress?.advanced(by: offset), bytes.count - offset)
+                            guard count > 0 else { throw a.failure(writer) }
+                            offset += count
                         }
                     }
+                    written += Int64(data.count)
+                    // One step per percent, so many small files do not flood the progress card.
+                    let percent = total > 0 ? min(99, Int(written * 100 / total)) : 0
+                    if percent != shown { shown = percent; progress(Double(percent) / 100, (entryInfo.name as NSString).lastPathComponent) }
                 }
             }
             try a.check(a.writeFinish(writer), handle: writer)

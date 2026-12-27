@@ -39,12 +39,11 @@ import NarCore
         let root=NSView();window.contentView=root
         let header=NSStackView();header.orientation = .horizontal;header.spacing=8;caption.stringValue="\(url.lastPathComponent) · \(index+1) / \(urls.count)";caption.lineBreakMode = .byTruncatingMiddle;header.addArrangedSubview(caption)
         for (label,selector) in [("←",#selector(previous)),("→",#selector(next)),("Open",#selector(openFile))] {header.addArrangedSubview(NSButton(title:L10n.text(label),target:self,action:selector))}
-        let hint=NSTextField(labelWithString:L10n.text("←/→ files · Media: Space play/pause, ←/→ 1s, ⌥←/→ files · Esc closes"));hint.font = .systemFont(ofSize:11);hint.textColor = .secondaryLabelColor
         let content:NSView
         if [.audio,.video].contains(FileCategory.detect(url)) {
             let view=AVPlayerView();let p=AVPlayer(url:url);view.player=p;view.controlsStyle = .floating;player=p;content=view
         } else {let view=QLPreviewView(frame:.zero,style:.normal)!;view.autostarts=false;view.previewItem=url as NSURL;preview=view;content=view}
-        for view in [header,content,hint] {view.translatesAutoresizingMaskIntoConstraints=false;root.addSubview(view)}
-        NSLayoutConstraint.activate([header.topAnchor.constraint(equalTo:root.topAnchor,constant:16),header.leadingAnchor.constraint(equalTo:root.leadingAnchor,constant:20),header.trailingAnchor.constraint(equalTo:root.trailingAnchor,constant:-20),content.topAnchor.constraint(equalTo:header.bottomAnchor,constant:14),content.leadingAnchor.constraint(equalTo:root.leadingAnchor,constant:20),content.trailingAnchor.constraint(equalTo:root.trailingAnchor,constant:-20),content.bottomAnchor.constraint(equalTo:hint.topAnchor,constant:-14),hint.leadingAnchor.constraint(equalTo:root.leadingAnchor,constant:20),hint.bottomAnchor.constraint(equalTo:root.bottomAnchor,constant:-16)])
+        for view in [header,content] {view.translatesAutoresizingMaskIntoConstraints=false;root.addSubview(view)}
+        NSLayoutConstraint.activate([header.topAnchor.constraint(equalTo:root.topAnchor,constant:16),header.leadingAnchor.constraint(equalTo:root.leadingAnchor,constant:20),header.trailingAnchor.constraint(equalTo:root.trailingAnchor,constant:-20),content.topAnchor.constraint(equalTo:header.bottomAnchor,constant:14),content.leadingAnchor.constraint(equalTo:root.leadingAnchor,constant:20),content.trailingAnchor.constraint(equalTo:root.trailingAnchor,constant:-20),content.bottomAnchor.constraint(equalTo:root.bottomAnchor,constant:-20)])
     }
 }

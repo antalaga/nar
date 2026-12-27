@@ -4,11 +4,13 @@ import PDFKit
 import NarCore
 
 struct UIAuditOptions {
-    static let scenes=["download","settings.general","settings.wheel","settings.formats","settings.tools","settings.ai","settings.about","chat.setup","chat.conversation","wheel.pdf-multiple","editor.crop-image","editor.annotate-image","editor.frame-image"]
+    static let scenes=["download","settings.general","settings.wheel","settings.formats","settings.ai","settings.about","chat.setup","chat.conversation","wheel.pdf-multiple","editor.crop-image","editor.annotate-image","editor.frame-image"]
     var output:URL
-    static let supportedScenes=scenes+["pdf.password","jobs.queue"]+photoScenes+videoScenes+["editor.audio","setup.tools","wheel.windows"]+wheelScenes
-    /// The three wheels for one photo, each with one slice lit, for the README.
-    static let wheelScenes=["wheel.convert","wheel.tools","wheel.actions"]
+    static let supportedScenes=scenes+["pdf.password","jobs.queue"]+photoScenes+videoScenes+["editor.audio","setup.tools","wheel.windows","wheel.text","wheel.web","wheel.folder","folder.metadata"]+wheelScenes+textScenes
+    /// The four text windows with a sample answer. They do not use an AI service.
+    static let textScenes=TextAction.allCases.map { "text."+$0.rawValue }+["text.correct-clean","text.correct-style","text.error"]
+    /// The wheel for one photo with each group open and one slice lit, for the README.
+    static let wheelScenes=["wheel.convert","wheel.change","wheel.send","wheel.info"]
     /// Review scenes for the photo tools; run them with --scenes.
     static let photoScenes=["editor.collage","editor.edit-image","editor.redact-image","editor.compress-image","editor.metadata-image","reader.text"]
     /// Review scenes for the video tools. They need ffmpeg to make the sample video.
@@ -208,8 +210,8 @@ struct UIAuditError:LocalizedError { let message:String;init(_ message:String){s
             state.remember(JobRecord(title: "Convert to JPG · Photo.png", detail: "1 of 1 finished", files: [image]))
             view = AnyView(SettingsRoot(state: state))
             size = NSSize(width: 680, height: 560)
-        case "settings.general","settings.wheel","settings.formats","settings.tools","settings.ai","settings.about":
-            state.settingsSection=scene=="settings.formats" ? .formats:scene=="settings.wheel" ? .wheel:scene=="settings.tools" ? .tools:scene=="settings.ai" ? .ai:scene=="settings.about" ? .about:.general
+        case "settings.general","settings.wheel","settings.formats","settings.ai","settings.about":
+            state.settingsSection=scene=="settings.formats" ? .formats:scene=="settings.wheel" ? .wheel:scene=="settings.ai" ? .ai:scene=="settings.about" ? .about:.general
             view=AnyView(SettingsRoot(state:state));size=NSSize(width:700,height:590)
         case "editor.crop-image","editor.annotate-image","editor.frame-image":
             let tool:ToolKind=scene=="editor.crop-image" ? .cropImage:scene=="editor.annotate-image" ? .annotateImage:.frameImage
@@ -231,33 +233,48 @@ struct UIAuditError:LocalizedError { let message:String;init(_ message:String){s
             view=AnyView(ToolEditor(state:state,tool:.editAudio));size=NSSize(width:1000,height:700)
         case "reader.text":
             view=AnyView(TextReaderView(inputs:[fixtures["text-image"] ?? image],onSuccess:{ _ in }));size=NSSize(width:980,height:660)
-        case "wheel.convert","wheel.tools","wheel.actions":
-            let wheel=WheelView(frame:NSRect(x:0,y:0,width:320,height:320));let inputs=[image]
-            wheel.inputs=inputs
-            switch scene {
-            case "wheel.convert":
-                wheel.mode = .convert;wheel.items=FeatureCatalog.formats(for:inputs).map{WheelItem(title:$0.uppercased(),operation:.convert($0))}
-            case "wheel.tools":
-                wheel.mode = .tools;wheel.items=WheelMenus.tools(for:inputs).map{WheelItem(title:FeatureCatalog.toolNames[$0] ?? $0.title,symbol:FeatureCatalog.toolSymbols[$0],operation:.tool($0))}
-            default:
-                wheel.mode = .actions;wheel.items=FileAction.allCases.filter { $0 != .open && $0 != .chat && $0 != .info }.map{WheelItem(title:$0.title,symbol:$0.symbol,action:$0)}
-            }
+        case let name where name.hasPrefix("text."):
+            let part=String(name.dropFirst("text.".count))
+            let samples:[String:(String,String)]=[
+                "translate":("Could you send me the report before the meeting tomorrow?\n\nI would like to read it on the train.","Yarınki toplantıdan önce raporu bana gönderebilir misin?\n\nTrende okumak istiyorum."),
+                "simplify":("The app is notarized and its signature is valid.","Apple checked the app (this is called notarized), and its signature (proof of who made it) is good.\n\nIt is like a sealed letter: the seal shows who sent it, and that nobody opened it.\n\n- Notarized: checked by Apple.\n- Signature: proof of who made the app."),
+                "correct":("She dont has the report yet, but she said she will send it tomorow morning.\n\nPlease let me know if you needs anything else","She doesn't have the report yet, but she said she will send it tomorrow morning.\n\nPlease let me know if you need anything else."),
+                "correct-clean":("The report is ready.","The report is ready."),
+                "correct-style":("I hope this email finds you well. It's not just a delay, it's a crucial turning point for our project.","The project is late, and we need to talk about it."),
+                "summarize":("The team met on Monday to discuss the spring release and the open work.","The team will release the new version on 14 March, two weeks later than planned.\n\n- Testing starts on 1 March.\n- Maps and search still need work.\n- The budget stays at 12,000 euros."),
+                "error":("The report is ready.","")]
+            guard let sample=samples[part] else { throw UIAuditError("Unknown audit scene") }
+            let model=TextActionModel(text:sample.0,action:part.hasPrefix("correct") ? .correct:TextAction(rawValue:part) ?? .summarize)
+            if part=="translate" { model.language="Turkish" }
+            if part=="correct-style" { model.style = .humanize }
+            if part=="simplify" { model.extras=[.analogy,.keyWords] }
+            if sample.1.isEmpty { model.error="The AI service did not answer. Check your connection." } else { model.finish(sample.1) }
+            view=AnyView(TextActionView(model:model));size=TextActionWindow.size(for:model.action,text:sample.0)
+        case "folder.metadata":
+            view=AnyView(FolderInfoView(urls:[image.deletingLastPathComponent()]));size=NSSize(width:480,height:640)
+        case "wheel.convert","wheel.change","wheel.send","wheel.info","wheel.folder":
+            let wheel=WheelView(frame:NSRect(x:0,y:0,width:420,height:420));wheel.inputs=[image]
+            wheel.setMenus(WheelMenus.menus(for:[scene == "wheel.folder" ? image.deletingLastPathComponent():image]),open:scene == "wheel.folder" ? .convert:WheelGroup(rawValue:String(scene.dropFirst("wheel.".count))))
             wheel.selected=0
-            let host=NSWindow(contentRect:NSRect(x:0,y:0,width:320,height:320),styleMask:[.titled,.closable],backing:.buffered,defer:false);host.isReleasedWhenClosed=false;host.title="Nar UI Audit · "+scene;host.contentView=wheel;host.center();host.makeKeyAndOrderFront(nil);window=host;NSApp.activate(ignoringOtherApps:true)
+            let host=NSWindow(contentRect:NSRect(x:0,y:0,width:420,height:420),styleMask:[.titled,.closable],backing:.buffered,defer:false);host.isReleasedWhenClosed=false;host.title="Nar UI Audit · "+scene;host.contentView=wheel;host.center();host.makeKeyAndOrderFront(nil);window=host;NSApp.activate(ignoringOtherApps:true)
             wheel.updateAccessibility()
             try await settle(recorder:nil)
-            try save(scene:scene,appearance:appearance,language:language,view:wheel,recorder:nil,issues:wheel.items.enumerated().flatMap{index,item in wheel.labelAuditIssues(index,title:item.title)})
+            try save(scene:scene,appearance:appearance,language:language,view:wheel,recorder:nil,issues:wheel.labelAuditIssues())
             return
-        case "wheel.pdf-multiple","wheel.windows":
-            let wheel=WheelView(frame:NSRect(x:0,y:0,width:320,height:320));let inputs=[fixtures["pdf1"]!,fixtures["pdf2"]!]
-            wheel.mode = .tools;wheel.inputs=inputs
-            if scene=="wheel.windows" { wheel.items=WindowPlacement.wheel.map { WheelItem(title:$0.title,symbol:"rectangle",windowPlacement:$0) };wheel.centerTitle="Arrange window" }
-            else { wheel.items=WheelMenus.tools(for:inputs).map{WheelItem(title:FeatureCatalog.toolNames[$0] ?? $0.title,symbol:FeatureCatalog.toolSymbols[$0],operation:.tool($0))};wheel.centerTitle="Tools" }
-            let host=NSWindow(contentRect:NSRect(x:0,y:0,width:320,height:320),styleMask:[.titled,.closable],backing:.buffered,defer:false);host.isReleasedWhenClosed=false;host.title="Nar UI Audit · "+scene;host.contentView=wheel;host.center();host.makeKeyAndOrderFront(nil);window=host;NSApp.activate(ignoringOtherApps:true)
+        case "wheel.pdf-multiple","wheel.windows","wheel.text","wheel.web":
+            let ring:[WheelItem]=scene=="wheel.windows" ? WindowPlacement.wheel.map { WheelItem(title:$0.title,symbol:"rectangle",windowPlacement:$0) }
+                :scene=="wheel.text" ? TextAction.allCases.map { WheelItem(title:$0.title,symbol:$0.symbol,textAction:$0) }
+                :scene=="wheel.web" ? WheelMenus.web([URL(string:"https://www.youtube.com/watch?v=dQw4w9WgXcQ")!]):[]
+            let side=ring.isEmpty ? WheelGeometry.layeredSize:WheelGeometry.singleSize(ring.count)
+            let wheel=WheelView(frame:NSRect(x:0,y:0,width:side,height:side));let inputs=[fixtures["pdf1"]!,fixtures["pdf2"]!]
+            wheel.inputs=inputs
+            if !ring.isEmpty { wheel.setItems(ring);wheel.selected=0 }
+            else { wheel.setMenus(WheelMenus.menus(for:inputs),open:.change) }
+            let host=NSWindow(contentRect:NSRect(x:0,y:0,width:side,height:side),styleMask:[.titled,.closable],backing:.buffered,defer:false);host.isReleasedWhenClosed=false;host.title="Nar UI Audit · "+scene;host.contentView=wheel;host.center();host.makeKeyAndOrderFront(nil);window=host;NSApp.activate(ignoringOtherApps:true)
             wheel.updateAccessibility()
             try await settle(recorder:nil)
             observedPreferences=try await verifyPreferences(scene:scene,appearance:appearance,language:language,defaults:defaults,view:wheel)
-            try save(scene:scene,appearance:appearance,language:language,view:wheel,recorder:nil,issues:wheel.items.enumerated().flatMap{index,item in wheel.labelAuditIssues(index,title:item.title)})
+            try save(scene:scene,appearance:appearance,language:language,view:wheel,recorder:nil,issues:wheel.labelAuditIssues())
             return
         default:throw UIAuditError("Unknown audit scene")
         }

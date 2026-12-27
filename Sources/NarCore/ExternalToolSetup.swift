@@ -62,7 +62,7 @@ public enum ExternalToolSetup {
         try token.check();try Task.checkCancellation()
         let fm=FileManager.default,folder=root.appendingPathComponent(mediaFolderName(),isDirectory:true)
         let target=folder.appendingPathComponent("yt-dlp")
-        guard usable(target) else { throw NarError.missingDependency("Media tools; install them in Settings › Tools.") }
+        guard usable(target) else { throw NarError.missingDependency("Media tools; install them in Settings › Formats.") }
         guard let sums=URL(string:"https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS"),
               let binary=URL(string:"https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos") else { throw NarError.failed("The yt-dlp address is not valid.") }
         progress(0.05,"Checking the latest yt-dlp…")

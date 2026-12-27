@@ -264,7 +264,6 @@ struct TextReaderView:View {
         VStack(spacing:12) {
             Image(systemName:"text.viewfinder").font(.system(size:42,weight:.light)).foregroundStyle(NarPalette.forest)
             LText("No text or codes here.").font(.system(size:19,weight:.bold,design:.rounded))
-            LText("Try a sharper photo, taken straight on with good light.").font(.system(size:12)).foregroundStyle(.secondary)
             if let error=model.error { LText(error).font(.caption).foregroundStyle(.orange) }
         }.padding(40)
     }

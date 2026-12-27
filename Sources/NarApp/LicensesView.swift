@@ -21,8 +21,7 @@ struct LicensesView:View {
                 ])
                 section("Bundled with Nar",[
                     "ExifTool 13.59, Artistic License or GPL, copyright Phil Harvey. A copy with its manual, tests and Windows files removed is included; its LICENSE is inside the app.",
-                    "pdf-lib, MIT License, copyright 2019 Andrew Dillon and contributors. Used for PDF pages.",
-                    "Narplayer is a separate app and is not included. Its license is in its own repository."
+                    "pdf-lib, MIT License, copyright 2019 Andrew Dillon and contributors. Used for PDF pages."
                 ])
                 section("Optional downloads",[
                     "FFmpeg and ffprobe, GPL 2.0 or later, from the FFmpeg developers.",

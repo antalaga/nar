@@ -12,14 +12,13 @@ import NarCore
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    NarPageHeading(title: "Set up tools", subtitle: "Download these once to convert more file types. No account needed.")
+                    NarPageHeading(title: "Set up tools")
                     group("Media tools", symbol: "film", ready: model.status.mediaReady,
-                          detail: "Convert audio and video, preview media, and download from links. About 180 MB.",
+                          detail: "Video, sound and web downloads · 180 MB",
                           button: "Download media tools", id: "SetupMedia", action: { model.install(.media) })
                     group("Office tools", symbol: "doc.text", ready: model.status.officeReady,
-                          detail: "Convert Office documents. About 285 MB to download, about 1 GB installed.",
+                          detail: "Office documents · 285 MB, 1 GB when installed",
                           button: "Download office tools", id: "SetupOffice", action: { model.install(.office) })
-                    GroupBox { NarplayerSetupRow().padding(10).frame(maxWidth: .infinity, alignment: .leading) }
                 }.padding(28)
             }
             Divider()

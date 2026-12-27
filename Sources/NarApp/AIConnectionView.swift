@@ -1,7 +1,7 @@
 import SwiftUI
 import NarCore
 
-/// Settings › AI: one service, its key and model, then optional web search.
+/// Settings › AI: one service, its key and model, then optional web search and the text actions.
 struct AIConnectionSettingsView:View {
     @ObservedObject private var store=AIConnectionStore.shared
     @State private var service:AIProviderKind?
@@ -19,7 +19,9 @@ struct AIConnectionSettingsView:View {
         ScrollView { VStack(alignment:.leading,spacing:20) {
             NarPageHeading(title:"AI").padding(.bottom,4)
             GroupBox("Service") { serviceSection }
-            GroupBox("Web search") { firecrawlSection }
+            // Web search and text actions do nothing without a service. A saved search key can always be removed.
+            if store.hasActiveService || store.hasFirecrawl { GroupBox("Web search") { firecrawlSection } }
+            if store.hasActiveService { TextActionSettingsView() }
         }.padding(26).frame(maxWidth:680) }.frame(maxWidth:.infinity)
         .onAppear { if let service { address=store.baseURL(service) } }
         .onChange(of:service) { _ in serviceChanged() }

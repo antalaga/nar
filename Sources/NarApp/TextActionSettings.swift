@@ -16,22 +16,27 @@ import NarCore
     func isDefault(_ action:TextAction)->Bool { defaults.string(forKey:promptKey(action)) == nil }
     func restoreDefaults() { for action in TextAction.allCases { defaults.removeObject(forKey:promptKey(action)) };revision += 1 }
 
-    /// The level Explain Simpler starts at, from 1 (simple) to 3 (simplest), as set in Settings › Text.
+    /// The level Explain Simpler starts at, from 1 (simple) to 3 (simplest), as set in Settings › AI.
     /// The scale in the result window does not change it. (Earlier builds saved the scale here under
     /// other keys; the new key drops that.)
     var simplicity:Int {
         get { let value=defaults.integer(forKey:"textActionExplainStart");return TextAction.simplicityLevels.contains(value) ? value:TextAction.defaultSimplicity }
         set { defaults.set(newValue,forKey:"textActionExplainStart");revision += 1 }
     }
-    /// The language Translate uses first.
-    var preferredLanguage:String {
-        get { defaults.string(forKey:"textActionLanguage") ?? TextAction.systemLanguage }
-        set { defaults.set(newValue,forKey:"textActionLanguage");revision += 1 }
+    /// What Explain Simpler adds. The window remembers the last choice.
+    var extras:Set<ExplainExtra> {
+        get { Set((defaults.stringArray(forKey:"textActionExplainExtras") ?? []).compactMap(ExplainExtra.init)) }
+        set { defaults.set(newValue.map(\.rawValue).sorted(),forKey:"textActionExplainExtras") }
     }
-    /// Other languages used lately, newest first, shown at the top of the language list.
-    var recentLanguages:[String] { defaults.stringArray(forKey:"textActionRecentLanguages") ?? [] }
-    func used(_ language:String) {
-        guard language != preferredLanguage else { return }
-        defaults.set(Array(([language]+recentLanguages.filter { $0 != language }).prefix(4)),forKey:"textActionRecentLanguages")
+    /// The language used last. Translate starts with it.
+    var preferredLanguage:String { defaults.string(forKey:"textActionLanguage") ?? TextAction.systemLanguage }
+    /// The languages used before that one, newest first.
+    var recentLanguages:[String] { (defaults.stringArray(forKey:"textActionRecentLanguages") ?? []).filter { $0 != preferredLanguage } }
+    /// The user chose a language, in the window or in Settings.
+    func use(_ language:String) {
+        let last=preferredLanguage
+        guard language != last else { return }
+        defaults.set(Array(([last]+recentLanguages.filter { $0 != language }).prefix(3)),forKey:"textActionRecentLanguages")
+        defaults.set(language,forKey:"textActionLanguage");revision += 1
     }
 }
