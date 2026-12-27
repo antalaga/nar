@@ -158,7 +158,7 @@ extension AppState:NSSharingServiceDelegate {
 enum FileAction:String,CaseIterable {
     /// Open shows photos, videos and music in Nar's player.
     /// Chat opens a conversation with the AI about the chosen files and folders.
-    /// Metadata (size, counts, dates) shows when the selection has a folder.
+    /// Metadata (size, counts, dates) is offered in the tools wheel, not with the actions.
     case open,chat,info,airDrop,float,move,copyPath,terminal
     var title:String { switch self { case .info:return "Metadata";case .open:return "Open";case .chat:return "Chat About This";case .airDrop:return "AirDrop";case .float:return "Float";case .move:return "Move";case .copyPath:return "Copy Path";case .terminal:return "Terminal" } }
     var symbol:String { switch self { case .info:return "tag";case .open:return "play.rectangle";case .chat:return "bubble.left.and.text.bubble.right";case .airDrop:return "dot.radiowaves.left.and.right";case .float:return "rectangle.on.rectangle";case .move:return "folder";case .copyPath:return "link";case .terminal:return "terminal" } }
@@ -174,13 +174,5 @@ enum ConversionOriginal {
     /// and the new extension. So do camera RAW and Photoshop files: a photo made from them holds less.
     static func sendsToTrash(for inputs:[URL])->Bool {
         sendsToTrash && !inputs.isEmpty && inputs.allSatisfy { [.image,.video,.audio].contains(FileCategory.detect($0)) && !["raw","psd"].contains(FeatureCatalog.normalizedExtension($0)) }
-    }
-}
-
-/// Folder checks for the wheel's actions.
-enum FolderInfoSize {
-    static func bytes(_ urls:[URL])->Int64 { (try? FolderInfo.scan(urls).bytes) ?? 0 }
-    static func containsFolder(_ urls:[URL])->Bool {
-        urls.contains { url in let v=try? url.resourceValues(forKeys:[.isDirectoryKey,.isPackageKey]);return v?.isDirectory == true && v?.isPackage != true }
     }
 }

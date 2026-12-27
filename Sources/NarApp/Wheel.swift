@@ -93,7 +93,8 @@ struct WheelItem {
             switch action {
             case .open:return Narplayer.isInstalled && MediaPlaylist.containsMedia(inputs)
             case .chat:return AIConnectionStore.shared.hasActiveService
-            case .info:return FolderInfoSize.containsFolder(inputs)
+            // Metadata is in the tools wheel for every file and folder.
+            case .info:return false
             default:return true
             }
         }.map{WheelItem(title:$0.title,symbol:$0.symbol,action:$0)}
