@@ -23,8 +23,9 @@ enum WheelMenus {
     static let losslessSound:Set<String>=["flac","aiff"]
     static let compressedSound:Set<String>=["mp3","aac","m4a","ogg","opus","wma"]
     static let plainText:Set<String>=["txt","md","textclipping"]
-    /// The tools in Change, in wheel order, with their short names. The editors hold the rest: crop, trim, redact and more.
-    static let one:[(ToolKind,String)]=[(.editImage,"Edit"),(.editVideo,"Edit"),(.editAudio,"Edit"),(.organizePDF,"Organize"),(.compress,"Compress"),(.splitVideo,"Split"),(.splitPDF,"Split"),(.extractArchive,"Extract")]
+    /// The tools in Change, in wheel order, with their short names. Compress fits nearly every file, so it is always first.
+    /// Tools that belong together are next to each other. The editors hold the rest: crop, trim, redact and more.
+    static let one:[(ToolKind,String)]=[(.compress,"Compress"),(.editImage,"Edit"),(.editVideo,"Edit"),(.editAudio,"Edit"),(.organizePDF,"Organize"),(.splitVideo,"Split"),(.splitPDF,"Split"),(.extractArchive,"Extract")]
     static let several:[(ToolKind,String)]=[(.compress,"Compress"),(.createPDF,"Create PDF"),(.createCollage,"Collage"),(.joinVideos,"Join"),(.mergePDF,"Merge"),(.extractArchive,"Extract")]
 
     @MainActor static func menus(for urls:[URL])->[WheelMenu] {
@@ -40,7 +41,7 @@ enum WheelMenus {
         if types.contains("gif") { hidden.insert("mkv") }
         // A picture of plain text has no use. PDF keeps the page.
         if !types.isDisjoint(with:plainText) { hidden.formUnion(["jpg","png"]) }
-        return FeatureCatalog.formats(for:urls).filter { !hidden.contains($0) }
+        return FeatureCatalog.wheelOrder(FeatureCatalog.formats(for:urls).filter { !hidden.contains($0) },pictures:urls.first.map(FileCategory.detect) == .image)
     }
     @MainActor static func items(_ group:WheelGroup,for urls:[URL])->[WheelItem] {
         let tools=FeatureCatalog.tools(for:urls)

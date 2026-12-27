@@ -21,6 +21,7 @@ struct SettingsView:View {
     @AppStorage(WheelFeedback.soundKey) private var wheelSound=(UserDefaults.standard.object(forKey:"soundsAndHapticsEnabled") as? Bool) ?? true
     @AppStorage(WheelFeedback.hapticKey) private var wheelHaptics=false
     @AppStorage("floatWheelBehavior") private var floatBehavior="addToExisting"
+    @State private var confirmReset=false
     @State private var launch=false
     @State private var launchNeedsApproval=false
     @State private var launchError:String?
@@ -121,7 +122,22 @@ struct SettingsView:View {
                     switchRow("Trackpad taps",$wheelHaptics)
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(10)
             }
+            HStack { Spacer();Button(L10n.text("Reset Settings…")) { confirmReset=true }.buttonStyle(NarButtonStyle(.quiet,compact:true)) }
+                .confirmationDialog(L10n.text("Reset General, Wheel and Formats to their defaults?"),isPresented:$confirmReset) {
+                    Button(L10n.text("Reset"),role:.destructive) { resetSettings() }
+                    Button(L10n.text("Cancel"),role:.cancel) {}
+                }
         }.padding(26).frame(maxWidth:680) }.frame(maxWidth:.infinity)
+    }
+
+    /// Everything in General, Wheel and Formats. AI services, saved presets and installed tools stay.
+    private func resetSettings() {
+        appAppearance="system";accent=NarAccent.presets[0].hex
+        if launch { updateLaunch(false) }
+        showMenuBarIcon=false;automaticUpdates=true
+        reveal=true;wheelSound=true;wheelHaptics=false
+        enabled=true;wheelScale=1;floatBehavior="addToExisting";windowManagementEnabled=false
+        preferences.restoreGeneralDefaults()
     }
 
     // MARK: Wheel

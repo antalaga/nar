@@ -50,10 +50,10 @@ enum WindowPlacementGlyph {
 
     init(fileWheelIsVisible:@escaping()->Bool) {
         self.fileWheelIsVisible=fileWheelIsVisible
-        watch=PointerWatch.shared.add(began:{ [weak self] point,prompt in
+        watch=PointerWatch.shared.add(began:{ [weak self] point in
             guard let self else { return }
             downPoint=point;lookedUp=false;placementTask?.cancel();stepper.reset();target=nil
-            fileSession.began(changeCount:NSPasteboard(name:.drag).changeCount,prompt:prompt)
+            fileSession.began(changeCount:NSPasteboard(name:.drag).changeCount)
         },tick:{ [weak self] in self?.tick() })
         // Over other apps the global monitor sees the scroll; over Nar's own windows the local one does.
         if let global=NSEvent.addGlobalMonitorForEvents(matching:.scrollWheel,handler:{ [weak self] event in MainActor.assumeIsolated { _=self?.scrolled(event) } }) { scrollMonitors.append(global) }

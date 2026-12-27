@@ -4,8 +4,8 @@ import AppKit
 /// The file wheel and window arranging share it.
 @MainActor final class PointerWatch {
     static let shared=PointerWatch()
-    /// `point` is where the button went down. `prompt` is false when macOS delivered the click late.
-    typealias Began=(_ point:NSPoint,_ prompt:Bool)->Void
+    /// `point` is where the button went down.
+    typealias Began=(_ point:NSPoint)->Void
     private var clients:[(id:Int,began:Began,tick:()->Void)]=[]
     private var nextID=0
     private var monitors:[Any]=[]
@@ -29,8 +29,7 @@ import AppKit
         // The last press ended between two looks: let everyone see the release first.
         if timer != nil { release() }
         let point=event.window.map { $0.convertPoint(toScreen:event.locationInWindow) } ?? event.locationInWindow
-        let prompt=ProcessInfo.processInfo.systemUptime-event.timestamp<0.05
-        clients.forEach { $0.began(point,prompt) }
+        clients.forEach { $0.began(point) }
         let timer=Timer(timeInterval:0.025,repeats:true) { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
         RunLoop.main.add(timer,forMode:.common);self.timer=timer
     }
@@ -42,5 +41,10 @@ import AppKit
     private func release() {
         timer?.invalidate();timer=nil;down=false
         clients.forEach { $0.tick() }
+        // An app can still write to the drag pasteboard as its drag ends. Look once more when that is over.
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.4) { [weak self] in
+            guard let self,self.timer == nil,!Self.isDown else { return }
+            self.clients.forEach { $0.tick() }
+        }
     }
 }

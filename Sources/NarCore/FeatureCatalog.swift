@@ -239,6 +239,18 @@ public enum FeatureCatalog {
         guard !hasFolder(inputs) else { return folderFormats }
         return formats(forExtensions:inputs.map(normalizedExtension))
     }
+    /// The order of formats in the wheel, the same for every file: documents, pictures, videos, sound, archives.
+    /// In each kind the everyday formats come first.
+    private static let wheelFormats = ["docx", "pages", "pptx", "xlsx", "ods", "csv", "tsv", "srt", "vtt", "txt", "md", "html", "epub",
+                                       "jpg", "png", "heic", "webp", "avif", "tiff",
+                                       "mp4", "mov", "mkv", "webm", "gif",
+                                       "mp3", "m4a", "wav", "flac", "aiff", "ogg",
+                                       "zip", "tar", "gz"]
+    /// PDF is first for a document. For pictures it is last, after the other pictures.
+    public static func wheelOrder(_ formats: [String], pictures: Bool) -> [String] {
+        let order = pictures ? wheelFormats + ["pdf"] : ["pdf"] + wheelFormats
+        return order.filter(formats.contains) + formats.filter { !order.contains($0) }
+    }
     public static func tools(for inputs: [URL]) -> [ToolKind] {
         guard inputs.allSatisfy({ !isOrdinaryFolder($0) }) else { return [] }
         return tools(forExtensions:inputs.map(normalizedExtension))

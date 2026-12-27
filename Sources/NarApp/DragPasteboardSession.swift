@@ -1,14 +1,5 @@
 import AppKit
 
-/// Tells a new drag from the contents that an older drag left on the drag pasteboard.
-struct DragPasteboardSession {
-    private var baseline:Int?
-    /// A browser can publish its drag before Nar hears of a late click. Then the count from the last release is the one to compare with.
-    mutating func began(changeCount:Int,prompt:Bool) { if prompt || baseline==nil { baseline=changeCount } }
-    mutating func ended(changeCount:Int) { baseline=changeCount }
-    func isFresh(changeCount:Int)->Bool { baseline != nil && changeCount != baseline }
-}
-
 /// What is being dragged, read once for each drag. Reading thousands of files takes many milliseconds.
 struct DragContents {
     private var count = -1

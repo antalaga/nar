@@ -8,20 +8,31 @@ struct WheelGeometry {
         /// The second layer: a fan around the angle of its group.
         case fan(angle: CGFloat, step: CGFloat, clockwise: Bool)
     }
-    static let layeredSize: CGFloat = 420
+    /// The width of the frame around the tiles.
+    static let frame: CGFloat = 5
+    static let layeredSize: CGFloat = 376
     /// A ring with up to four tiles is the first layer of the file wheel. More tiles need a wider ring.
-    static func singleRadius(_ count: Int) -> CGFloat { count > 4 ? 124 : 94 }
-    static func singleSize(_ count: Int) -> CGFloat { 2 * (singleRadius(count) + 10) }
+    static func singleRadius(_ count: Int) -> CGFloat { count > 4 ? 148 : 122 }
+    static func singleSize(_ count: Int) -> CGFloat { 2 * (singleRadius(count) + 8) }
     let bounds: NSRect
     let count: Int
     var layer = Layer.single
+    /// From 0 to 1. The layers move inward as the second opens: the middle needs no room for the file any more.
+    var shrink: CGFloat = 0
+    /// From 0 to 1: how far the second layer has grown.
+    var spread: CGFloat = 1
+    /// How deep the tiles of both layers are.
+    private var depth: CGFloat { 66 }
+    /// How far the first layer moves inward.
+    static let shift: CGFloat = 24
     var scale: CGFloat { min(bounds.width, bounds.height) / (layer == .single ? Self.singleSize(count) : Self.layeredSize) }
     var center: NSPoint { NSPoint(x: bounds.midX, y: bounds.midY) }
     var radius: CGFloat {
-        switch layer { case .single: return Self.singleRadius(count) * scale; case .groups: return 94 * scale; case .fan: return 196 * scale }
+        switch layer { case .single: return Self.singleRadius(count) * scale; case .groups: return (122 - Self.shift * shrink) * scale; case .fan: return inner + max(30, depth * spread) * scale }
     }
     var inner: CGFloat {
-        switch layer { case .single: return (count > 4 ? 36 : 32) * scale; case .groups: return 32 * scale; case .fan: return 110 * scale }
+        // The middle has room for the dragged file, so it does not cover the petals.
+        switch layer { case .single: return 56 * scale; case .groups: return (56 - Self.shift * shrink) * scale; case .fan: return (138 - Self.shift * shrink) * scale }
     }
     /// The angle of one petal.
     var delta: CGFloat {
@@ -38,33 +49,47 @@ struct WheelGeometry {
         return startAngle - CGFloat(index) * delta
     }
     /// The outline of a wheel with one ring.
-    var ringOutline: NSBezierPath {
-        let r = radius + 8 * scale
-        return NSBezierPath(ovalIn: NSRect(x: center.x-r, y: center.y-r, width: 2*r, height: 2*r))
+    var ringOutline: NSBezierPath { circle(radius + Self.frame * scale) }
+    /// The hole in the middle, inside a frame as wide as the outer one.
+    var hole: NSBezierPath { circle(inner - Self.frame * scale) }
+    private func circle(_ r: CGFloat) -> NSBezierPath {
+        NSBezierPath(ovalIn: NSRect(x: center.x-r, y: center.y-r, width: 2*r, height: 2*r))
     }
     /// The outline of the file wheel: the first layer, and the open fan as one shape with it.
-    static func outline(in bounds: NSRect, fan: WheelGeometry?) -> NSBezierPath {
-        let scale = min(bounds.width, bounds.height) / layeredSize, center = NSPoint(x: bounds.midX, y: bounds.midY)
-        let small = 102 * scale, large = 204 * scale
-        func circle(_ r: CGFloat) -> NSBezierPath { NSBezierPath(ovalIn: NSRect(x: center.x-r, y: center.y-r, width: 2*r, height: 2*r)) }
-        guard let fan, fan.count > 0, case .fan(let middle, _, _) = fan.layer else { return circle(small) }
-        let half = fan.delta * CGFloat(fan.count) / 2 + 1
-        guard half < 176 else { return circle(large) }
+    /// `ring` is the first layer; `spread` tells how far the fan is out of it, from 0 to 1.
+    static func outline(ring: WheelGeometry, fan: WheelGeometry?, spread: CGFloat) -> NSBezierPath {
+        let scale = ring.scale, center = ring.center, small = ring.radius + frame * scale
+        guard let fan, fan.count > 0, spread > 0, case .fan(let middle, _, _) = fan.layer else { return ring.ringOutline }
+        let large = small + (fan.radius + frame * scale - small) * spread
+        let half = fan.delta * CGFloat(fan.count) / 2
+        guard half < 174 else { return ring.circle(large) }
         func point(_ r: CGFloat, _ degrees: CGFloat) -> NSPoint { NSPoint(x: center.x + r*cos(degrees * .pi/180), y: center.y + r*sin(degrees * .pi/180)) }
-        let a = middle - half, b = middle + half, corner = 20 * scale, turn = corner/large*180 / .pi
+        func degrees(_ length: CGFloat, _ r: CGFloat) -> CGFloat { asin(min(0.9, length/r)) * 180 / .pi }
+        // The sides stay parallel to the sides of the tiles, so the frame has one width everywhere.
+        let side = frame * scale - fan.gap / 2
+        func a(_ r: CGFloat) -> CGFloat { middle - half - degrees(side, r) }
+        func b(_ r: CGFloat) -> CGFloat { middle + half + degrees(side, r) }
+        let corner = min(21 * scale, (large-small) / 2), fillet = min(9 * scale, (large-small) / 3)
+        let turn = degrees(corner, large), bend = degrees(fillet, small)
         let path = NSBezierPath()
-        path.move(to: point(large-corner, a))
-        path.curve(to: point(large, a+turn), controlPoint1: point(large, a), controlPoint2: point(large, a))
-        path.appendArc(withCenter: center, radius: large, startAngle: a+turn, endAngle: b-turn, clockwise: false)
-        path.curve(to: point(large-corner, b), controlPoint1: point(large, b), controlPoint2: point(large, b))
-        path.line(to: point(small, b))
-        path.appendArc(withCenter: center, radius: small, startAngle: b, endAngle: a+360, clockwise: false)
+        func round(to end: NSPoint, corner: NSPoint) {
+            let from = path.currentPoint
+            func toward(_ p: NSPoint) -> NSPoint { NSPoint(x: p.x+(corner.x-p.x)*0.6, y: p.y+(corner.y-p.y)*0.6) }
+            path.curve(to: end, controlPoint1: toward(from), controlPoint2: toward(end))
+        }
+        path.move(to: point(large-corner, a(large-corner)))
+        round(to: point(large, a(large)+turn), corner: point(large, a(large)))
+        path.appendArc(withCenter: center, radius: large, startAngle: a(large)+turn, endAngle: b(large)-turn, clockwise: false)
+        round(to: point(large-corner, b(large-corner)), corner: point(large, b(large)))
+        path.line(to: point(small+fillet, b(small+fillet)))
+        let end = a(small) + 360 - bend, start = b(small) + bend
+        if start < end {
+            round(to: point(small, start), corner: point(small, b(small)))
+            path.appendArc(withCenter: center, radius: small, startAngle: start, endAngle: end, clockwise: false)
+            round(to: point(small+fillet, a(small+fillet)), corner: point(small, a(small)))
+        } else { path.line(to: point(small+fillet, a(small+fillet))) }
         path.close()
         return path
-    }
-    var disc: NSBezierPath {
-        let r = inner - 4 * scale
-        return NSBezierPath(ovalIn: NSRect(x: center.x-r, y: center.y-r, width: 2*r, height: 2*r))
     }
     func labelCenters(_ index: Int) -> [NSPoint] {
         let angle = angle(index) * .pi / 180

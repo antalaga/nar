@@ -255,10 +255,10 @@ struct UIAuditError:LocalizedError { let message:String;init(_ message:String){s
         case "folder.metadata":
             view=AnyView(FolderInfoView(urls:[image.deletingLastPathComponent()]));size=NSSize(width:480,height:640)
         case "wheel.convert","wheel.change","wheel.send","wheel.info","wheel.folder":
-            let wheel=WheelView(frame:NSRect(x:0,y:0,width:420,height:420));wheel.inputs=[image]
+            let wheel=WheelView(frame:NSRect(x:0,y:0,width:WheelGeometry.layeredSize,height:WheelGeometry.layeredSize));wheel.inputs=[image]
             wheel.setMenus(WheelMenus.menus(for:[scene == "wheel.folder" ? image.deletingLastPathComponent():image]),open:scene == "wheel.folder" ? .convert:WheelGroup(rawValue:String(scene.dropFirst("wheel.".count))))
             wheel.selected=0
-            let host=NSWindow(contentRect:NSRect(x:0,y:0,width:420,height:420),styleMask:[.titled,.closable],backing:.buffered,defer:false);host.isReleasedWhenClosed=false;host.title="Nar UI Audit · "+scene;host.contentView=wheel;host.center();host.makeKeyAndOrderFront(nil);window=host;NSApp.activate(ignoringOtherApps:true)
+            let host=NSWindow(contentRect:NSRect(x:0,y:0,width:WheelGeometry.layeredSize,height:WheelGeometry.layeredSize),styleMask:[.titled,.closable],backing:.buffered,defer:false);host.isReleasedWhenClosed=false;host.title="Nar UI Audit · "+scene;host.contentView=wheel;host.center();host.makeKeyAndOrderFront(nil);window=host;NSApp.activate(ignoringOtherApps:true)
             wheel.updateAccessibility()
             try await settle(recorder:nil)
             try save(scene:scene,appearance:appearance,language:language,view:wheel,recorder:nil,issues:wheel.labelAuditIssues())

@@ -21,7 +21,7 @@ struct WheelItem {
     static var frame:NSRect { let size=size(ring:nil);return NSRect(x:0,y:0,width:size,height:size) }
     /// Sets up a new borderless panel and returns the wheel inside it.
     static func build(_ panel:NSPanel)->WheelView {
-        panel.backgroundColor = .clear;panel.isOpaque=false;panel.hasShadow=false;panel.level = .statusBar
+        panel.backgroundColor = .clear;panel.isOpaque=false;panel.hasShadow=true;panel.level = .statusBar
         panel.collectionBehavior=[.canJoinAllSpaces,.fullScreenAuxiliary];panel.hidesOnDeactivate=false
         let size=panel.frame.width
         let effect=NSVisualEffectView(frame:NSRect(x:0,y:0,width:size,height:size));effect.material = .popover;effect.blendingMode = .behindWindow;effect.state = .active;effect.wantsLayer=true;effect.layer?.cornerRadius=size/2;effect.layer?.masksToBounds=true
@@ -71,6 +71,7 @@ struct WheelItem {
     func show(inputs:[URL],group:WheelGroup?,at point:NSPoint,keyboard:Bool=false) {
         guard !inputs.isEmpty else { return }
         WheelFeedback.shared.prepare()
+        if !keyboard { unpin() }
         self.inputs=inputs;keyboardMode=keyboard;text=nil
         if inputs.first?.isFileURL == false {
             present(items:WheelMenus.web(inputs),at:point,keyboard:keyboard)
@@ -90,6 +91,15 @@ struct WheelItem {
             self.wheel?.keyDown(with:event);return nil
         }
     }
+    private func unpin() {
+        keyboardMode=false;wheel?.pinned=false
+        if let monitor=clickMonitor { NSEvent.removeMonitor(monitor);clickMonitor=nil }
+    }
+    /// The wheel is open and the point is on it.
+    func covers(_ point:NSPoint)->Bool {
+        guard let panel,panel.isVisible,let wheel else { return false }
+        return wheel.outline.contains(wheel.convert(panel.convertPoint(fromScreen:point),from:nil))
+    }
     /// Files were dropped on a group: the wheel stays, so an item can be clicked.
     private func pin() {
         guard !keyboardMode,let panel,let wheel else { return }
@@ -102,12 +112,13 @@ struct WheelItem {
     func showText(_ text:String,at point:NSPoint) {
         guard !text.isEmpty,AIConnectionStore.shared.hasActiveService else { return }
         WheelFeedback.shared.prepare()
-        inputs=[];keyboardMode=false;self.text=text;textSession += 1;textApplied=false
+        unpin();inputs=[];self.text=text;textSession += 1;textApplied=false
         present(items:TextAction.allCases.map { WheelItem(title:$0.title,symbol:$0.symbol,textAction:$0) },at:point,keyboard:false)
     }
     /// Shows the wheel: `menus` for the two layers, or `items` for one layer.
     private func present(menus:[WheelMenu]=[],open:WheelGroup?=nil,items:[WheelItem]=[],at point:NSPoint,keyboard:Bool) {
-        let exists=panel?.isVisible ?? false
+        // A wheel that the pointer left opens again at the pointer.
+        let exists=keyboard ? panel?.isVisible ?? false:covers(point)
         if panel == nil {
             let p=WheelPanel(contentRect:WheelPanelStyle.frame,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
             let view=WheelPanelStyle.build(p)
@@ -147,9 +158,8 @@ struct WheelItem {
     }
     // The text stays after hide(): a drop that arrives just after the drag ended still needs it.
     func hide() {
-        keyboardMode=false;wheel?.pinned=false;panel?.orderOut(nil)
+        unpin();panel?.orderOut(nil)
         if let monitor=keyMonitor { NSEvent.removeMonitor(monitor);keyMonitor=nil }
-        if let monitor=clickMonitor { NSEvent.removeMonitor(monitor);clickMonitor=nil }
     }
     func endDrag() {
         guard !keyboardMode else { return }
@@ -211,10 +221,10 @@ final class WheelView:NSView {
     // MARK: Content
 
     func setItems(_ items:[WheelItem]) {
-        forget();menus=[];open=nil;self.items=items;selected=nil;contentChanged()
+        forget();still();menus=[];open=nil;self.items=items;selected=nil;contentChanged()
     }
     func setMenus(_ menus:[WheelMenu],open:WheelGroup?,selectFirst:Bool=false) {
-        forget();self.menus=menus;self.open=nil;items=[];selected=nil
+        forget();still();self.menus=menus;self.open=nil;items=[];selected=nil
         if let open { openGroup(open,selectFirst:selectFirst) } else { contentChanged() }
     }
     /// Opens a group from an arrow key, a scroll or a click. False when the group has nothing to offer.
@@ -231,12 +241,44 @@ final class WheelView:NSView {
         let next=open.flatMap { filled.firstIndex(of:$0) }.map { ($0+step+filled.count)%filled.count } ?? 0
         openGroup(filled[next],selectFirst:selectFirst)
     }
-    private func forget() { pending?.task.cancel();pending=nil;hovered=nil;anchor=nil }
+    private func forget() { pending?.task.cancel();pending=nil;hovered=nil;anchor=nil;entry=nil }
     private func unfold(_ menu:WheelMenu) {
         selected=nil;open=menu.group;items=menu.items
         if !menu.items.isEmpty { WheelFeedback.shared.selectionChanged() }
-        contentChanged()
+        // A group with nothing to offer does not move the tiles.
+        if menu.items.isEmpty { contentChanged() } else { animate();updateAccessibility() }
     }
+
+    // MARK: Opening
+
+    /// From 0 to 1: how far the first layer has moved inward, and how far the second has grown.
+    private var shrink:CGFloat=0,spread:CGFloat=1
+    private var animation:Timer?
+    /// The middle stays small from the first open group until the wheel closes.
+    private var compact=false
+    /// Where the pointer was when it opened the first group. The tiles move then, so nothing is chosen until the pointer moves on.
+    private var entry:NSPoint?
+    private func still() { animation?.invalidate();animation=nil;compact=false;shrink=0;spread=1 }
+    /// The first layer moves inward and the second grows out of it, in one short movement.
+    private func animate() {
+        animation?.invalidate();animation=nil
+        let from=shrink;compact=true
+        guard NarMotion.enabled else { shrink=1;spread=1;contentMoved();return }
+        spread=0
+        let start=ProcessInfo.processInfo.systemUptime
+        let timer=Timer(timeInterval:1/60,repeats:true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self else { timer.invalidate();return }
+                let part=min(1,(ProcessInfo.processInfo.systemUptime-start)/0.2),eased=1-pow(1-part,3)
+                self.shrink=from+(1-from)*eased;self.spread=eased
+                if part>=1 { timer.invalidate();self.animation=nil }
+                self.contentMoved()
+            }
+        }
+        RunLoop.main.add(timer,forMode:.common);animation=timer
+        contentMoved()
+    }
+    private func contentMoved() { needsDisplay=true;updateMask() }
     private func contentChanged() { needsDisplay=true;updateMask();updateAccessibility() }
     /// The glass has the shape of the wheel, so nothing shows where the fan is closed.
     private func updateMask() {
@@ -244,6 +286,8 @@ final class WheelView:NSView {
         guard bounds.width>0 else { return }
         let bounds=bounds,path=outline
         glass.maskImage=NSImage(size:bounds.size,flipped:false) { _ in NSColor.black.setFill();path.fill();return true }
+        // The shadow follows the new shape once it is drawn.
+        DispatchQueue.main.async { [weak self] in self?.window?.invalidateShadow() }
     }
     override func setFrameSize(_ size:NSSize) { super.setFrameSize(size);updateMask() }
 
@@ -252,10 +296,15 @@ final class WheelView:NSView {
     var geometry:WheelGeometry {
         guard layered,let open,let index=menus.firstIndex(where:{ $0.group == open }) else { return WheelGeometry(bounds:bounds,count:items.count) }
         // Left to right at the top and the bottom, top to bottom at the sides.
-        return WheelGeometry(bounds:bounds,count:items.count,layer:.fan(angle:groupGeometry.angle(index),step:items.contains { $0.symbol != nil } ? 40:min(34,342/CGFloat(max(1,items.count))),clockwise:index<2))
+        return WheelGeometry(bounds:bounds,count:items.count,layer:.fan(angle:groupGeometry.angle(index),step:items.contains { $0.symbol != nil } ? 40:min(34,342/CGFloat(max(1,items.count))),clockwise:index<2),shrink:1)
     }
-    var groupGeometry:WheelGeometry { WheelGeometry(bounds:bounds,count:menus.count,layer:.groups) }
-    private var outline:NSBezierPath { !layered ? geometry.ringOutline:WheelGeometry.outline(in:bounds,fan:items.isEmpty ? nil:geometry) }
+    /// Where the first layer is, or where it moves to: the pointer never has to wait for the movement.
+    var groupGeometry:WheelGeometry { WheelGeometry(bounds:bounds,count:menus.count,layer:.groups,shrink:compact ? 1:0) }
+    /// The first layer as it is drawn now.
+    private var movingGroups:WheelGeometry { var ring=groupGeometry;ring.shrink=shrink;return ring }
+    /// The shape of the wheel.
+    var outline:NSBezierPath { !layered ? geometry.ringOutline:WheelGeometry.outline(ring:movingGroups,fan:items.isEmpty ? nil:geometry,spread:spread) }
+    private var hole:NSBezierPath { layered ? movingGroups.hole:geometry.hole }
     private var center:NSPoint { NSPoint(x:bounds.midX,y:bounds.midY) }
     func petal(_ index:Int)->NSBezierPath { geometry.petal(index) }
     override func draw(_ dirtyRect:NSRect) {
@@ -263,30 +312,35 @@ final class WheelView:NSView {
         let backdrop=outline
         NSColor.windowBackgroundColor.withAlphaComponent(0.22).setFill();backdrop.fill()
         NSColor.gray.withAlphaComponent(0.17).setStroke();backdrop.lineWidth=0.7;backdrop.stroke()
+        // The empty middle is frosted: the files behind the wheel must not look like a part of it.
+        let hole=hole
+        NSColor.windowBackgroundColor.withAlphaComponent(0.45).setFill();hole.fill()
+        hole.lineWidth=0.7;hole.stroke()
         let geometry=geometry
         if layered { drawGroups() }
+        // While the second layer opens, its tiles and labels grow out of the first and stay inside the glass.
+        var growing=geometry;if layered { growing.spread=spread;growing.shrink=shrink }
+        let away=(growing.radius+growing.inner-geometry.radius-geometry.inner)/2
+        let context=NSGraphicsContext.current?.cgContext,fades=layered && spread<1
+        if fades { context?.saveGState();backdrop.addClip();context?.setAlpha(spread);context?.beginTransparencyLayer(auxiliaryInfo:nil) }
         for (i,item) in items.enumerated() {
-            drawPetal(item,path:geometry.petal(i),centers:geometry.labelCenters(i),scale:geometry.scale,lit:selected == i,cached:labelLayouts[i]) { labelLayouts[i]=$0 }
+            drawPetal(item,path:growing.petal(i),room:geometry.petal(i),centers:geometry.labelCenters(i),offset:NSPoint(x:away*cos(geometry.angle(i) * .pi/180),y:away*sin(geometry.angle(i) * .pi/180)),scale:geometry.scale,lit:selected == i,cached:labelLayouts[i]) { labelLayouts[i]=$0 }
         }
-        drawMiddle(layered ? groupGeometry:geometry)
+        if fades { context?.endTransparencyLayer();context?.restoreGState() }
     }
     /// The first layer. The open group keeps a light tint; a group with nothing to offer is grey.
     private func drawGroups() {
-        let ring=groupGeometry
+        // The labels are laid out for the small ring, and move with their tiles.
+        let ring=movingGroups,small=smallGroups
         for (i,menu) in menus.enumerated() {
+            let angle=ring.angle(i) * .pi/180,away=(1-shrink)*WheelGeometry.shift*ring.scale
             let item=WheelItem(title:menu.group.title,symbol:menu.group.symbol)
-            drawPetal(item,path:ring.petal(i),centers:ring.labelCenters(i),scale:ring.scale,lit:false,tinted:menu.group == open,grey:menu.items.isEmpty,cached:groupLayouts[i]) { groupLayouts[i]=$0 }
+            drawPetal(item,path:ring.petal(i),room:small.petal(i),centers:small.labelCenters(i),offset:NSPoint(x:away*cos(angle),y:away*sin(angle)),scale:ring.scale,lit:false,tinted:menu.group == open,grey:menu.items.isEmpty,cached:groupLayouts[i]) { groupLayouts[i]=$0 }
         }
     }
-    /// The middle cancels, in every wheel.
-    private func drawMiddle(_ ring:WheelGeometry) {
-        NSColor.controlBackgroundColor.setFill();ring.disc.fill()
-        if let cross=NSImage(systemSymbolName:"xmark",accessibilityDescription:nil)?.withSymbolConfiguration(.init(pointSize:11*ring.scale,weight:.semibold).applying(.init(paletteColors:[.secondaryLabelColor]))) {
-            cross.isTemplate=false
-            cross.draw(in:NSRect(x:center.x-cross.size.width/2,y:center.y-cross.size.height/2,width:cross.size.width,height:cross.size.height))
-        }
-    }
-    private func drawPetal(_ item:WheelItem,path:NSBezierPath,centers:@autoclosure()->[NSPoint],scale:CGFloat,lit:Bool,tinted:Bool=false,grey:Bool=false,cached:WheelLabelLayout.Content?,store:(WheelLabelLayout.Content)->Void) {
+    /// The first layer in its small form, which the labels are fitted to.
+    private var smallGroups:WheelGeometry { var ring=groupGeometry;ring.shrink=1;return ring }
+    private func drawPetal(_ item:WheelItem,path:NSBezierPath,room:@autoclosure()->NSBezierPath,centers:@autoclosure()->[NSPoint],offset:NSPoint = .zero,scale:CGFloat,lit:Bool,tinted:Bool=false,grey:Bool=false,cached:WheelLabelLayout.Content?,store:(WheelLabelLayout.Content)->Void) {
         // Flat tiles without outlines: the room between them separates them.
         if lit { WheelColor.highlight.setFill();path.fill() }
         else {
@@ -295,16 +349,17 @@ final class WheelView:NSView {
         }
         let foreground=grey ? NSColor.labelColor.withAlphaComponent(0.28):lit ? WheelColor.ink:NSColor.labelColor
         let source=item.symbol.flatMap { NSImage(systemSymbolName:$0,accessibilityDescription:item.title) }
-        let baseFont=NSFont.systemFont(ofSize:(source == nil ? 13.5:11)*scale,weight:.semibold)
+        let baseFont=NSFont.systemFont(ofSize:11*scale,weight:.semibold)
         let font=baseFont.fontDescriptor.withDesign(.rounded).flatMap{NSFont(descriptor:$0,size:baseFont.pointSize)} ?? baseFont
-        let layout:WheelLabelLayout.Content
+        var layout:WheelLabelLayout.Content
         if let cached { layout=cached }
         else {
             layout=WheelLabelLayout.fitted(L10n.text(item.title),font:font,color:.labelColor,
-                                           inside:path,centers:centers(),
+                                           inside:room(),centers:centers(),
                                            maximumWidth:84*scale,iconSize:source == nil ? nil:21*scale,scale:scale)
             store(layout)
         }
+        if offset != .zero { layout=layout.moved(to:NSPoint(x:layout.bounds.midX+offset.x,y:layout.bounds.midY+offset.y)) }
         if let placement=item.windowPlacement,let slot=layout.iconRect {
             WindowPlacementGlyph.draw(placement,in:slot,color:foreground)
         } else if let source,let slot=layout.iconRect {
@@ -318,7 +373,7 @@ final class WheelView:NSView {
     }
     /// Uses the same rendered label geometry; never substitutes a test-only layout.
     func labelAuditIssues()->[String] {
-        let geometry=geometry,ring=groupGeometry
+        let geometry=geometry,ring=smallGroups
         return items.enumerated().flatMap { auditIssues(labelLayouts[$0],inside:geometry.petal($0),scale:geometry.scale,title:$1.title) }
             + menus.enumerated().flatMap { auditIssues(groupLayouts[$0],inside:ring.petal($0),scale:ring.scale,title:$1.group.title) }
     }
@@ -333,6 +388,10 @@ final class WheelView:NSView {
     // MARK: Pointer
 
     func updateSelection(_ point:NSPoint) {
+        if let entry {
+            if hypot(point.x-entry.x,point.y-entry.y)<10*geometry.scale { selected=nil;hovered=open;return }
+            self.entry=nil
+        }
         let geometry=geometry
         selected=geometry.index(at:point)
         guard layered else { return }
@@ -343,7 +402,7 @@ final class WheelView:NSView {
         if let anchor,hypot(point.x-anchor.x,point.y-anchor.y)<8 { return }
         anchor=nil
         guard let hovered,hovered != open else { pending?.task.cancel();pending=nil;return }
-        guard open != nil else { rest(on:hovered);return }
+        guard open != nil else { if !compact { entry=point };rest(on:hovered);return }
         if let pending,pending.group == hovered,pending.patient || !outward { return }
         // On the way to an item at the end of the fan the pointer can cross another group.
         // A pointer that moves outward gets more time before that group opens.
@@ -417,7 +476,29 @@ final class WheelView:NSView {
         guard urls == inputs else { leave();return false }
         updateSelection(convert(sender.draggingLocation,from:nil));return true
     }
-    override func draggingEntered(_ sender:NSDraggingInfo)->NSDragOperation { incoming(sender) ? .copy:[] }
+    override func draggingEntered(_ sender:NSDraggingInfo)->NSDragOperation {
+        guard incoming(sender) else { return [] }
+        shrinkPicture(sender);return .copy
+    }
+    /// The dragged files become one small picture in the middle, so they never cover the petals.
+    /// macOS brings back the full picture when the drag leaves the wheel.
+    private func shrinkPicture(_ sender:NSDraggingInfo) {
+        guard text == nil else { return }
+        let side=44*geometry.scale,point=convert(sender.draggingLocation,from:nil)
+        var shared:NSImage?
+        sender.enumerateDraggingItems(options:[],for:self,classes:[NSPasteboardItem.self],searchOptions:[:]) { [inputs] item,index,_ in
+            // The files under the first few are not visible, so they need no picture of their own.
+            let image:NSImage
+            if index>=4,let shared { image=shared }
+            else {
+                let own=item.imageComponents?.first { $0.key == .icon }?.contents as? NSImage
+                image=own ?? (inputs.indices.contains(index) && inputs[index].isFileURL ? NSWorkspace.shared.icon(forFile:inputs[index].path):NSWorkspace.shared.icon(for:.url))
+                shared=image
+            }
+            let fit=side/max(1,image.size.width,image.size.height),size=NSSize(width:image.size.width*fit,height:image.size.height*fit)
+            item.setDraggingFrame(NSRect(x:point.x-size.width/2,y:point.y-size.height/2,width:size.width,height:size.height),contents:image)
+        }
+    }
     override func draggingUpdated(_ sender:NSDraggingInfo)->NSDragOperation { incoming(sender) ? .copy:[] }
     override func draggingExited(_ sender:NSDraggingInfo?) { leave() }
     override func prepareForDragOperation(_ sender:NSDraggingInfo)->Bool { selected != nil || canPin || pinned }
@@ -438,12 +519,11 @@ final class WheelAccessibilityItem:NSAccessibilityElement {
 @MainActor final class DragMonitor {
     private var watch:Int?
     private var contents=DragContents()
-    private var shown=false
+    private var request=WheelRequest()
+    private var shown:Bool { request.shown }
     private var downOrigin=NSPoint.zero
     private var session=DragPasteboardSession()
     private var traceState=""
-    /// ⌘ or a scroll asks for the wheel. Releasing ⌘ keeps the wheel, so it does not close under the pointer.
-    private var requested=false
     /// The dragged items once a drag is under way (moved and fresh), so scrolling can open the wheel.
     private var dragURLs:[URL]?
     /// Selected text being dragged, when text actions are available. ⌘ or a scroll opens its wheel.
@@ -456,13 +536,15 @@ final class WheelAccessibilityItem:NSAccessibilityElement {
     /// Called with 1 or -1 when a scroll moves on in an open file wheel.
     var onScroll:((Int)->Void)?
     let onEnd:()->Void
+    /// True when the wheel is open at this point of the screen.
+    var isOnWheel:((NSPoint)->Bool)?
     /// Called when selected text is dragged with ⌘ held and an AI service is in use.
     var onText:((String,NSPoint)->Void)?
     init(onEnd:@escaping()->Void,onActivate:@escaping([URL],NSPoint)->Void) {
         self.onEnd=onEnd
         self.onActivate=onActivate
-        watch=PointerWatch.shared.add(began:{ [weak self] point,prompt in
-            self?.downOrigin=point;self?.session.began(changeCount:NSPasteboard(name:.drag).changeCount,prompt:prompt)
+        watch=PointerWatch.shared.add(began:{ [weak self] point in
+            self?.downOrigin=point;self?.session.began(changeCount:NSPasteboard(name:.drag).changeCount)
         },tick:{ [weak self] in self?.tick() })
         // Over Finder the global monitor sees the scroll; over Nar's own wheel the local one does,
         // and swallows it so the wheel does not treat it as a cancel. Neither needs a permission.
@@ -479,13 +561,13 @@ final class WheelAccessibilityItem:NSAccessibilityElement {
         // Text has one menu: the first scroll step opens it, as for files and web media.
         if dragText != nil {
             let step=stepper.step(deltaY:Double(event.scrollingDeltaY),precise:event.hasPreciseScrollingDeltas,momentum:!event.momentumPhase.isEmpty,time:event.timestamp)
-            if step != 0,!shown { requested=true;tick() }
+            if step != 0 { request.scrolled();tick() }
             return true
         }
         guard let urls=dragURLs else { return false }
         let step=stepper.step(deltaY:Double(event.scrollingDeltaY),precise:event.hasPreciseScrollingDeltas,momentum:!event.momentumPhase.isEmpty,time:event.timestamp)
         guard step != 0 else { return true }
-        if !shown { requested=true;tick() }
+        if !shown || isOnWheel?(NSEvent.mouseLocation) == false { request.scrolled();tick() }
         else if urls.first?.isFileURL != false {
             // The first direction is forward: keep scrolling that way for the next group, the other way to go back.
             if forward == 0 { forward=step }
@@ -511,24 +593,22 @@ final class WheelAccessibilityItem:NSAccessibilityElement {
         #endif
         guard down,UserDefaults.standard.bool(forKey:"enabled") else {
             if shown { onEnd() }
-            shown=false;requested=false;dragURLs=nil;dragText=nil;forward=0;stepper.reset();return
+            request=WheelRequest();dragURLs=nil;dragText=nil;forward=0;stepper.reset();return
         }
         let point=NSEvent.mouseLocation
         guard hypot(point.x-downOrigin.x,point.y-downOrigin.y)>4,fresh else { return }
-        if WheelKey.isHeld(flags) { requested=true }
         // Selected text opens the text actions, when an AI service is in use: with ⌘ held,
         // or with a scroll, the same two ways as files.
         contents.read(board,wantsText:onText != nil && AIConnectionStore.shared.hasActiveService)
         if let text=contents.text {
             dragText=text
-            guard !shown,requested else { return }
-            shown=true;onText?(text,point);return
+            guard request.opens(keyHeld:WheelKey.isHeld(flags),pointerOnWheel:isOnWheel?(point) == true) else { return }
+            onText?(text,point);return
         }
         let urls=contents.urls
         guard !urls.isEmpty else { return }
         dragURLs=urls
-        guard requested,!shown else { return }
-        shown=true
-        onActivate(urls,NSEvent.mouseLocation)
+        guard request.opens(keyHeld:WheelKey.isHeld(flags),pointerOnWheel:isOnWheel?(point) == true) else { return }
+        onActivate(urls,point)
     }
 }

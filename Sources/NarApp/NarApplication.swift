@@ -186,6 +186,7 @@ struct SettingsRoot:View {
         }.store(in:&updateObservations)
         wheel=WheelController(state:state)
         monitor=DragMonitor(onEnd:{ [weak self] in self?.wheel.endDrag() }) { [weak self] urls,point in self?.wheel.show(inputs:urls,group:nil,at:point) }
+        monitor.isOnWheel = { [weak self] point in self?.wheel.covers(point) == true }
         monitor.onScroll = { [weak self] step in self?.wheel.wheel?.openNextGroup(step) }
         monitor.onText = { [weak self] text,point in self?.wheel.showText(text,at:point) }
         state.onTextAction = { action,text in TextActionWindow.show(text:text,action:action) }

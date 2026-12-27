@@ -72,4 +72,17 @@ final class FeatureCatalogTests: XCTestCase {
         let output = try XCTUnwrap(MediaEngine.convert(sound, to: "ogg", options: .init(), token: .init()).first)
         XCTAssertTrue(["vorbis", "opus"].contains(try MediaEngine.inspect(output).audio?.codec ?? ""))
     }
+
+    func testWheelOrderKeepsRelatedFormatsTogether() {
+        func order(_ type: String, pictures: Bool = false) -> [String] {
+            FeatureCatalog.wheelOrder(FeatureCatalog.formats(forExtensions: [type]), pictures: pictures)
+        }
+        XCTAssertEqual(order("pdf"), ["docx", "pages", "pptx", "xlsx", "txt", "md", "epub", "jpg", "png"])
+        XCTAssertEqual(order("docx"), ["pdf", "pages", "txt", "md", "html", "epub", "jpg", "png"])
+        XCTAssertEqual(order("png", pictures: true), ["jpg", "heic", "webp", "avif", "tiff", "pdf", "bmp"])
+        // Every format stays, whatever the order.
+        for (type, formats) in FeatureCatalog.conversionMatrix {
+            XCTAssertEqual(order(type).sorted(), formats.sorted(), type)
+        }
+    }
 }
